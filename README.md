@@ -16,6 +16,18 @@
 - **深色模式**：跟随系统
 - **数据持久化**：drift（SQLite）响应式查询，改一处、界面自动刷新
 
+## 验证结果（本机构建于 2026-11-16）
+
+| 检查项 | 结果 |
+|---|---|
+| `flutter analyze` | No issues found |
+| `flutter test` | 5 个用例全部通过 |
+| `flutter build apk --debug` | 成功，产物 159 MB |
+| APK 元数据 | 包名 `cn.lighttodo.todo`，应用名「轻清单」，minSdk 24，targetSdk 36 |
+
+> 本机 Android 模拟器起不来（提示需要 WHPX 虚拟化支持），所以没有截图；
+> 装到真机或开启 Hyper-V 平台的机器上即可运行。
+
 ## 技术栈
 
 | 层 | 选型 | 说明 |
