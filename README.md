@@ -38,6 +38,10 @@
 |---|---|---|
 | ![今天空态](docs/screenshots/01-today-empty.png) | ![任务列表](docs/screenshots/02-today-list.png) | ![专注页](docs/screenshots/03-focus.png) |
 
+Windows 桌面版（宽度 ≥ 900 时自动切成左侧导航栏，同一套页面代码）：
+
+![Windows 桌面版](docs/screenshots/10-windows.png)
+
 ## 应用图标
 
 设计跟 App 内的品牌标识一致：马尔斯绿渐变底 + 白色圆角对勾。
@@ -155,6 +159,11 @@ dart run build_runner build
 4. **Windows 开发者模式**：Flutter 给插件建符号链接需要该权限，
    否则 `flutter pub get` 会报 "Building with plugins requires symlink support"。
 5. **iOS / macOS 必须用 Mac 构建**，Windows 上无解；可用 GitHub Actions 云打包。
+6. **Windows 版要开「开发者模式」**：Flutter 给插件建符号链接需要该权限，
+   否则 `flutter build windows` 会直接报 symlink 失败（Android 构建不受影响）。
+7. **Windows 的 C++ 源文件里写中文必须存成 UTF-8 with BOM**：
+   MSVC 默认按系统代码页（中文环境是 936/GBK）解析源码，
+   `main.cpp` 里的 `L"轻清单"` 会被读成乱码并报 `error C2001: 常量中有换行符`。
 
 ## 后续路线
 
