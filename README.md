@@ -30,6 +30,22 @@
 > 本机 Android 模拟器起不来（提示需要 WHPX 虚拟化支持），所以没有截图；
 > 装到真机或开启 Hyper-V 平台的机器上即可运行。
 
+## 数据存在哪
+
+| 平台 | 文件路径 |
+|---|---|
+| Android | `/data/data/cn.lighttodo.todo/app_flutter/qingdan.sqlite` |
+| iOS | 应用沙盒内 `Documents/qingdan.sqlite` |
+| macOS / Linux / Windows | 用户「文档」目录下的 `qingdan.sqlite` |
+
+- 引擎是 SQLite，原生库由 `sqlite3_flutter_libs` 提供；ORM 是 drift，表定义在
+  [`lib/data/database.dart`](lib/data/database.dart)，结构快照在 `drift_schemas/`。
+- 数据库操作跑在独立 isolate（`NativeDatabase.createBackgroundConnection`），不阻塞 UI。
+- 明文存储、不加密，靠系统沙箱隔离；release 包没有申请 INTERNET 权限，数据不会离开设备。
+- 当前 `driftDatabase(name: 'qingdan')` 用的是 `getApplicationDocumentsDirectory`，
+  桌面端会落在「文档」根目录；更规范的做法是换成 `getApplicationSupportDirectory`
+  （见 `DriftNativeOptions.databaseDirectory`），换目录时需要做一次旧文件迁移。
+
 ## 技术栈
 
 | 层 | 选型 | 说明 |
