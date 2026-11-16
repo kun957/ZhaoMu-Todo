@@ -30,7 +30,7 @@ class QingdanApp extends ConsumerWidget {
     return DynamicColorBuilder(
       builder: (lightDynamic, darkDynamic) {
         return MaterialApp(
-          title: '轻清单',
+          title: '朝暮Todo',
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light(wantDynamic ? lightDynamic : null, preset),
           darkTheme: AppTheme.dark(wantDynamic ? darkDynamic : null, preset),

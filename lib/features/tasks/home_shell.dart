@@ -138,7 +138,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
                   ),
                   const SizedBox(width: 10),
                   Text(
-                    '轻清单',
+                    '朝暮Todo',
                     style: theme.textTheme.titleMedium?.copyWith(
                       fontWeight: FontWeight.w600,
                     ),

@@ -7,7 +7,7 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <application
-        android:label="轻清单"
+        android:label="朝暮Todo"
         android:name="${applicationName}"
         android:icon="@mipmap/ic_launcher">
         <activity

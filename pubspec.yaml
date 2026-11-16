@@ -1,7 +1,7 @@
 name: todo
-description: 轻清单 —— 一款跨平台的待办事项与时间管理应用
+description: 朝暮Todo —— 一款跨平台的待办事项与时间管理应用
 publish_to: 'none'
-version: 0.9.0+9
+version: 0.10.0+10
 
 environment:
   sdk: '>=3.6.0 <4.0.0'

@@ -1,4 +1,4 @@
-# 轻清单（todo）
+# 朝暮Todo（todo）
 
 一款 Flutter 写的跨平台待办事项应用，形态参考 [Todo清单](https://todo.evestudio.cn/)：
 手机随手记、电脑上看板，本地优先、离线可用。
@@ -34,7 +34,7 @@
 | `flutter analyze` | No issues found |
 | `flutter test` | 12 个用例全部通过（含番茄钟状态机 7 例） |
 | `flutter build apk --debug` | 成功，产物 159 MB |
-| APK 元数据 | 包名 `cn.lighttodo.todo`，应用名「轻清单」，minSdk 24，targetSdk 36 |
+| APK 元数据 | 包名 `cn.lighttodo.todo`，应用名「朝暮Todo」，minSdk 24，targetSdk 36 |
 
 > 本机 Android 模拟器起不来（提示需要 WHPX 虚拟化支持），所以没有截图；
 > 装到真机或开启 Hyper-V 平台的机器上即可运行。
@@ -216,7 +216,7 @@ dart run build_runner build
 6. **Windows 版要开「开发者模式」**：Flutter 给插件建符号链接需要该权限，   否则 `flutter build windows` 会直接报 symlink 失败（Android 构建不受影响）。
 7. **Windows 的 C++ 源文件里写中文必须存成 UTF-8 with BOM**：
    MSVC 默认按系统代码页（中文环境是 936/GBK）解析源码，
-   `main.cpp` 里的 `L"轻清单"` 会被读成乱码并报 `error C2001: 常量中有换行符`。
+   `main.cpp` 里的 `L"朝暮Todo"` 会被读成乱码并报 `error C2001: 常量中有换行符`。
 8. **flutter_local_notifications 需要 desugaring**：`android/app/build.gradle.kts` 里要开
    `isCoreLibraryDesugaringEnabled = true` 并加
    `coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")`，否则编译期直接报错。

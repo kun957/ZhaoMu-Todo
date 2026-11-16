@@ -40,7 +40,7 @@ class DesktopShell with TrayListener, WindowListener {
         size: Size(1200, 800),
         minimumSize: Size(900, 600),
         center: true,
-        title: '轻清单',
+        title: '朝暮Todo',
         titleBarStyle: TitleBarStyle.normal,
       );
       // 注意：这里不能 await —— 它会一直等到窗口真正显示出来，
@@ -68,11 +68,11 @@ class DesktopShell with TrayListener, WindowListener {
 
   Future<void> _setupTray() async {
     await trayManager.setIcon('assets/icon/app_icon.ico');
-    await trayManager.setToolTip('轻清单');
+    await trayManager.setToolTip('朝暮Todo');
     await trayManager.setContextMenu(
       Menu(
         items: [
-          MenuItem(key: 'show', label: '打开轻清单'),
+          MenuItem(key: 'show', label: '打开朝暮Todo'),
           MenuItem(key: 'hide', label: '隐藏到托盘'),
           MenuItem.separator(),
           MenuItem(key: 'exit', label: '退出'),
@@ -101,7 +101,7 @@ class DesktopShell with TrayListener, WindowListener {
 
   void _setupAutoStart() {
     launchAtStartup.setup(
-      appName: '轻清单',
+      appName: '朝暮Todo',
       appPath: Platform.resolvedExecutable,
     );
   }
@@ -127,7 +127,7 @@ class DesktopShell with TrayListener, WindowListener {
     if (!isDesktop) return false;
     try {
       launchAtStartup.setup(
-        appName: '轻清单',
+        appName: '朝暮Todo',
         appPath: Platform.resolvedExecutable,
       );
       return await launchAtStartup.isEnabled();
@@ -140,7 +140,7 @@ class DesktopShell with TrayListener, WindowListener {
     if (!isDesktop) return false;
     try {
       launchAtStartup.setup(
-        appName: '轻清单',
+        appName: '朝暮Todo',
         appPath: Platform.resolvedExecutable,
       );
       final ok = enabled
