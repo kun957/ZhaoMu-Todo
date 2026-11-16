@@ -30,6 +30,14 @@
 > 本机 Android 模拟器起不来（提示需要 WHPX 虚拟化支持），所以没有截图；
 > 装到真机或开启 Hyper-V 平台的机器上即可运行。
 
+## 界面预览
+
+在 Android 17（API 37，x86_64）模拟器上实拍：
+
+| 今天（空态） | 任务列表 | 专注 |
+|---|---|---|
+| ![今天空态](docs/screenshots/01-today-empty.png) | ![任务列表](docs/screenshots/02-today-list.png) | ![专注页](docs/screenshots/03-focus.png) |
+
 ## 应用图标
 
 设计跟 App 内的品牌标识一致：马尔斯绿渐变底 + 白色圆角对勾。
