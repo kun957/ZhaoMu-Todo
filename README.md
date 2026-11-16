@@ -10,6 +10,8 @@
 ## 已实现
 
 - **三视图**：今天 / 明天 / 全部，按自然日划分，跨零点自动刷新
+- **番茄钟**：25 分钟专注 / 5 分钟休息，圆环进度、暂停继续、跳过，完成一轮自动入库
+- **专注统计**：今日番茄个数与累计专注分钟，随数据库实时刷新
 - **任务管理**：新建、编辑（标题 / 备注 / 日期 / 优先级）、勾选完成、软删除
 - **拖拽排序**：手机长按拖拽，桌面右侧有拖拽手柄；顺序写入数据库并持久化
 - **响应式布局**：宽度 ≥ 900 时自动切成「左侧导航栏 + 右侧列表」，否则用底部导航切换
@@ -21,7 +23,7 @@
 | 检查项 | 结果 |
 |---|---|
 | `flutter analyze` | No issues found |
-| `flutter test` | 5 个用例全部通过 |
+| `flutter test` | 12 个用例全部通过（含番茄钟状态机 7 例） |
 | `flutter build apk --debug` | 成功，产物 159 MB |
 | APK 元数据 | 包名 `cn.lighttodo.todo`，应用名「轻清单」，minSdk 24，targetSdk 36 |
 
@@ -52,8 +54,14 @@ lib/
 ├── data/
 │   ├── database.dart             drift 表定义（含同步预留字段）
 │   ├── database.g.dart           build_runner 生成
-│   └── task_repository.dart      所有读写收口在这里
+│   ├── task_repository.dart      任务读写收口
+│   └── focus_repository.dart     专注记录写入与今日汇总
 └── features/
+    ├── focus/
+    │   ├── focus_page.dart       番茄钟界面（圆环 + 控制 + 统计）
+    │   ├── pomodoro_engine.dart  纯逻辑状态机，不碰时钟，可直接单测
+    │   ├── pomodoro_controller.dart  接真实时钟、写库、发提醒
+    │   └── focus_providers.dart
     ├── tasks/
     │   ├── home_shell.dart       窄屏/宽屏两套外壳
     │   ├── task_list_page.dart   三视图共用列表页
@@ -111,7 +119,9 @@ dart run build_runner build
 
 ## 后续路线
 
-- [ ] 番茄钟（计时、白噪音、专注统计）
+- [x] 番茄钟（计时、专注统计）
+- [ ] 后台通知：换成 `flutter_local_notifications` + `zonedSchedule`，锁屏/切后台也能按时响
+  （当前用系统提示音 + 震动，App 在前台时有效）
 - [ ] 重复任务（每天 / 每周 / 工作日）
 - [ ] 账号 + 云同步：`updated_at` + 墓碑字段已预留，按「推送本地变更 → 拉取增量 → 字段级 LWW 合并」实现
 - [ ] 桌面增强：托盘、开机自启、全局快捷键（`tray_manager` / `launch_at_startup` / `hotkey_manager`）

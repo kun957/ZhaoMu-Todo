@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/day.dart';
 import '../../core/theme.dart';
+import '../focus/focus_page.dart';
 import '../settings/settings_page.dart';
 import 'task_list_page.dart';
 import 'task_providers.dart';
@@ -27,6 +28,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     (label: '今天', icon: Icons.today_outlined, selected: Icons.today),
     (label: '明天', icon: Icons.event_outlined, selected: Icons.event),
     (label: '全部', icon: Icons.inbox_outlined, selected: Icons.inbox),
+    (label: '专注', icon: Icons.timer_outlined, selected: Icons.timer),
     (label: '设置', icon: Icons.settings_outlined, selected: Icons.settings),
   ];
 
@@ -34,6 +36,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     TaskListPage(mode: TaskViewMode.today),
     TaskListPage(mode: TaskViewMode.tomorrow),
     TaskListPage(mode: TaskViewMode.all),
+    FocusPage(),
     SettingsPage(),
   ];
 

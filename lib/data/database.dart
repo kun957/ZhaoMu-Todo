@@ -39,12 +39,50 @@ class Tasks extends Table {
   Set<Column<Object>> get primaryKey => {id};
 }
 
-@DriftDatabase(tables: [Tasks])
+/// 专注记录表：每完成一轮番茄就写一行，用于今日统计与将来的周报。
+///
+/// 和任务表一样预留了 [deleted] 墓碑与 [updatedAt]，将来接云同步不用改结构。
+class FocusSessions extends Table {
+  TextColumn get id => text()();
+
+  /// 关联的任务，暂时可以为空（从「专注」页直接开始计时）。
+  TextColumn get taskId => text().nullable()();
+
+  DateTimeColumn get startedAt => dateTime()();
+
+  DateTimeColumn get endedAt => dateTime()();
+
+  IntColumn get durationSeconds => integer()();
+
+  BoolColumn get completed => boolean().withDefault(const Constant(true))();
+
+  BoolColumn get deleted => boolean().withDefault(const Constant(false))();
+
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
+@DriftDatabase(tables: [Tasks, FocusSessions])
 class AppDatabase extends _$AppDatabase {
   /// 数据库文件交给 drift_flutter 管理：Android/iOS/Windows/macOS/Linux
   /// 都会落到各平台标准的应用数据目录里。
   AppDatabase() : super(driftDatabase(name: 'qingdan'));
 
   @override
-  int get schemaVersion => 1;
+  int get schemaVersion => 2;
+
+  /// v1 → v2：新增专注记录表。
+  ///
+  /// 用 createTable 而不是 createAll，保证老用户升级时不会丢已有任务。
+  @override
+  MigrationStrategy get migration => MigrationStrategy(
+        onCreate: (m) async => m.createAll(),
+        onUpgrade: (m, from, to) async {
+          if (from < 2) {
+            await m.createTable(focusSessions);
+          }
+        },
+      );
 }

@@ -54,13 +54,13 @@ class SettingsPage extends StatelessWidget {
                     ListTile(
                       leading: const Icon(Icons.info_outline),
                       title: const Text('关于'),
-                      subtitle: const Text('轻清单 0.1.0 · Flutter 跨平台版本'),
+                      subtitle: const Text('轻清单 0.2.0 · Flutter 跨平台版本'),
                     ),
                   ],
                 ),
                 const SizedBox(height: 24),
                 Text(
-                  '下一版路线：番茄钟 · 统计报表 · 桌面托盘与全局快捷键 · 多端同步',
+                  '下一版路线：重复任务 · 后台通知 · 统计报表 · 桌面托盘与全局快捷键 · 多端同步',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

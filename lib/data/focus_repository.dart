@@ -1,0 +1,71 @@
+import 'package:drift/drift.dart';
+import 'package:uuid/uuid.dart';
+
+import '../core/day.dart';
+import 'database.dart';
+
+const Uuid _uuid = Uuid();
+
+/// 某一天的专注汇总。
+class FocusStats {
+  const FocusStats({required this.sessions, required this.focused});
+
+  /// 完成的番茄个数。
+  final int sessions;
+
+  /// 累计专注时长。
+  final Duration focused;
+
+  static const FocusStats empty =
+      FocusStats(sessions: 0, focused: Duration.zero);
+}
+
+/// 专注记录的读写收口。
+class FocusRepository {
+  FocusRepository(this._db);
+
+  final AppDatabase _db;
+
+  /// 记录一轮完成的专注。
+  Future<void> record({
+    required DateTime startedAt,
+    required Duration duration,
+    bool completed = true,
+  }) async {
+    final now = DateTime.now();
+    await _db.into(_db.focusSessions).insert(
+          FocusSessionsCompanion.insert(
+            id: _uuid.v4(),
+            startedAt: startedAt,
+            endedAt: startedAt.add(duration),
+            durationSeconds: duration.inSeconds,
+            completed: Value(completed),
+            updatedAt: now,
+          ),
+        );
+  }
+
+  /// 监听某一天的专注汇总（只统计完成的）。
+  Stream<FocusStats> watchDay(DateTime day) {
+    final start = startOfDay(day);
+    final end = addDays(start, 1);
+    final count = _db.focusSessions.id.count();
+    final seconds = _db.focusSessions.durationSeconds.sum();
+
+    final query = _db.selectOnly(_db.focusSessions)
+      ..addColumns([count, seconds])
+      ..where(
+        _db.focusSessions.deleted.equals(false) &
+            _db.focusSessions.completed.equals(true) &
+            _db.focusSessions.startedAt.isBiggerOrEqualValue(start) &
+            _db.focusSessions.startedAt.isSmallerThanValue(end),
+      );
+
+    return query.watchSingle().map(
+          (row) => FocusStats(
+            sessions: row.read(count) ?? 0,
+            focused: Duration(seconds: row.read(seconds) ?? 0),
+          ),
+        );
+  }
+}
