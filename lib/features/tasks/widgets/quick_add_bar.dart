@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../../core/theme.dart';
 import '../task_providers.dart';
 
 /// 底部快速添加栏：回车即建，建完保持焦点，方便连续录入。
@@ -55,7 +56,24 @@ class _QuickAddBarState extends ConsumerState<QuickAddBar> {
                 hintText: widget.hint,
                 prefixIcon: const Icon(Icons.add_circle_outline, size: 20),
                 fillColor: theme.colorScheme.surfaceContainerHighest
-                    .withValues(alpha: 0.6),
+                    .withValues(alpha: 0.55),
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 18, vertical: 16),
+                border: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(kPillRadius),
+                  borderSide: BorderSide.none,
+                ),
+                enabledBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(kPillRadius),
+                  borderSide: BorderSide.none,
+                ),
+                focusedBorder: OutlineInputBorder(
+                  borderRadius: BorderRadius.circular(kPillRadius),
+                  borderSide: BorderSide(
+                    color: theme.colorScheme.primary,
+                    width: 1.6,
+                  ),
+                ),
               ),
             ),
           ),

@@ -31,105 +31,114 @@ class TaskTile extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.only(bottom: 10),
-      child: Material(
-        // 已完成的任务整块降低存在感，视线自然落到没做完的上面
-        color: done
-            ? theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.45)
-            : theme.colorScheme.surface,
-        shape: RoundedRectangleBorder(
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 220),
+        curve: Curves.easeOutCubic,
+        decoration: BoxDecoration(
+          // 已完成的任务整块降低存在感，视线自然落到没做完的上面
+          color: done
+              ? theme.colorScheme.surfaceContainerHighest
+                  .withValues(alpha: 0.45)
+              : theme.colorScheme.surface,
           borderRadius: BorderRadius.circular(kRadius),
-          side: BorderSide(
-            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
+          border: Border.all(
+            color: done
+                ? theme.colorScheme.outlineVariant.withValues(alpha: 0.25)
+                : theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
           ),
         ),
         clipBehavior: Clip.antiAlias,
-        child: InkWell(
-          onTap: onTap,
-          child: Padding(
-            padding: const EdgeInsets.fromLTRB(6, 10, 10, 10),
-            child: Row(
-              crossAxisAlignment: CrossAxisAlignment.center,
-              children: [
-                IconButton(
-                  onPressed: onToggle,
-                  tooltip: done ? '标记为未完成' : '标记为已完成',
-                  icon: Icon(
-                    done ? Icons.check_circle : Icons.radio_button_unchecked,
-                    color: done
-                        ? theme.colorScheme.primary
-                        : theme.colorScheme.outline,
-                  ),
-                ),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        task.title,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: theme.textTheme.bodyLarge?.copyWith(
-                          fontWeight: FontWeight.w500,
-                          decoration: done ? TextDecoration.lineThrough : null,
-                          color: done
-                              ? theme.colorScheme.onSurfaceVariant
-                              : theme.colorScheme.onSurface,
-                        ),
-                      ),
-                      const SizedBox(height: 4),
-                      Row(
-                        children: [
-                          if (task.priority > 0) ...[
-                            Container(
-                              width: 6,
-                              height: 6,
-                              decoration: BoxDecoration(
-                                color: priorityColor(task.priority),
-                                shape: BoxShape.circle,
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                          ],
-                          Text(
-                            dueLabel(task.dueAt, today),
-                            style: theme.textTheme.labelSmall?.copyWith(
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ),
-                          if (task.recurrence.isNotEmpty) ...[
-                            const SizedBox(width: 8),
-                            Icon(
-                              Icons.repeat,
-                              size: 12,
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ],
-                          if (task.notes.isNotEmpty) ...[
-                            const SizedBox(width: 8),
-                            Icon(
-                              Icons.notes,
-                              size: 12,
-                              color: theme.colorScheme.onSurfaceVariant,
-                            ),
-                          ],
-                        ],
-                      ),
-                    ],
-                  ),
-                ),
-                if (showDragHandle && dragIndex != null)
-                  ReorderableDragStartListener(
-                    index: dragIndex!,
-                    child: Padding(
-                      padding: const EdgeInsets.symmetric(horizontal: 6),
-                      child: Icon(
-                        Icons.drag_indicator,
-                        size: 18,
-                        color: theme.colorScheme.outlineVariant,
-                      ),
+        child: Material(
+          color: Colors.transparent,
+          child: InkWell(
+            onTap: onTap,
+            child: Padding(
+              padding: const EdgeInsets.fromLTRB(6, 10, 10, 10),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.center,
+                children: [
+                  IconButton(
+                    onPressed: onToggle,
+                    tooltip: done ? '标记为未完成' : '标记为已完成',
+                    icon: Icon(
+                      done ? Icons.check_circle : Icons.radio_button_unchecked,
+                      color: done
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.outline,
                     ),
                   ),
-              ],
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text(
+                          task.title,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: theme.textTheme.bodyLarge?.copyWith(
+                            fontWeight: FontWeight.w500,
+                            decoration:
+                                done ? TextDecoration.lineThrough : null,
+                            color: done
+                                ? theme.colorScheme.onSurfaceVariant
+                                : theme.colorScheme.onSurface,
+                          ),
+                        ),
+                        const SizedBox(height: 4),
+                        Row(
+                          children: [
+                            if (task.priority > 0) ...[
+                              Container(
+                                width: 6,
+                                height: 6,
+                                decoration: BoxDecoration(
+                                  color: priorityColor(task.priority),
+                                  shape: BoxShape.circle,
+                                ),
+                              ),
+                              const SizedBox(width: 6),
+                            ],
+                            Text(
+                              dueLabel(task.dueAt, today),
+                              style: theme.textTheme.labelSmall?.copyWith(
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ),
+                            if (task.recurrence.isNotEmpty) ...[
+                              const SizedBox(width: 8),
+                              Icon(
+                                Icons.repeat,
+                                size: 12,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ],
+                            if (task.notes.isNotEmpty) ...[
+                              const SizedBox(width: 8),
+                              Icon(
+                                Icons.notes,
+                                size: 12,
+                                color: theme.colorScheme.onSurfaceVariant,
+                              ),
+                            ],
+                          ],
+                        ),
+                      ],
+                    ),
+                  ),
+                  if (showDragHandle && dragIndex != null)
+                    ReorderableDragStartListener(
+                      index: dragIndex!,
+                      child: Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 6),
+                        child: Icon(
+                          Icons.drag_indicator,
+                          size: 18,
+                          color: theme.colorScheme.outlineVariant,
+                        ),
+                      ),
+                    ),
+                ],
+              ),
             ),
           ),
         ),

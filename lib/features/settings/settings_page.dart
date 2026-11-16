@@ -19,9 +19,7 @@ class SettingsPage extends StatelessWidget {
               children: [
                 Text(
                   '设置',
-                  style: theme.textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: theme.textTheme.headlineMedium,
                 ),
                 const SizedBox(height: 20),
                 if (DesktopShell.instance.isDesktop) ...[
@@ -76,13 +74,13 @@ class SettingsPage extends StatelessWidget {
                     ListTile(
                       leading: const Icon(Icons.info_outline),
                       title: const Text('关于'),
-                      subtitle: const Text('轻清单 0.5.0 · Flutter 跨平台版本'),
+                      subtitle: const Text('轻清单 0.6.0 · Flutter 跨平台版本'),
                     ),
                   ],
                 ),
                 const SizedBox(height: 24),
                 Text(
-                  '下一版路线：重复任务 · 后台通知 · 统计报表 · 桌面托盘与全局快捷键 · 多端同步',
+                  '下一步：多端云同步 · 周报导出 · 番茄白噪音 · 自定义主题色',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: theme.colorScheme.onSurfaceVariant,
                   ),

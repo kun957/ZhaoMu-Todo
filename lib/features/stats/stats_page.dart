@@ -28,9 +28,7 @@ class StatsPage extends ConsumerWidget {
               children: [
                 Text(
                   '统计',
-                  style: theme.textTheme.headlineMedium?.copyWith(
-                    fontWeight: FontWeight.w600,
-                  ),
+                  style: theme.textTheme.headlineMedium,
                 ),
                 const SizedBox(height: 2),
                 Text(

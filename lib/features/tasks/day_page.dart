@@ -49,9 +49,7 @@ class DayPage extends ConsumerWidget {
                           children: [
                             Text(
                               title,
-                              style: theme.textTheme.headlineMedium?.copyWith(
-                                fontWeight: FontWeight.w600,
-                              ),
+                              style: theme.textTheme.headlineMedium,
                             ),
                             const SizedBox(height: 2),
                             Text(

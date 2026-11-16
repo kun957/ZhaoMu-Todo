@@ -68,9 +68,7 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                     children: [
                       Text(
                         '专注',
-                        style: theme.textTheme.headlineMedium?.copyWith(
-                          fontWeight: FontWeight.w600,
-                        ),
+                        style: theme.textTheme.headlineMedium,
                       ),
                       const SizedBox(height: 2),
                       Text(
