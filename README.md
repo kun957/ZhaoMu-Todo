@@ -15,6 +15,7 @@
 - **收件箱**：没排日期的任务收在首页右上角，不占列表视线
 - **跨零点**：应用挂着过夜，「今天」自动滚动到新的一天
 - **番茄钟**：25 分钟专注 / 5 分钟休息，圆环进度、暂停继续、跳过，完成一轮自动入库
+- **到点提醒**：开始专注时就把结束时刻预定进系统闹钟，切后台、锁屏也会响（需通知权限）
 - **专注统计**：今日番茄个数与累计专注分钟，随数据库实时刷新
 - **任务管理**：新建、编辑（标题 / 备注 / 日期 / 优先级）、勾选完成、软删除
 - **拖拽排序**：手机长按拖拽，桌面右侧有拖拽手柄；顺序写入数据库并持久化
@@ -172,6 +173,11 @@ dart run build_runner build
 7. **Windows 的 C++ 源文件里写中文必须存成 UTF-8 with BOM**：
    MSVC 默认按系统代码页（中文环境是 936/GBK）解析源码，
    `main.cpp` 里的 `L"轻清单"` 会被读成乱码并报 `error C2001: 常量中有换行符`。
+8. **flutter_local_notifications 需要 desugaring**：`android/app/build.gradle.kts` 里要开
+   `isCoreLibraryDesugaringEnabled = true` 并加
+   `coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")`，否则编译期直接报错。
+9. **device_calendar 的 Kotlin 增量编译在本机会写坏缓存**
+   （`Could not close incremental caches`），`kotlin.incremental=false` 后稳定。
 
 ## 后续路线
 
