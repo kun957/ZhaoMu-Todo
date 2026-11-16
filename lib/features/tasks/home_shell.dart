@@ -8,6 +8,7 @@ import '../../core/theme.dart';
 import '../calendar/calendar_page.dart';
 import '../focus/focus_page.dart';
 import '../settings/settings_page.dart';
+import '../stats/stats_page.dart';
 import 'day_page.dart';
 import 'task_providers.dart';
 
@@ -33,6 +34,11 @@ class _HomeShellState extends ConsumerState<HomeShell> {
       selected: Icons.calendar_month
     ),
     (label: '专注', icon: Icons.timer_outlined, selected: Icons.timer),
+    (
+      label: '统计',
+      icon: Icons.bar_chart_outlined,
+      selected: Icons.bar_chart,
+    ),
     (label: '设置', icon: Icons.settings_outlined, selected: Icons.settings),
   ];
 
@@ -40,6 +46,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     DayPage(),
     CalendarPage(),
     FocusPage(),
+    StatsPage(),
     SettingsPage(),
   ];
 

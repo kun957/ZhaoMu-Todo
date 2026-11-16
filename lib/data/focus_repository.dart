@@ -68,4 +68,18 @@ class FocusRepository {
           ),
         );
   }
+
+  /// 监听一段时间内完成的专注记录（按开始时间），统计页按天聚合。
+  Stream<List<FocusSession>> watchRange(DateTime start, DateTime end) {
+    final query = _db.select(_db.focusSessions)
+      ..where(
+        (f) =>
+            f.deleted.equals(false) &
+            f.completed.equals(true) &
+            f.startedAt.isBiggerOrEqualValue(start) &
+            f.startedAt.isSmallerThanValue(end),
+      )
+      ..orderBy([(f) => OrderingTerm(expression: f.startedAt)]);
+    return query.watch();
+  }
 }

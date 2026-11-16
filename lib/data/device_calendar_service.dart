@@ -76,7 +76,8 @@ class DeviceCalendarService {
           final title = event.title?.trim() ?? '';
           result.add(
             DeviceEvent(
-              id: event.eventId ?? '$calendarId-${begin.millisecondsSinceEpoch}',
+              id: event.eventId ??
+                  '$calendarId-${begin.millisecondsSinceEpoch}',
               title: title.isEmpty ? '未命名日程' : title,
               start: DateTime(
                 begin.year,

@@ -72,9 +72,7 @@ class RecurrenceRule {
       case RecurrenceType.weekdays:
         return 'weekdays';
       case RecurrenceType.weekly:
-        return weekdays.isEmpty
-            ? 'weekly'
-            : 'weekly:${weekdays.join(',')}';
+        return weekdays.isEmpty ? 'weekly' : 'weekly:${weekdays.join(',')}';
       case RecurrenceType.monthly:
         return 'monthly:${dayOfMonth ?? 1}';
     }

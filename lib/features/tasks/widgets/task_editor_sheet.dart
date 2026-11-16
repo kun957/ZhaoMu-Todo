@@ -160,8 +160,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
                   label: Text(option.label),
                   selected: RecurrenceRule.parse(_recurrence).type ==
                       RecurrenceRule.parse(option.value).type,
-                  onSelected: (_) =>
-                      setState(() => _recurrence = option.value),
+                  onSelected: (_) => setState(() => _recurrence = option.value),
                 ),
             ],
           ),

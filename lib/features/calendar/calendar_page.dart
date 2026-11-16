@@ -233,8 +233,10 @@ class _DayCell extends StatelessWidget {
     final visibleTasks = tasks.take(2).toList();
     final eventBudget = (maxRows - visibleTasks.length).clamp(0, maxRows);
     final visibleEvents = events.take(eventBudget).toList();
-    final hiddenCount =
-        tasks.length + events.length - visibleTasks.length - visibleEvents.length;
+    final hiddenCount = tasks.length +
+        events.length -
+        visibleTasks.length -
+        visibleEvents.length;
 
     return SizedBox(
       height: height,

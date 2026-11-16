@@ -76,6 +76,20 @@ class TaskRepository {
     return query.watch();
   }
 
+  /// 监听一段时间内完成的任务（按 completedAt），统计页按天聚合。
+  Stream<List<Task>> watchCompletedBetween(DateTime start, DateTime end) {
+    final query = _db.select(_db.tasks)
+      ..where(
+        (t) =>
+            t.deleted.equals(false) &
+            t.completedAt.isNotNull() &
+            t.completedAt.isBiggerOrEqualValue(start) &
+            t.completedAt.isSmallerThanValue(end),
+      )
+      ..orderBy([(t) => OrderingTerm(expression: t.completedAt)]);
+    return query.watch();
+  }
+
   /// 新建任务。[dueAt] 为 null 时进入收件箱。
   Future<void> create({
     required String title,
