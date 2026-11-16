@@ -53,8 +53,14 @@ Windows 桌面版（宽度 ≥ 900 时自动切成左侧导航栏，同一套页
 
 ## 应用图标
 
-设计跟 App 内的品牌标识一致：马尔斯绿渐变底 + 白色圆角对勾。
+品牌墨绿底 + 一圈「晨昏环」+ 白色圆头对勾。
 
+- 底色是主题色墨绿 `#1F6F5C` 向深绿黑（`#081C16`）压下去的一层斜向渐变，
+  和 App 界面同一色系——早先试过偏蓝的夜色 `#0F1D21`，摆进墨绿界面里像块外来冷色方块
+- 环的颜色从右上的晨光橙，经奶油高光过渡到左侧的薄荷青；环是「一天」，勾是「完成」
+- 所有笔画宽度 ≥ 图标宽度的 5%，缩到桌面 48px 仍能认出
+- 环和勾一起放在 Android 自适应图标的前景层，系统做视觉差时两者不会分离
+  （`adaptive_icon_foreground_inset: 0`，让 63% 的外环正好落在 66% 安全区内）
 - 源图：`assets/icon/app_icon.png`（1024×1024），由 `tool/gen_icon.py` 用 Pillow 生成
 - 生成配置：`flutter_launcher_icons.yaml`
 - 改完图标重新铺开：
@@ -64,7 +70,23 @@ python tool/gen_icon.py            # 重新画源图
 dart run flutter_launcher_icons    # 生成各平台尺寸
 ```
 
-它会同时覆盖 Android（含 8.0+ 自适应图标的前景/背景两层）、iOS、macOS、Web、Windows。
+> 国内网络下 `dart run` 会现去拉依赖，先设 `PUB_HOSTED_URL=https://pub.flutter-io.cn`
+> 和 `FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn`，否则会卡在 pub get。
+
+它会一次性铺开 Android（含 8.0+ 自适应图标的前景/背景两层）、iOS、macOS、Web 的尺寸。
+Windows 的 `.ico` 由 `tool/gen_icon.py` 直接写成多尺寸（16~256）并切了 22% 圆角，
+插件的 `windows.generate` 因此关掉了——插件只出一张 256 直角图，
+标题栏那枚 16px 小图标会被缩放糊掉，而且系统不会帮忙裁圆角。
+`web/favicon.png` 同样不由插件更新，改图标时记得一起重画。
+
+应用里还有两处会显示图标，换图时别漏：
+
+- 侧边栏 32px logo：`assets/icon/app_logo.png`，是同一套元素的「加粗版」（环占 76%、环宽 10%）。
+  直接拿 1024 主图缩到 32px，环会细到看不见。
+- 系统托盘：`assets/icon/app_icon.ico`
+
+设计过程留档在 `design/icon_candidates/`：6 个候选方案、总览图、
+模拟各 Android 启动器裁切形状的 `adaptive_preview.png`、以及 32px logo 的对比图。
 
 ## 数据存在哪
 
@@ -98,10 +120,11 @@ python -m fontTools.subset MiSans-Regular.otf \
   --output-file=assets/fonts/MiSans-Regular.otf --no-hinting
 ```
 
-**图标：勾 + 未闭合弧**
+**图标：晨昏环 + 勾**
 
-- 墨绿渐变底 + 白色粗勾，外圈一段 62% 弧度的浅色轨道，缺口留在顶部
-- 含义：勾是「完成」，弧是「继续」，两个元素叠在一起
+- 深夜底色上一圈斜向渐变的环：右上晨光橙 → 奶油高光 → 左侧青绿夜色
+- 含义：环是「一天」，勾是「完成」，合起来就是「今天的事做完了」
+- 元素收敛到一个环 + 一个勾，没有文字，缩到 48px 仍然清楚
 - 源图由 `tool/gen_icon.py` 用 Pillow 画，`dart run flutter_launcher_icons` 铺开五个平台
 
 ## 设计原则

@@ -3,7 +3,7 @@
     "short_name": "朝暮",
     "start_url": ".",
     "display": "standalone",
-    "background_color": "#1E6857",
+    "background_color": "#1F6F5C",
     "theme_color": "#2E8B75",
     "description": "朝暮Todo —— 跨平台待办与时间管理",
     "orientation": "portrait-primary",

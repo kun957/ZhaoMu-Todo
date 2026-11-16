@@ -42,6 +42,8 @@ flutter:
   assets:
     # 托盘图标：tray_manager 需要一个真实文件路径，打包成 asset 才能拿到
     - assets/icon/app_icon.ico
+    # 侧边栏 logo：32px 专用版，环更粗、勾更大，直接缩主图会糊
+    - assets/icon/app_logo.png
   fonts:
     # MiSans（小米字体，免费商用，已按常用字符子集化压缩体积）
     # 许可要求：使用处需注明来源，见 README 与设置页「关于」

@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/day.dart';
-import '../../core/theme.dart';
 import '../calendar/calendar_page.dart';
 import '../focus/focus_page.dart';
 import '../settings/settings_page.dart';
@@ -123,17 +122,13 @@ class _HomeShellState extends ConsumerState<HomeShell> {
               padding: const EdgeInsets.fromLTRB(16, 24, 16, 20),
               child: Row(
                 children: [
-                  Container(
-                    width: 32,
-                    height: 32,
-                    decoration: BoxDecoration(
-                      color: kBrandGreen,
-                      borderRadius: BorderRadius.circular(9),
-                    ),
-                    child: const Icon(
-                      Icons.check_rounded,
-                      color: Colors.white,
-                      size: 20,
+                  ClipRRect(
+                    borderRadius: BorderRadius.circular(9),
+                    child: Image.asset(
+                      'assets/icon/app_logo.png',
+                      width: 32,
+                      height: 32,
+                      filterQuality: FilterQuality.high,
                     ),
                   ),
                   const SizedBox(width: 10),

@@ -4,9 +4,12 @@ flutter_launcher_icons:
 
   android: true
   min_sdk_android: 24
-  # Android 8+ 自适应图标：绿色底 + 缩小的白色对勾前景
+  # Android 8+ 自适应图标：夜色底 + 前景「晨昏环 + 白勾」
+  # 环和勾必须同在前景层，否则系统视差时勾会相对环飘出去；
+  # inset 关掉，让 63% 的外环正好落在 66% 安全区内。
   adaptive_icon_background: "assets/icon/app_icon_background.png"
   adaptive_icon_foreground: "assets/icon/app_icon_foreground.png"
+  adaptive_icon_foreground_inset: 0
 
   ios: true
   remove_alpha_ios: true
@@ -18,10 +21,10 @@ flutter_launcher_icons:
   web:
     generate: true
     image_path: "assets/icon/app_icon.png"
-    background_color: "#1E6857"
+    background_color: "#1F6F5C"
     theme_color: "#2E8B75"
 
+  # Windows 的 .ico 由 tool/gen_icon.py 直接写多尺寸（16~256）。
+  # 插件只会出一张 256，标题栏那枚 16px 小图标会被缩放糊掉。
   windows:
-    generate: true
-    image_path: "assets/icon/app_icon.png"
-    icon_size: 256
+    generate: false
