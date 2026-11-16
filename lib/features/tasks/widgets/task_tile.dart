@@ -30,12 +30,20 @@ class TaskTile extends StatelessWidget {
     final done = task.done;
 
     return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
+      padding: const EdgeInsets.only(bottom: 10),
       child: Material(
-        color: theme.colorScheme.surface,
-        borderRadius: BorderRadius.circular(14),
+        // 已完成的任务整块降低存在感，视线自然落到没做完的上面
+        color: done
+            ? theme.colorScheme.surfaceContainerHighest.withValues(alpha: 0.45)
+            : theme.colorScheme.surface,
+        shape: RoundedRectangleBorder(
+          borderRadius: BorderRadius.circular(kRadius),
+          side: BorderSide(
+            color: theme.colorScheme.outlineVariant.withValues(alpha: 0.45),
+          ),
+        ),
+        clipBehavior: Clip.antiAlias,
         child: InkWell(
-          borderRadius: BorderRadius.circular(14),
           onTap: onTap,
           child: Padding(
             padding: const EdgeInsets.fromLTRB(6, 10, 10, 10),
@@ -61,6 +69,7 @@ class TaskTile extends StatelessWidget {
                         maxLines: 2,
                         overflow: TextOverflow.ellipsis,
                         style: theme.textTheme.bodyLarge?.copyWith(
+                          fontWeight: FontWeight.w500,
                           decoration: done ? TextDecoration.lineThrough : null,
                           color: done
                               ? theme.colorScheme.onSurfaceVariant

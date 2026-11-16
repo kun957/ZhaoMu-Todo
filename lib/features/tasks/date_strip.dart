@@ -121,8 +121,8 @@ class _DayCell extends StatelessWidget {
             ),
             const SizedBox(height: 6),
             Container(
-              width: 34,
-              height: 34,
+              width: 36,
+              height: 36,
               alignment: Alignment.center,
               decoration: BoxDecoration(
                 shape: BoxShape.circle,
