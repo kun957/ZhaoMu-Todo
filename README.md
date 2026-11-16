@@ -16,6 +16,7 @@
 - **跨零点**：应用挂着过夜，「今天」自动滚动到新的一天
 - **重复任务**：每天 / 工作日 / 每周指定几天 / 每月几号，完成时按规则自动生成下一次
 - **统计报表**：近 7 天专注时长柱状图 + 完成数，全部从本地库聚合，不联网
+- **桌面集成**（Windows/macOS/Linux）：系统托盘、关闭收进托盘、全局快捷键 `Ctrl+Shift+Space` 呼出、开机自启
 - **番茄钟**：25 分钟专注 / 5 分钟休息，圆环进度、暂停继续、跳过，完成一轮自动入库
 - **到点提醒**：开始专注时就把结束时刻预定进系统闹钟，切后台、锁屏也会响（需通知权限）
 - **专注统计**：今日番茄个数与累计专注分钟，随数据库实时刷新
@@ -181,6 +182,12 @@ dart run build_runner build
    `coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")`，否则编译期直接报错。
 9. **device_calendar 的 Kotlin 增量编译在本机会写坏缓存**
    （`Could not close incremental caches`），`kotlin.incremental=false` 后稳定。
+10. **window_manager 0.7 的关闭拦截对 Windows runner 不生效**：最终是在
+    `windows/runner/win32_window.cpp` 里把 `WM_CLOSE` 改成 `ShowWindow(hwnd, SW_HIDE)`，
+    让关闭按钮隐藏窗口而不是销毁进程。改这个 C++ 文件同样要注意 UTF-8 BOM。
+11. **tray_manager / window_manager / hotkey_manager 的 0.9/0.7/0.4 都迁到了 nativeapi**，
+    旧 API 收在 `*/legacy.dart` 里。项目暂时用 legacy 兼容层，文件头加了
+    `// ignore_for_file: deprecated_member_use`。
 
 ## 后续路线
 

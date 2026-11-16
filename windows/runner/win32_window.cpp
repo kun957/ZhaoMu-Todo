@@ -1,4 +1,4 @@
-#include "win32_window.h"
+﻿#include "win32_window.h"
 
 #include <dwmapi.h>
 #include <flutter_windows.h>
@@ -179,6 +179,12 @@ Win32Window::MessageHandler(HWND hwnd,
                             WPARAM const wparam,
                             LPARAM const lparam) noexcept {
   switch (message) {
+    case WM_CLOSE:
+      // 点右上角关闭不退出，收进托盘（真正的退出走托盘菜单「退出」）。
+      // 托盘/全局快捷键会再 ShowWindow 回来，所以这里只隐藏不销毁。
+      ShowWindow(hwnd, SW_HIDE);
+      return 0;
+
     case WM_DESTROY:
       window_handle_ = nullptr;
       Destroy();
