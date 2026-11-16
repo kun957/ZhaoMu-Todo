@@ -1,20 +1,24 @@
 """生成「轻清单」的应用图标。
 
-设计：马尔斯绿渐变底 + 白色圆角对勾，和 App 内 NavigationRail 的品牌标识一致。
-输出两张图：
-  app_icon.png            1024x1024，不透明铺满，给 iOS/macOS/Windows/Web 用
-  app_icon_foreground.png 1024x1024，透明底，勾缩小到 60%，给 Android 自适应图标用
+设计：墨绿渐变底 + 白色粗勾，勾外绕一段未闭合的浅色圆弧（像进度轨道），
+右下留缺口，打破对称，也让小尺寸下不糊成一团。
 """
 
 from PIL import Image, ImageDraw
 
 SIZE = 1024
-TOP = (58, 161, 137)      # #3AA189
-BOTTOM = (30, 104, 87)    # #1E6857
+TOP = (42, 138, 114)      # #2A8A72
+BOTTOM = (18, 74, 58)     # #124A3A
 
-# 对勾的三个关键点，以图标中心为原点（基准 1024）
-CHECK_REL = [(-240, 16), (-80, 176), (244, -168)]
-STROKE = 88
+# 对勾的三个关键点（以图标中心为原点）
+CHECK_REL = [(-232, 12), (-72, 172), (252, -152)]
+STROKE = 96
+
+# 外圈圆弧：角度用 PIL 约定（0° 在 3 点方向，顺时针）
+ARC_RADIUS = 398
+ARC_WIDTH = 34
+ARC_START = -58
+ARC_END = 196
 
 
 def gradient(size: int) -> Image.Image:
@@ -27,16 +31,32 @@ def gradient(size: int) -> Image.Image:
     return img
 
 
+def draw_arc(image: Image.Image, scale: float) -> None:
+    draw = ImageDraw.Draw(image)
+    center = SIZE / 2
+    radius = ARC_RADIUS * scale
+    box = [
+        center - radius,
+        center - radius,
+        center + radius,
+        center + radius,
+    ]
+    draw.arc(
+        box,
+        start=ARC_START,
+        end=ARC_END,
+        fill=(255, 255, 255, 92),
+        width=round(ARC_WIDTH * scale),
+    )
+
+
 def draw_check(image: Image.Image, scale: float = 1.0) -> None:
-    """在图上画一个圆头白色对勾，scale 控制大小（1.0 为基准尺寸）。"""
     draw = ImageDraw.Draw(image)
     center = SIZE / 2
     points = [(center + dx * scale, center + dy * scale) for dx, dy in CHECK_REL]
-
     width = round(STROKE * scale)
-    draw.line(points, fill=(255, 255, 255, 255), width=width, joint="curve")
 
-    # 圆头：line 的 joint 只管拐点，两个端点要自己补圆
+    draw.line(points, fill=(255, 255, 255, 255), width=width, joint="curve")
     radius = width / 2
     for x, y in (points[0], points[-1]):
         draw.ellipse(
@@ -47,12 +67,14 @@ def draw_check(image: Image.Image, scale: float = 1.0) -> None:
 
 def build_icon() -> Image.Image:
     img = gradient(SIZE).convert("RGBA")
+    draw_arc(img, scale=1.0)
     draw_check(img)
     return img
 
 
 def build_foreground() -> Image.Image:
     img = Image.new("RGBA", (SIZE, SIZE), (0, 0, 0, 0))
+    draw_arc(img, scale=0.60)
     draw_check(img, scale=0.60)
     return img
 
@@ -69,12 +91,8 @@ if __name__ == "__main__":
         os.path.join(out_dir, "app_icon_512.png")
     )
 
-    foreground = build_foreground()
-    foreground.save(os.path.join(out_dir, "app_icon_foreground.png"))
-
-    # 自适应图标的背景层：纯渐变，不含对勾
+    build_foreground().save(os.path.join(out_dir, "app_icon_foreground.png"))
     gradient(SIZE).convert("RGBA").save(
         os.path.join(out_dir, "app_icon_background.png")
     )
-
     print("written to", os.path.abspath(out_dir))

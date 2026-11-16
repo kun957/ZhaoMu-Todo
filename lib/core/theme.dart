@@ -53,13 +53,18 @@ class AppTheme {
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
+      fontFamily: 'MiSans',
       scaffoldBackgroundColor: effective.backgroundFor(brightness),
       splashFactory: InkSparkle.splashFactory,
       visualDensity: VisualDensity.standard,
 
       textTheme: Typography.material2021()
           .black
-          .apply(bodyColor: scheme.onSurface, displayColor: scheme.onSurface)
+          .apply(
+            bodyColor: scheme.onSurface,
+            displayColor: scheme.onSurface,
+            fontFamily: 'MiSans',
+          )
           .copyWith(
             displaySmall: TextStyle(
               fontSize: 34,

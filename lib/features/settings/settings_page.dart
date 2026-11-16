@@ -82,7 +82,13 @@ class SettingsPage extends StatelessWidget {
                     ListTile(
                       leading: const Icon(Icons.info_outline),
                       title: const Text('关于'),
-                      subtitle: const Text('轻清单 0.7.0 · Flutter 跨平台版本'),
+                      subtitle: const Text('轻清单 0.8.0 · Flutter 跨平台版本'),
+                    ),
+                    const Divider(height: 1),
+                    const ListTile(
+                      leading: Icon(Icons.text_fields),
+                      title: Text('字体'),
+                      subtitle: Text('MiSans · 小米科技（免费商用）'),
                     ),
                   ],
                 ),

@@ -1,7 +1,7 @@
 name: todo
 description: 轻清单 —— 一款跨平台的待办事项与时间管理应用
 publish_to: 'none'
-version: 0.7.0+7
+version: 0.8.0+8
 
 environment:
   sdk: '>=3.6.0 <4.0.0'
@@ -42,3 +42,14 @@ flutter:
   assets:
     # 托盘图标：tray_manager 需要一个真实文件路径，打包成 asset 才能拿到
     - assets/icon/app_icon.ico
+  fonts:
+    # MiSans（小米字体，免费商用，已按常用字符子集化压缩体积）
+    # 许可要求：使用处需注明来源，见 README 与设置页「关于」
+    - family: MiSans
+      fonts:
+        - asset: assets/fonts/MiSans-Regular.otf
+          weight: 400
+        - asset: assets/fonts/MiSans-Medium.otf
+          weight: 500
+        - asset: assets/fonts/MiSans-Semibold.otf
+          weight: 600

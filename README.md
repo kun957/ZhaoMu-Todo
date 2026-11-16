@@ -81,6 +81,28 @@ dart run flutter_launcher_icons    # 生成各平台尺寸
   桌面端会落在「文档」根目录；更规范的做法是换成 `getApplicationSupportDirectory`
   （见 `DriftNativeOptions.databaseDirectory`），换目录时需要做一次旧文件迁移。
 
+## 字体与图标
+
+**字体：MiSans**（小米科技，免费商用）
+
+- 用的是 `Regular / Medium / Semibold` 三个字重，放在 `assets/fonts/`
+- 原始 OTF 每个 6 MB 多，已用 `fonttools` 按常用字符（拉丁 + CJK 基本区 + 标点）子集化到 4.5 MB/个
+- 许可要求「在软件中注明使用了 MiSans 字体」，已写在设置页「关于 → 字体」
+
+重新子集化：
+
+```powershell
+python -m fontTools.subset MiSans-Regular.otf \
+  --unicodes="U+0020-007E,U+00A0-00FF,U+2000-206F,U+3000-303F,U+4E00-9FFF,U+FF00-FFEF" \
+  --output-file=assets/fonts/MiSans-Regular.otf --no-hinting
+```
+
+**图标：勾 + 未闭合弧**
+
+- 墨绿渐变底 + 白色粗勾，外圈一段 62% 弧度的浅色轨道，缺口留在顶部
+- 含义：勾是「完成」，弧是「继续」，两个元素叠在一起
+- 源图由 `tool/gen_icon.py` 用 Pillow 画，`dart run flutter_launcher_icons` 铺开五个平台
+
 ## 设计原则
 
 视觉上参考了 Things 3、Todoist、滴答清单、Microsoft To Do 这几家的通行做法，
