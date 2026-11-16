@@ -1,4 +1,6 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- 只读系统日历：在「日程概览」里叠加显示手机上的日程 -->
+    <uses-permission android:name="android.permission.READ_CALENDAR"/>
     <application
         android:label="轻清单"
         android:name="${applicationName}"

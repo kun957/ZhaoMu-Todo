@@ -11,6 +11,7 @@
 
 - **日期条**：首页顶部一周 7 天，左右翻周、点哪天看哪天，不再局限于「今天/明天」
 - **日程概览**：月视图网格，每格显示当天任务摘要，点一下跳回首页那天
+- **系统日历**：只读叠加手机日历里的日程（左侧竖线标记），桌面端没有系统日历 API，自动跳过
 - **收件箱**：没排日期的任务收在首页右上角，不占列表视线
 - **跨零点**：应用挂着过夜，「今天」自动滚动到新的一天
 - **番茄钟**：25 分钟专注 / 5 分钟休息，圆环进度、暂停继续、跳过，完成一轮自动入库
@@ -167,8 +168,7 @@ dart run build_runner build
 4. **Windows 开发者模式**：Flutter 给插件建符号链接需要该权限，
    否则 `flutter pub get` 会报 "Building with plugins requires symlink support"。
 5. **iOS / macOS 必须用 Mac 构建**，Windows 上无解；可用 GitHub Actions 云打包。
-6. **Windows 版要开「开发者模式」**：Flutter 给插件建符号链接需要该权限，
-   否则 `flutter build windows` 会直接报 symlink 失败（Android 构建不受影响）。
+6. **Windows 版要开「开发者模式」**：Flutter 给插件建符号链接需要该权限，   否则 `flutter build windows` 会直接报 symlink 失败（Android 构建不受影响）。
 7. **Windows 的 C++ 源文件里写中文必须存成 UTF-8 with BOM**：
    MSVC 默认按系统代码页（中文环境是 936/GBK）解析源码，
    `main.cpp` 里的 `L"轻清单"` 会被读成乱码并报 `error C2001: 常量中有换行符`。

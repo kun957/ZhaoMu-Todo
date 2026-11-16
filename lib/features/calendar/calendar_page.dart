@@ -5,7 +5,9 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/day.dart';
 import '../../data/database.dart';
+import '../../data/device_calendar_service.dart';
 import '../tasks/task_providers.dart';
+import 'calendar_providers.dart';
 
 /// 日程概览：一个月一张网格，每天最多显示两条任务摘要。
 ///
@@ -20,12 +22,22 @@ class CalendarPage extends ConsumerWidget {
     final selected = ref.watch(selectedDateProvider);
     final month = ref.watch(visibleMonthProvider);
     final asyncTasks = ref.watch(monthTasksProvider(month));
+    final deviceEvents =
+        ref.watch(monthDeviceEventsProvider(month)).valueOrNull ??
+            const <DeviceEvent>[];
 
     final byDay = <DateTime, List<Task>>{};
     for (final task in asyncTasks.valueOrNull ?? const <Task>[]) {
       final due = task.dueAt;
       if (due == null) continue;
       byDay.putIfAbsent(startOfDay(due), () => <Task>[]).add(task);
+    }
+
+    final eventsByDay = <DateTime, List<DeviceEvent>>{};
+    for (final event in deviceEvents) {
+      eventsByDay
+          .putIfAbsent(startOfDay(event.start), () => <DeviceEvent>[])
+          .add(event);
     }
 
     final total = byDay.values.fold<int>(0, (sum, list) => sum + list.length);
@@ -55,7 +67,9 @@ class CalendarPage extends ConsumerWidget {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '$total 个任务',
+                              deviceEvents.isEmpty
+                                  ? '$total 个任务'
+                                  : '$total 个任务 · ${deviceEvents.length} 个日程',
                               style: theme.textTheme.bodySmall?.copyWith(
                                 color: theme.colorScheme.onSurfaceVariant,
                               ),
@@ -110,6 +124,9 @@ class CalendarPage extends ConsumerWidget {
                                         height: cellHeight,
                                         tasks: byDay[days[row * 7 + col]] ??
                                             const <Task>[],
+                                        events:
+                                            eventsByDay[days[row * 7 + col]] ??
+                                                const <DeviceEvent>[],
                                         isToday: isSameDay(
                                             days[row * 7 + col], today),
                                         isSelected: isSameDay(
@@ -188,6 +205,7 @@ class _DayCell extends StatelessWidget {
     required this.month,
     required this.height,
     required this.tasks,
+    required this.events,
     required this.isToday,
     required this.isSelected,
     required this.onTap,
@@ -197,6 +215,7 @@ class _DayCell extends StatelessWidget {
   final DateTime month;
   final double height;
   final List<Task> tasks;
+  final List<DeviceEvent> events;
   final bool isToday;
   final bool isSelected;
   final VoidCallback onTap;
@@ -208,6 +227,14 @@ class _DayCell extends StatelessWidget {
     final inMonth = day.month == month.month && day.year == month.year;
     final pending = tasks.where((t) => !t.done).length;
     final allDone = tasks.isNotEmpty && pending == 0;
+
+    // 格子高度有限：优先待办（最多 2 条），剩下的位置给系统日程。
+    const maxRows = 3;
+    final visibleTasks = tasks.take(2).toList();
+    final eventBudget = (maxRows - visibleTasks.length).clamp(0, maxRows);
+    final visibleEvents = events.take(eventBudget).toList();
+    final hiddenCount =
+        tasks.length + events.length - visibleTasks.length - visibleEvents.length;
 
     return SizedBox(
       height: height,
@@ -260,7 +287,7 @@ class _DayCell extends StatelessWidget {
                   ],
                 ),
                 const SizedBox(height: 2),
-                for (final task in tasks.take(2))
+                for (final task in visibleTasks)
                   Padding(
                     padding: const EdgeInsets.only(bottom: 1),
                     child: Container(
@@ -287,9 +314,36 @@ class _DayCell extends StatelessWidget {
                       ),
                     ),
                   ),
-                if (tasks.length > 2)
+                // 系统日历里的日程：左侧一条竖线，和待办区分开
+                for (final event in visibleEvents)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 1),
+                    child: Row(
+                      children: [
+                        Container(
+                          width: 2,
+                          height: 10,
+                          color: scheme.tertiary,
+                        ),
+                        const SizedBox(width: 2),
+                        Expanded(
+                          child: Text(
+                            event.title,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: theme.textTheme.labelSmall?.copyWith(
+                              fontSize: 9,
+                              height: 1.1,
+                              color: scheme.tertiary,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (hiddenCount > 0)
                   Text(
-                    '+${tasks.length - 2}',
+                    '+$hiddenCount',
                     style: theme.textTheme.labelSmall?.copyWith(
                       fontSize: 9,
                       color: scheme.onSurfaceVariant,
