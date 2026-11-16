@@ -87,6 +87,14 @@ class TaskTile extends StatelessWidget {
                               color: theme.colorScheme.onSurfaceVariant,
                             ),
                           ),
+                          if (task.recurrence.isNotEmpty) ...[
+                            const SizedBox(width: 8),
+                            Icon(
+                              Icons.repeat,
+                              size: 12,
+                              color: theme.colorScheme.onSurfaceVariant,
+                            ),
+                          ],
                           if (task.notes.isNotEmpty) ...[
                             const SizedBox(width: 8),
                             Icon(

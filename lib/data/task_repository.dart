@@ -2,6 +2,7 @@ import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
 import '../core/day.dart';
+import '../core/recurrence_rule.dart';
 import 'database.dart';
 
 const Uuid _uuid = Uuid();
@@ -78,8 +79,10 @@ class TaskRepository {
   /// 新建任务。[dueAt] 为 null 时进入收件箱。
   Future<void> create({
     required String title,
+    String notes = '',
     DateTime? dueAt,
     int priority = 1,
+    String recurrence = '',
   }) async {
     final text = title.trim();
     if (text.isEmpty) return;
@@ -90,7 +93,7 @@ class TaskRepository {
           Task(
             id: _uuid.v4(),
             title: text,
-            notes: '',
+            notes: notes.trim(),
             dueAt: dueAt == null ? null : startOfDay(dueAt),
             priority: priority,
             done: false,
@@ -99,29 +102,69 @@ class TaskRepository {
             createdAt: now,
             updatedAt: now,
             completedAt: null,
+            recurrence: recurrence,
           ),
         );
   }
 
   /// 勾选 / 取消勾选。
+  ///
+  /// 勾上一个「重复任务」时，按规则算出下一次日期并生成新的一条，
+  /// 这样列表里永远有下一次要做的事。
   Future<void> toggle(Task task) async {
     final now = DateTime.now();
+    final completing = !task.done;
+
     await (_db.update(_db.tasks)..where((t) => t.id.equals(task.id))).write(
       TasksCompanion(
-        done: Value(!task.done),
-        completedAt: Value(task.done ? null : now),
+        done: Value(completing),
+        completedAt: Value(completing ? now : null),
         updatedAt: Value(now),
       ),
     );
+
+    if (!completing) return;
+
+    final rule = RecurrenceRule.parse(task.recurrence);
+    final next = rule.nextFrom(task.dueAt ?? now);
+    if (next == null) return;
+
+    // 防止「完成 → 取消 → 再完成」生成重复的下一次
+    if (await _hasOpenInstance(task.title, next)) return;
+
+    await create(
+      title: task.title,
+      notes: task.notes,
+      dueAt: next,
+      priority: task.priority,
+      recurrence: task.recurrence,
+    );
   }
 
-  /// 编辑标题、备注、日期与优先级。
+  Future<bool> _hasOpenInstance(String title, DateTime day) async {
+    final start = startOfDay(day);
+    final end = addDays(start, 1);
+    final query = _db.select(_db.tasks)
+      ..where(
+        (t) =>
+            t.deleted.equals(false) &
+            t.done.equals(false) &
+            t.title.equals(title.trim()) &
+            t.dueAt.isBiggerOrEqualValue(start) &
+            t.dueAt.isSmallerThanValue(end),
+      )
+      ..limit(1);
+    return (await query.getSingleOrNull()) != null;
+  }
+
+  /// 编辑标题、备注、日期、优先级与重复规则。
   Future<void> updateDetails(
     Task task, {
     required String title,
     required String notes,
     required DateTime? dueAt,
     required int priority,
+    required String recurrence,
   }) async {
     final text = title.trim();
     if (text.isEmpty) return;
@@ -131,6 +174,7 @@ class TaskRepository {
         notes: Value(notes.trim()),
         dueAt: Value(dueAt == null ? null : startOfDay(dueAt)),
         priority: Value(priority),
+        recurrence: Value(recurrence),
         updatedAt: Value(DateTime.now()),
       ),
     );

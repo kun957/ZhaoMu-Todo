@@ -35,6 +35,11 @@ class Tasks extends Table {
 
   DateTimeColumn get completedAt => dateTime().nullable()();
 
+  /// 重复规则：'' 表示不重复，其余格式见 `RecurrenceRule.encode`。
+  ///
+  /// 不存「下次日期」，只存规则；任务完成时按规则算出下一次并生成新任务。
+  TextColumn get recurrence => text().withDefault(const Constant(''))();
+
   @override
   Set<Column<Object>> get primaryKey => {id};
 }
@@ -71,17 +76,22 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase() : super(driftDatabase(name: 'qingdan'));
 
   @override
-  int get schemaVersion => 2;
+  int get schemaVersion => 3;
 
-  /// v1 → v2：新增专注记录表。
+  /// 迁移历史：
+  /// * v1 → v2：新增专注记录表
+  /// * v2 → v3：任务表新增 `recurrence`（重复规则）
   ///
-  /// 用 createTable 而不是 createAll，保证老用户升级时不会丢已有任务。
+  /// 一律用 createTable / addColumn，保证老用户升级时不会丢已有任务。
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async => m.createAll(),
         onUpgrade: (m, from, to) async {
           if (from < 2) {
             await m.createTable(focusSessions);
+          }
+          if (from < 3) {
+            await m.addColumn(tasks, tasks.recurrence);
           }
         },
       );

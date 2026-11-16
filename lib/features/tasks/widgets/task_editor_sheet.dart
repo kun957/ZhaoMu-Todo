@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/day.dart';
+import '../../../core/recurrence_rule.dart';
 import '../../../data/database.dart';
 import '../task_providers.dart';
 
@@ -22,7 +23,20 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
       TextEditingController(text: widget.task.notes);
   late DateTime? _dueAt = widget.task.dueAt;
   late int _priority = widget.task.priority;
+  late String _recurrence = widget.task.recurrence;
   bool _saving = false;
+
+  /// 重复规则的候选值：每周/每月跟着当前日期走，不另开选择器。
+  static List<({String label, String value})> _recurrenceOptions(
+    DateTime base,
+  ) =>
+      [
+        (label: '不重复', value: ''),
+        (label: '每天', value: 'daily'),
+        (label: '工作日', value: 'weekdays'),
+        (label: '每周', value: 'weekly:${base.weekday}'),
+        (label: '每月', value: 'monthly:${base.day}'),
+      ];
 
   @override
   void dispose() {
@@ -40,6 +54,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
           notes: _notes.text,
           dueAt: _dueAt,
           priority: _priority,
+          recurrence: _recurrence,
         );
     if (!mounted) return;
     Navigator.of(context).pop();
@@ -119,6 +134,35 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
                 ),
                 onPressed: _pickDate,
               ),
+            ],
+          ),
+          const SizedBox(height: 18),
+          Row(
+            children: [
+              Text('重复', style: theme.textTheme.labelMedium),
+              const SizedBox(width: 8),
+              if (RecurrenceRule.parse(_recurrence).isRepeating)
+                Text(
+                  RecurrenceRule.parse(_recurrence).label,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: theme.colorScheme.primary,
+                  ),
+                ),
+            ],
+          ),
+          const SizedBox(height: 8),
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            children: [
+              for (final option in _recurrenceOptions(_dueAt ?? today))
+                ChoiceChip(
+                  label: Text(option.label),
+                  selected: RecurrenceRule.parse(_recurrence).type ==
+                      RecurrenceRule.parse(option.value).type,
+                  onSelected: (_) =>
+                      setState(() => _recurrence = option.value),
+                ),
             ],
           ),
           const SizedBox(height: 18),

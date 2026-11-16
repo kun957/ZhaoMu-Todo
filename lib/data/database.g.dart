@@ -86,6 +86,14 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
   late final GeneratedColumn<DateTime> completedAt = GeneratedColumn<DateTime>(
       'completed_at', aliasedName, true,
       type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _recurrenceMeta =
+      const VerificationMeta('recurrence');
+  @override
+  late final GeneratedColumn<String> recurrence = GeneratedColumn<String>(
+      'recurrence', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
   @override
   List<GeneratedColumn> get $columns => [
         id,
@@ -98,7 +106,8 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
         sortOrder,
         createdAt,
         updatedAt,
-        completedAt
+        completedAt,
+        recurrence
       ];
   @override
   String get aliasedName => _alias ?? actualTableName;
@@ -163,6 +172,12 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
           completedAt.isAcceptableOrUnknown(
               data['completed_at']!, _completedAtMeta));
     }
+    if (data.containsKey('recurrence')) {
+      context.handle(
+          _recurrenceMeta,
+          recurrence.isAcceptableOrUnknown(
+              data['recurrence']!, _recurrenceMeta));
+    }
     return context;
   }
 
@@ -194,6 +209,8 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
           .read(DriftSqlType.dateTime, data['${effectivePrefix}updated_at'])!,
       completedAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}completed_at']),
+      recurrence: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}recurrence'])!,
     );
   }
 
@@ -221,6 +238,11 @@ class Task extends DataClass implements Insertable<Task> {
   final DateTime createdAt;
   final DateTime updatedAt;
   final DateTime? completedAt;
+
+  /// 重复规则：'' 表示不重复，其余格式见 `RecurrenceRule.encode`。
+  ///
+  /// 不存「下次日期」，只存规则；任务完成时按规则算出下一次并生成新任务。
+  final String recurrence;
   const Task(
       {required this.id,
       required this.title,
@@ -232,7 +254,8 @@ class Task extends DataClass implements Insertable<Task> {
       required this.sortOrder,
       required this.createdAt,
       required this.updatedAt,
-      this.completedAt});
+      this.completedAt,
+      required this.recurrence});
   @override
   Map<String, Expression> toColumns(bool nullToAbsent) {
     final map = <String, Expression>{};
@@ -251,6 +274,7 @@ class Task extends DataClass implements Insertable<Task> {
     if (!nullToAbsent || completedAt != null) {
       map['completed_at'] = Variable<DateTime>(completedAt);
     }
+    map['recurrence'] = Variable<String>(recurrence);
     return map;
   }
 
@@ -270,6 +294,7 @@ class Task extends DataClass implements Insertable<Task> {
       completedAt: completedAt == null && nullToAbsent
           ? const Value.absent()
           : Value(completedAt),
+      recurrence: Value(recurrence),
     );
   }
 
@@ -288,6 +313,7 @@ class Task extends DataClass implements Insertable<Task> {
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
       updatedAt: serializer.fromJson<DateTime>(json['updatedAt']),
       completedAt: serializer.fromJson<DateTime?>(json['completedAt']),
+      recurrence: serializer.fromJson<String>(json['recurrence']),
     );
   }
   @override
@@ -305,6 +331,7 @@ class Task extends DataClass implements Insertable<Task> {
       'createdAt': serializer.toJson<DateTime>(createdAt),
       'updatedAt': serializer.toJson<DateTime>(updatedAt),
       'completedAt': serializer.toJson<DateTime?>(completedAt),
+      'recurrence': serializer.toJson<String>(recurrence),
     };
   }
 
@@ -319,7 +346,8 @@ class Task extends DataClass implements Insertable<Task> {
           double? sortOrder,
           DateTime? createdAt,
           DateTime? updatedAt,
-          Value<DateTime?> completedAt = const Value.absent()}) =>
+          Value<DateTime?> completedAt = const Value.absent(),
+          String? recurrence}) =>
       Task(
         id: id ?? this.id,
         title: title ?? this.title,
@@ -332,6 +360,7 @@ class Task extends DataClass implements Insertable<Task> {
         createdAt: createdAt ?? this.createdAt,
         updatedAt: updatedAt ?? this.updatedAt,
         completedAt: completedAt.present ? completedAt.value : this.completedAt,
+        recurrence: recurrence ?? this.recurrence,
       );
   Task copyWithCompanion(TasksCompanion data) {
     return Task(
@@ -347,6 +376,8 @@ class Task extends DataClass implements Insertable<Task> {
       updatedAt: data.updatedAt.present ? data.updatedAt.value : this.updatedAt,
       completedAt:
           data.completedAt.present ? data.completedAt.value : this.completedAt,
+      recurrence:
+          data.recurrence.present ? data.recurrence.value : this.recurrence,
     );
   }
 
@@ -363,14 +394,15 @@ class Task extends DataClass implements Insertable<Task> {
           ..write('sortOrder: $sortOrder, ')
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
-          ..write('completedAt: $completedAt')
+          ..write('completedAt: $completedAt, ')
+          ..write('recurrence: $recurrence')
           ..write(')'))
         .toString();
   }
 
   @override
   int get hashCode => Object.hash(id, title, notes, dueAt, priority, done,
-      deleted, sortOrder, createdAt, updatedAt, completedAt);
+      deleted, sortOrder, createdAt, updatedAt, completedAt, recurrence);
   @override
   bool operator ==(Object other) =>
       identical(this, other) ||
@@ -385,7 +417,8 @@ class Task extends DataClass implements Insertable<Task> {
           other.sortOrder == this.sortOrder &&
           other.createdAt == this.createdAt &&
           other.updatedAt == this.updatedAt &&
-          other.completedAt == this.completedAt);
+          other.completedAt == this.completedAt &&
+          other.recurrence == this.recurrence);
 }
 
 class TasksCompanion extends UpdateCompanion<Task> {
@@ -400,6 +433,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
   final Value<DateTime> createdAt;
   final Value<DateTime> updatedAt;
   final Value<DateTime?> completedAt;
+  final Value<String> recurrence;
   final Value<int> rowid;
   const TasksCompanion({
     this.id = const Value.absent(),
@@ -413,6 +447,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.createdAt = const Value.absent(),
     this.updatedAt = const Value.absent(),
     this.completedAt = const Value.absent(),
+    this.recurrence = const Value.absent(),
     this.rowid = const Value.absent(),
   });
   TasksCompanion.insert({
@@ -427,6 +462,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     required DateTime createdAt,
     required DateTime updatedAt,
     this.completedAt = const Value.absent(),
+    this.recurrence = const Value.absent(),
     this.rowid = const Value.absent(),
   })  : id = Value(id),
         title = Value(title),
@@ -444,6 +480,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     Expression<DateTime>? createdAt,
     Expression<DateTime>? updatedAt,
     Expression<DateTime>? completedAt,
+    Expression<String>? recurrence,
     Expression<int>? rowid,
   }) {
     return RawValuesInsertable({
@@ -458,6 +495,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       if (createdAt != null) 'created_at': createdAt,
       if (updatedAt != null) 'updated_at': updatedAt,
       if (completedAt != null) 'completed_at': completedAt,
+      if (recurrence != null) 'recurrence': recurrence,
       if (rowid != null) 'rowid': rowid,
     });
   }
@@ -474,6 +512,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       Value<DateTime>? createdAt,
       Value<DateTime>? updatedAt,
       Value<DateTime?>? completedAt,
+      Value<String>? recurrence,
       Value<int>? rowid}) {
     return TasksCompanion(
       id: id ?? this.id,
@@ -487,6 +526,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       createdAt: createdAt ?? this.createdAt,
       updatedAt: updatedAt ?? this.updatedAt,
       completedAt: completedAt ?? this.completedAt,
+      recurrence: recurrence ?? this.recurrence,
       rowid: rowid ?? this.rowid,
     );
   }
@@ -527,6 +567,9 @@ class TasksCompanion extends UpdateCompanion<Task> {
     if (completedAt.present) {
       map['completed_at'] = Variable<DateTime>(completedAt.value);
     }
+    if (recurrence.present) {
+      map['recurrence'] = Variable<String>(recurrence.value);
+    }
     if (rowid.present) {
       map['rowid'] = Variable<int>(rowid.value);
     }
@@ -547,6 +590,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
           ..write('createdAt: $createdAt, ')
           ..write('updatedAt: $updatedAt, ')
           ..write('completedAt: $completedAt, ')
+          ..write('recurrence: $recurrence, ')
           ..write('rowid: $rowid')
           ..write(')'))
         .toString();
@@ -1013,6 +1057,7 @@ typedef $$TasksTableCreateCompanionBuilder = TasksCompanion Function({
   required DateTime createdAt,
   required DateTime updatedAt,
   Value<DateTime?> completedAt,
+  Value<String> recurrence,
   Value<int> rowid,
 });
 typedef $$TasksTableUpdateCompanionBuilder = TasksCompanion Function({
@@ -1027,6 +1072,7 @@ typedef $$TasksTableUpdateCompanionBuilder = TasksCompanion Function({
   Value<DateTime> createdAt,
   Value<DateTime> updatedAt,
   Value<DateTime?> completedAt,
+  Value<String> recurrence,
   Value<int> rowid,
 });
 
@@ -1070,6 +1116,9 @@ class $$TasksTableFilterComposer extends Composer<_$AppDatabase, $TasksTable> {
 
   ColumnFilters<DateTime> get completedAt => $composableBuilder(
       column: $table.completedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get recurrence => $composableBuilder(
+      column: $table.recurrence, builder: (column) => ColumnFilters(column));
 }
 
 class $$TasksTableOrderingComposer
@@ -1113,6 +1162,9 @@ class $$TasksTableOrderingComposer
 
   ColumnOrderings<DateTime> get completedAt => $composableBuilder(
       column: $table.completedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get recurrence => $composableBuilder(
+      column: $table.recurrence, builder: (column) => ColumnOrderings(column));
 }
 
 class $$TasksTableAnnotationComposer
@@ -1156,6 +1208,9 @@ class $$TasksTableAnnotationComposer
 
   GeneratedColumn<DateTime> get completedAt => $composableBuilder(
       column: $table.completedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get recurrence => $composableBuilder(
+      column: $table.recurrence, builder: (column) => column);
 }
 
 class $$TasksTableTableManager extends RootTableManager<
@@ -1192,6 +1247,7 @@ class $$TasksTableTableManager extends RootTableManager<
             Value<DateTime> createdAt = const Value.absent(),
             Value<DateTime> updatedAt = const Value.absent(),
             Value<DateTime?> completedAt = const Value.absent(),
+            Value<String> recurrence = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               TasksCompanion(
@@ -1206,6 +1262,7 @@ class $$TasksTableTableManager extends RootTableManager<
             createdAt: createdAt,
             updatedAt: updatedAt,
             completedAt: completedAt,
+            recurrence: recurrence,
             rowid: rowid,
           ),
           createCompanionCallback: ({
@@ -1220,6 +1277,7 @@ class $$TasksTableTableManager extends RootTableManager<
             required DateTime createdAt,
             required DateTime updatedAt,
             Value<DateTime?> completedAt = const Value.absent(),
+            Value<String> recurrence = const Value.absent(),
             Value<int> rowid = const Value.absent(),
           }) =>
               TasksCompanion.insert(
@@ -1234,6 +1292,7 @@ class $$TasksTableTableManager extends RootTableManager<
             createdAt: createdAt,
             updatedAt: updatedAt,
             completedAt: completedAt,
+            recurrence: recurrence,
             rowid: rowid,
           ),
           withReferenceMapper: (p0) => p0

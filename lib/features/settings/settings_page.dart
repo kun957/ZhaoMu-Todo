@@ -54,7 +54,7 @@ class SettingsPage extends StatelessWidget {
                     ListTile(
                       leading: const Icon(Icons.info_outline),
                       title: const Text('关于'),
-                      subtitle: const Text('轻清单 0.2.0 · Flutter 跨平台版本'),
+                      subtitle: const Text('轻清单 0.3.0 · Flutter 跨平台版本'),
                     ),
                   ],
                 ),
