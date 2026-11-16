@@ -1,0 +1,31 @@
+name: todo
+description: 轻清单 —— 一款跨平台的待办事项与时间管理应用
+publish_to: 'none'
+version: 0.1.0+1
+
+environment:
+  sdk: '>=3.6.0 <4.0.0'
+
+dependencies:
+  flutter:
+    sdk: flutter
+  # Flutter 3.47 之后 Material 组件从 SDK 拆成了独立包
+  material_ui: ^1.1.0
+  cupertino_icons: ^1.0.8
+  # 状态管理
+  flutter_riverpod: ^2.6.1
+  # 本地数据库（离线优先）
+  drift: ^2.20.0
+  drift_flutter: ^0.2.0
+  uuid: ^4.5.1
+  intl: ^0.20.2
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^6.0.0
+  build_runner: ^2.4.13
+  drift_dev: ^2.20.0
+
+flutter:
+  uses-material-design: true

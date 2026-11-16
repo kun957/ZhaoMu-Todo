@@ -1,0 +1,107 @@
+# 轻清单（todo）
+
+一款 Flutter 写的跨平台待办事项应用，形态参考 [Todo清单](https://todo.evestudio.cn/)：
+手机随手记、电脑上看板，本地优先、离线可用。
+
+当前是 **MVP 版本（单机）**：没有账号，也没有云同步，数据全部存在本机 SQLite 里。
+
+---
+
+## 已实现
+
+- **三视图**：今天 / 明天 / 全部，按自然日划分，跨零点自动刷新
+- **任务管理**：新建、编辑（标题 / 备注 / 日期 / 优先级）、勾选完成、软删除
+- **拖拽排序**：手机长按拖拽，桌面右侧有拖拽手柄；顺序写入数据库并持久化
+- **响应式布局**：宽度 ≥ 900 时自动切成「左侧导航栏 + 右侧列表」，否则用底部导航切换
+- **深色模式**：跟随系统
+- **数据持久化**：drift（SQLite）响应式查询，改一处、界面自动刷新
+
+## 技术栈
+
+| 层 | 选型 | 说明 |
+|---|---|---|
+| UI | Flutter 3.50 + Material 3 | 一套代码覆盖 Android / iOS / Windows / macOS / Linux / Web |
+| 状态 | flutter_riverpod 2.x | `StreamProvider` 直接订阅数据库流 |
+| 数据 | drift + sqlite3 | 类型安全 SQL，编译期检查 |
+| 模型 | 纯 Dart 类（drift 生成） | 无 JSON 序列化负担 |
+
+> 注意：Flutter 3.47 起 `package:flutter/material.dart` 已废弃，
+> Material 组件拆到了独立的 `material_ui` 包，本项目已按新方式引入。
+
+## 目录结构
+
+```
+lib/
+├── main.dart                     入口，挂载 ProviderScope
+├── app.dart                      MaterialApp 与主题
+├── core/
+│   ├── day.dart                  自然日工具（今天/明天/逾期判定）
+│   └── theme.dart                配色、优先级颜色
+├── data/
+│   ├── database.dart             drift 表定义（含同步预留字段）
+│   ├── database.g.dart           build_runner 生成
+│   └── task_repository.dart      所有读写收口在这里
+└── features/
+    ├── tasks/
+    │   ├── home_shell.dart       窄屏/宽屏两套外壳
+    │   ├── task_list_page.dart   三视图共用列表页
+    │   ├── task_providers.dart   riverpod 数据源
+    │   └── widgets/              任务卡片、快速添加、编辑面板
+    └── settings/settings_page.dart
+```
+
+## 运行
+
+环境已在本机配置好（Flutter 3.50.0 / JDK 21 / Android SDK）。
+
+```powershell
+cd D:\android_studio\project\TODO\todo
+flutter run -d windows      # 桌面调试（需要 Visual Studio C++ 工具链）
+flutter run                 # 连上手机/模拟器后调试 Android
+flutter devices             # 查看可用设备
+```
+
+### 构建
+
+```powershell
+flutter build apk --release          # Android
+flutter build windows --release      # Windows（需安装 VS「使用 C++ 的桌面开发」）
+flutter build macos --release        # 只能在 macOS 上执行
+flutter build ios --release          # 只能在 macOS + Xcode 上执行
+flutter build linux --release        # 只能在 Linux 上执行
+flutter build web --release          # 产物在 build/web
+```
+
+产物位置：`build\app\outputs\flutter-apk\app-release.apk`
+
+### 改了数据库表结构之后
+
+drift 的 `.g.dart` 是生成代码，改完 `lib/data/database.dart` 必须重新生成：
+
+```powershell
+dart run build_runner build
+```
+
+改表结构同时要加 `schemaVersion` 迁移，否则老用户升级会崩（MVP 阶段可直接卸载重装）。
+
+## 跨平台相关的坑（本机已踩过）
+
+1. **国内镜像**：`PUB_HOSTED_URL=https://pub.flutter-io.cn`、
+   `FLUTTER_STORAGE_BASE_URL=https://storage.flutter-io.cn`，否则 `pub get` 会卡。
+2. **Gradle 发行包**：`services.gradle.org` 国内基本下不动，已把
+   `android/gradle/wrapper/gradle-wrapper.properties` 的 `distributionUrl`
+   换成腾讯云镜像 `https://mirrors.cloud.tencent.com/gradle/`。
+3. **JDK 版本**：Android Gradle Plugin 对 JDK 25 支持不稳，已下载
+   `D:\jdk\jdk-21.0.13+9` 并执行 `flutter config --jdk-dir` 锁定。
+4. **Windows 开发者模式**：Flutter 给插件建符号链接需要该权限，
+   否则 `flutter pub get` 会报 "Building with plugins requires symlink support"。
+5. **iOS / macOS 必须用 Mac 构建**，Windows 上无解；可用 GitHub Actions 云打包。
+
+## 后续路线
+
+- [ ] 番茄钟（计时、白噪音、专注统计）
+- [ ] 重复任务（每天 / 每周 / 工作日）
+- [ ] 账号 + 云同步：`updated_at` + 墓碑字段已预留，按「推送本地变更 → 拉取增量 → 字段级 LWW 合并」实现
+- [ ] 桌面增强：托盘、开机自启、全局快捷键（`tray_manager` / `launch_at_startup` / `hotkey_manager`）
+- [ ] 本地通知提醒（`flutter_local_notifications` + `timezone`）
+- [ ] 归档与回收站
