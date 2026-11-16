@@ -1,6 +1,12 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/desktop_shell.dart';
+import '../../core/theme_controller.dart';
+import '../../core/theme_presets.dart';
 
 /// 设置页：MVP 阶段先做信息展示，把「数据在哪、接下来做什么」讲清楚。
 class SettingsPage extends StatelessWidget {
@@ -44,6 +50,8 @@ class SettingsPage extends StatelessWidget {
                 ],
                 _SectionCard(
                   children: [
+                    const _ThemePickerTile(),
+                    const Divider(height: 1),
                     ListTile(
                       leading: const Icon(Icons.dark_mode_outlined),
                       title: const Text('外观'),
@@ -74,7 +82,7 @@ class SettingsPage extends StatelessWidget {
                     ListTile(
                       leading: const Icon(Icons.info_outline),
                       title: const Text('关于'),
-                      subtitle: const Text('轻清单 0.6.0 · Flutter 跨平台版本'),
+                      subtitle: const Text('轻清单 0.7.0 · Flutter 跨平台版本'),
                     ),
                   ],
                 ),
@@ -88,6 +96,132 @@ class SettingsPage extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 主题色选择：三套手调预设 +（移动端）「跟随壁纸」。
+class _ThemePickerTile extends ConsumerWidget {
+  const _ThemePickerTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final current = ref.watch(themeSeedProvider);
+    final brightness = theme.brightness;
+    final canFollowWallpaper =
+        !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(16, 14, 16, 16),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(
+            children: [
+              Icon(
+                Icons.palette_outlined,
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 16),
+              Text('主题色', style: theme.textTheme.bodyLarge),
+            ],
+          ),
+          const SizedBox(height: 12),
+          Wrap(
+            spacing: 14,
+            runSpacing: 10,
+            children: [
+              for (final preset in ThemePreset.values)
+                _Swatch(
+                  color: preset.previewColor(brightness),
+                  label: preset.label,
+                  selected: current == preset.seed,
+                  onTap: () =>
+                      ref.read(themeSeedProvider.notifier).select(preset.seed),
+                ),
+              if (canFollowWallpaper)
+                _Swatch(
+                  gradient: const SweepGradient(
+                    colors: [
+                      Color(0xFF1F6F5C),
+                      Color(0xFF2C5A85),
+                      Color(0xFFA34E37),
+                      Color(0xFF1F6F5C),
+                    ],
+                  ),
+                  label: '跟随壁纸',
+                  selected: current == AppThemeSeed.auto,
+                  onTap: () => ref
+                      .read(themeSeedProvider.notifier)
+                      .select(AppThemeSeed.auto),
+                ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+class _Swatch extends StatelessWidget {
+  const _Swatch({
+    this.color,
+    this.gradient,
+    required this.label,
+    required this.selected,
+    required this.onTap,
+  });
+
+  final Color? color;
+  final Gradient? gradient;
+  final String label;
+  final bool selected;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return InkWell(
+      onTap: onTap,
+      borderRadius: BorderRadius.circular(12),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 4),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 180),
+              width: 36,
+              height: 36,
+              decoration: BoxDecoration(
+                color: color,
+                gradient: gradient,
+                shape: BoxShape.circle,
+                border: Border.all(
+                  color: selected
+                      ? theme.colorScheme.onSurface
+                      : Colors.transparent,
+                  width: 2,
+                ),
+              ),
+              child: selected
+                  ? const Icon(Icons.check, size: 18, color: Colors.white)
+                  : null,
+            ),
+            const SizedBox(height: 5),
+            Text(
+              label,
+              style: theme.textTheme.labelSmall?.copyWith(
+                color: selected
+                    ? theme.colorScheme.onSurface
+                    : theme.colorScheme.onSurfaceVariant,
+                fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+              ),
+            ),
+          ],
         ),
       ),
     );

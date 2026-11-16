@@ -1,5 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
+import 'theme_presets.dart';
+
 /// 品牌主色：低饱和的青绿（马尔斯绿一路），长时间注视不刺眼。
 const Color kBrandGreen = Color(0xFF2E8B75);
 
@@ -31,31 +33,27 @@ Color priorityColor(int priority) {
 class AppTheme {
   const AppTheme._();
 
-  static ThemeData light([ColorScheme? dynamicScheme]) =>
-      _build(Brightness.light, dynamicScheme);
+  static ThemeData light([ColorScheme? dynamicScheme, ThemePreset? preset]) =>
+      _build(Brightness.light, dynamicScheme, preset);
 
-  static ThemeData dark([ColorScheme? dynamicScheme]) =>
-      _build(Brightness.dark, dynamicScheme);
+  static ThemeData dark([ColorScheme? dynamicScheme, ThemePreset? preset]) =>
+      _build(Brightness.dark, dynamicScheme, preset);
 
-  static ThemeData _build(Brightness brightness, ColorScheme? dynamicScheme) {
-    final isLight = brightness == Brightness.light;
-    final base = dynamicScheme ??
-        ColorScheme.fromSeed(seedColor: kBrandGreen, brightness: brightness);
-    // 只保留动态色的语义色（primary/secondary/tertiary），
-    // 表面色固定成中性白/深灰，保证内容区永远是干净的画布。
-    final scheme = base.copyWith(
-      surface: isLight ? Colors.white : const Color(0xFF1A1F1D),
-      surfaceContainerHighest:
-          isLight ? const Color(0xFFEFF3F1) : const Color(0xFF262C2A),
-    );
+  static ThemeData _build(
+    Brightness brightness,
+    ColorScheme? dynamicScheme,
+    ThemePreset? preset,
+  ) {
+    final effective = preset ?? ThemePreset.green;
+    // 有动态色就用动态色（Android 12+），否则用当前选中的预设
+    final scheme = dynamicScheme ?? effective.toScheme(brightness);
 
     final fieldRadius = BorderRadius.circular(16);
 
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      scaffoldBackgroundColor:
-          isLight ? const Color(0xFFF5F7F6) : const Color(0xFF121614),
+      scaffoldBackgroundColor: effective.backgroundFor(brightness),
       splashFactory: InkSparkle.splashFactory,
       visualDensity: VisualDensity.standard,
 
