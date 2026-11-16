@@ -30,6 +30,21 @@
 > 本机 Android 模拟器起不来（提示需要 WHPX 虚拟化支持），所以没有截图；
 > 装到真机或开启 Hyper-V 平台的机器上即可运行。
 
+## 应用图标
+
+设计跟 App 内的品牌标识一致：马尔斯绿渐变底 + 白色圆角对勾。
+
+- 源图：`assets/icon/app_icon.png`（1024×1024），由 `tool/gen_icon.py` 用 Pillow 生成
+- 生成配置：`flutter_launcher_icons.yaml`
+- 改完图标重新铺开：
+
+```powershell
+python tool/gen_icon.py            # 重新画源图
+dart run flutter_launcher_icons    # 生成各平台尺寸
+```
+
+它会同时覆盖 Android（含 8.0+ 自适应图标的前景/背景两层）、iOS、macOS、Web、Windows。
+
 ## 数据存在哪
 
 | 平台 | 文件路径 |
