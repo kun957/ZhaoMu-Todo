@@ -15,6 +15,7 @@ class TaskTile extends StatelessWidget {
     required this.onTap,
     this.showDragHandle = false,
     this.dragIndex,
+    this.showDue = true,
   });
 
   final Task task;
@@ -23,6 +24,9 @@ class TaskTile extends StatelessWidget {
   final VoidCallback onTap;
   final bool showDragHandle;
   final int? dragIndex;
+
+  /// 在「全部待办」这类已经按日期分组的页面里，卡片上再显示一次日期是冗余的。
+  final bool showDue;
 
   @override
   Widget build(BuildContext context) {
@@ -84,44 +88,50 @@ class TaskTile extends StatelessWidget {
                                 : theme.colorScheme.onSurface,
                           ),
                         ),
-                        const SizedBox(height: 4),
-                        Row(
-                          children: [
-                            if (task.priority > 0) ...[
-                              Container(
-                                width: 6,
-                                height: 6,
-                                decoration: BoxDecoration(
-                                  color: priorityColor(task.priority),
-                                  shape: BoxShape.circle,
+                        if (showDue ||
+                            task.priority > 0 ||
+                            task.recurrence.isNotEmpty ||
+                            task.notes.isNotEmpty) ...[
+                          const SizedBox(height: 4),
+                          Row(
+                            children: [
+                              if (task.priority > 0) ...[
+                                Container(
+                                  width: 6,
+                                  height: 6,
+                                  decoration: BoxDecoration(
+                                    color: priorityColor(task.priority),
+                                    shape: BoxShape.circle,
+                                  ),
                                 ),
-                              ),
-                              const SizedBox(width: 6),
+                                const SizedBox(width: 6),
+                              ],
+                              if (showDue)
+                                Text(
+                                  dueLabel(task.dueAt, today),
+                                  style: theme.textTheme.labelSmall?.copyWith(
+                                    color: theme.colorScheme.onSurfaceVariant,
+                                  ),
+                                ),
+                              if (task.recurrence.isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                Icon(
+                                  Icons.repeat,
+                                  size: 12,
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ],
+                              if (task.notes.isNotEmpty) ...[
+                                const SizedBox(width: 8),
+                                Icon(
+                                  Icons.notes,
+                                  size: 12,
+                                  color: theme.colorScheme.onSurfaceVariant,
+                                ),
+                              ],
                             ],
-                            Text(
-                              dueLabel(task.dueAt, today),
-                              style: theme.textTheme.labelSmall?.copyWith(
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ),
-                            if (task.recurrence.isNotEmpty) ...[
-                              const SizedBox(width: 8),
-                              Icon(
-                                Icons.repeat,
-                                size: 12,
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ],
-                            if (task.notes.isNotEmpty) ...[
-                              const SizedBox(width: 8),
-                              Icon(
-                                Icons.notes,
-                                size: 12,
-                                color: theme.colorScheme.onSurfaceVariant,
-                              ),
-                            ],
-                          ],
-                        ),
+                          ),
+                        ],
                       ],
                     ),
                   ),

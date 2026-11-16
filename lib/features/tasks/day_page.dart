@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/day.dart';
+import 'all_tasks_page.dart';
 import 'date_strip.dart';
 import 'inbox_page.dart';
 import 'task_providers.dart';
@@ -71,6 +72,13 @@ class DayPage extends ConsumerWidget {
                             ),
                           ),
                         ),
+                      _AllTasksButton(
+                        onTap: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const AllTasksPage(),
+                          ),
+                        ),
+                      ),
                       _InboxButton(
                         count: inboxCount,
                         onTap: () => Navigator.of(context).push(
@@ -119,6 +127,33 @@ class DayPage extends ConsumerWidget {
     if (isSameDay(selected, addDays(today, 1))) return '明天';
     if (isSameDay(selected, addDays(today, -1))) return '昨天';
     return '${selected.month}月${selected.day}日';
+  }
+}
+
+/// 「全部待办」入口：一屏看完所有未完成的。
+class _AllTasksButton extends StatelessWidget {
+  const _AllTasksButton({required this.onTap});
+
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Tooltip(
+      message: '全部待办',
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(12),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+          child: Icon(
+            Icons.format_list_bulleted,
+            size: 20,
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
+        ),
+      ),
+    );
   }
 }
 

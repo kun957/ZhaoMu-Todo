@@ -47,3 +47,8 @@ final monthTasksProvider = StreamProvider.family<List<Task>, DateTime>(
 final inboxTasksProvider = StreamProvider<List<Task>>(
   (ref) => ref.watch(taskRepositoryProvider).watchInbox(),
 );
+
+/// 所有未完成的任务，供「全部待办」页按日期分组展示。
+final openTasksProvider = StreamProvider<List<Task>>(
+  (ref) => ref.watch(taskRepositoryProvider).watchOpen(),
+);

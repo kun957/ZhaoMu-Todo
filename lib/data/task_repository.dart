@@ -76,6 +76,17 @@ class TaskRepository {
     return query.watch();
   }
 
+  /// 监听所有未完成的任务，按日期升序、同一天按手动顺序。
+  Stream<List<Task>> watchOpen() {
+    final query = _db.select(_db.tasks)
+      ..where((t) => t.deleted.equals(false) & t.done.equals(false))
+      ..orderBy([
+        (t) => OrderingTerm(expression: t.dueAt),
+        (t) => OrderingTerm(expression: t.sortOrder),
+      ]);
+    return query.watch();
+  }
+
   /// 监听一段时间内完成的任务（按 completedAt），统计页按天聚合。
   Stream<List<Task>> watchCompletedBetween(DateTime start, DateTime end) {
     final query = _db.select(_db.tasks)
