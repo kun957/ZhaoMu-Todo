@@ -15,21 +15,35 @@ final taskRepositoryProvider = Provider<TaskRepository>(
   (ref) => TaskRepository(ref.watch(databaseProvider)),
 );
 
-/// 「今天」的 00:00。由 HomeShell 在跨零点时刷新，避免应用挂着过夜后
-/// 列表还停留在昨天的数据上。
+/// 「今天」的 00:00。由 HomeShell 在跨零点时刷新。
 final todayProvider = StateProvider<DateTime>(
   (ref) => startOfDay(DateTime.now()),
 );
 
-/// 相对今天偏移 [offset] 天的任务流：0 是今天，1 是明天。
-final dayTasksProvider = StreamProvider.family<List<Task>, int>((ref, offset) {
-  final today = ref.watch(todayProvider);
-  final repo = ref.watch(taskRepositoryProvider);
-  return repo.watchDay(addDays(today, offset));
-});
+/// 首页当前选中的日期。日期条、日历页都改它。
+final selectedDateProvider = StateProvider<DateTime>(
+  (ref) => ref.read(todayProvider),
+);
 
-/// 全部任务（含收件箱）。
-final allTasksProvider = StreamProvider<List<Task>>((ref) {
-  final repo = ref.watch(taskRepositoryProvider);
-  return repo.watchAll();
-});
+/// 底部导航当前的下标。日历页点某天要跳回首页，所以状态放到全局。
+final homeTabProvider = StateProvider<int>((ref) => 0);
+
+/// 首页当前显示的月份（日历页用）。
+final visibleMonthProvider = StateProvider<DateTime>(
+  (ref) => startOfMonth(ref.read(todayProvider)),
+);
+
+/// 某一天的任务流。
+final dayTasksProvider = StreamProvider.family<List<Task>, DateTime>(
+  (ref, day) => ref.watch(taskRepositoryProvider).watchDay(day),
+);
+
+/// 某个月的任务流，日历页按天分组渲染。
+final monthTasksProvider = StreamProvider.family<List<Task>, DateTime>(
+  (ref, month) => ref.watch(taskRepositoryProvider).watchMonth(month),
+);
+
+/// 没有安排日期的任务（收件箱）。
+final inboxTasksProvider = StreamProvider<List<Task>>(
+  (ref) => ref.watch(taskRepositoryProvider).watchInbox(),
+);

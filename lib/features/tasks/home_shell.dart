@@ -5,13 +5,15 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/day.dart';
 import '../../core/theme.dart';
+import '../calendar/calendar_page.dart';
 import '../focus/focus_page.dart';
 import '../settings/settings_page.dart';
-import 'task_list_page.dart';
+import 'day_page.dart';
 import 'task_providers.dart';
 
-/// 应用外壳：窄屏用底部导航，宽屏自动切成左侧导航栏，
-/// 页面本身完全复用（靠宽度断点，而不是平台判断）。
+/// 应用外壳：窄屏用底部导航，宽屏自动切成左侧导航栏。
+///
+/// 四个入口对应四个使用场景：看今天的任务、看整月安排、专注、设置。
 class HomeShell extends ConsumerStatefulWidget {
   const HomeShell({super.key});
 
@@ -20,22 +22,23 @@ class HomeShell extends ConsumerStatefulWidget {
 }
 
 class _HomeShellState extends ConsumerState<HomeShell> {
-  int _index = 0;
   Timer? _midnightTimer;
 
   static const List<({String label, IconData icon, IconData selected})> _tabs =
       [
-    (label: '今天', icon: Icons.today_outlined, selected: Icons.today),
-    (label: '明天', icon: Icons.event_outlined, selected: Icons.event),
-    (label: '全部', icon: Icons.inbox_outlined, selected: Icons.inbox),
+    (label: '首页', icon: Icons.home_outlined, selected: Icons.home),
+    (
+      label: '日历',
+      icon: Icons.calendar_month_outlined,
+      selected: Icons.calendar_month
+    ),
     (label: '专注', icon: Icons.timer_outlined, selected: Icons.timer),
     (label: '设置', icon: Icons.settings_outlined, selected: Icons.settings),
   ];
 
   static const List<Widget> _pages = [
-    TaskListPage(mode: TaskViewMode.today),
-    TaskListPage(mode: TaskViewMode.tomorrow),
-    TaskListPage(mode: TaskViewMode.all),
+    DayPage(),
+    CalendarPage(),
     FocusPage(),
     SettingsPage(),
   ];
@@ -46,7 +49,8 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     _scheduleMidnightRefresh();
   }
 
-  /// 应用常驻过夜时，「今天」要跟着零点滚动，否则第二天打开还是昨天。
+  /// 应用常驻过夜时，「今天」要跟着零点滚动。
+  /// 如果用户当时正停在「今天」，选中日期也一起跳到新的一天。
   void _scheduleMidnightRefresh() {
     _midnightTimer?.cancel();
     final now = DateTime.now();
@@ -54,7 +58,13 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     _midnightTimer = Timer(
       nextMidnight.difference(now) + const Duration(seconds: 1),
       () {
-        ref.read(todayProvider.notifier).state = startOfDay(DateTime.now());
+        final oldToday = ref.read(todayProvider);
+        final selected = ref.read(selectedDateProvider);
+        final newToday = startOfDay(DateTime.now());
+        ref.read(todayProvider.notifier).state = newToday;
+        if (isSameDay(selected, oldToday)) {
+          ref.read(selectedDateProvider.notifier).state = newToday;
+        }
         _scheduleMidnightRefresh();
       },
     );
@@ -68,15 +78,17 @@ class _HomeShellState extends ConsumerState<HomeShell> {
 
   @override
   Widget build(BuildContext context) {
+    final index = ref.watch(homeTabProvider);
     final wide = MediaQuery.sizeOf(context).width >= 900;
-    final body = IndexedStack(index: _index, children: _pages);
+    final body = IndexedStack(index: index, children: _pages);
 
     if (!wide) {
       return Scaffold(
         body: body,
         bottomNavigationBar: NavigationBar(
-          selectedIndex: _index,
-          onDestinationSelected: (value) => setState(() => _index = value),
+          selectedIndex: index,
+          onDestinationSelected: (value) =>
+              ref.read(homeTabProvider.notifier).state = value,
           destinations: [
             for (final tab in _tabs)
               NavigationDestination(
@@ -97,8 +109,9 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             extended: true,
             minExtendedWidth: 220,
             backgroundColor: theme.colorScheme.surface,
-            selectedIndex: _index,
-            onDestinationSelected: (value) => setState(() => _index = value),
+            selectedIndex: index,
+            onDestinationSelected: (value) =>
+                ref.read(homeTabProvider.notifier).state = value,
             leading: Padding(
               padding: const EdgeInsets.fromLTRB(16, 24, 16, 20),
               child: Row(

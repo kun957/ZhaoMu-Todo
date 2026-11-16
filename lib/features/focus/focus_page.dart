@@ -24,7 +24,8 @@ class _FocusPageState extends ConsumerState<FocusPage> {
   @override
   void initState() {
     super.initState();
-    _noticeSub = ref.read(pomodoroProvider.notifier).notices.listen(_showNotice);
+    _noticeSub =
+        ref.read(pomodoroProvider.notifier).notices.listen(_showNotice);
   }
 
   void _showNotice(String message) {
@@ -187,9 +188,7 @@ class _Controls extends ConsumerWidget {
       );
     }
 
-    final label = state.isPaused
-        ? '继续'
-        : (state.isFocus ? '开始专注' : '开始休息');
+    final label = state.isPaused ? '继续' : (state.isFocus ? '开始专注' : '开始休息');
 
     return Column(
       mainAxisSize: MainAxisSize.min,

@@ -45,6 +45,36 @@ class TaskRepository {
     return query.watch();
   }
 
+  /// 监听某个月的任务（日历页用），按日期与手动顺序排。
+  Stream<List<Task>> watchMonth(DateTime month) {
+    final start = startOfMonth(month);
+    final end = addMonths(start, 1);
+    final query = _db.select(_db.tasks)
+      ..where(
+        (t) =>
+            t.deleted.equals(false) &
+            t.dueAt.isBiggerOrEqualValue(start) &
+            t.dueAt.isSmallerThanValue(end),
+      )
+      ..orderBy([
+        (t) => OrderingTerm(expression: t.done),
+        (t) => OrderingTerm(expression: t.dueAt),
+        (t) => OrderingTerm(expression: t.sortOrder),
+      ]);
+    return query.watch();
+  }
+
+  /// 监听收件箱：还没有安排日期的任务。
+  Stream<List<Task>> watchInbox() {
+    final query = _db.select(_db.tasks)
+      ..where((t) => t.deleted.equals(false) & t.dueAt.isNull())
+      ..orderBy([
+        (t) => OrderingTerm(expression: t.done),
+        (t) => OrderingTerm(expression: t.sortOrder),
+      ]);
+    return query.watch();
+  }
+
   /// 新建任务。[dueAt] 为 null 时进入收件箱。
   Future<void> create({
     required String title,

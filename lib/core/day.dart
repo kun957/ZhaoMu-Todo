@@ -33,3 +33,35 @@ String headerDateLabel(DateTime day) {
   const weekdays = ['周一', '周二', '周三', '周四', '周五', '周六', '周日'];
   return '${day.month}月${day.day}日 ${weekdays[day.weekday - 1]}';
 }
+
+/// 单个字的星期，日期条上空间紧张时用。
+const List<String> kWeekdayShort = ['一', '二', '三', '四', '五', '六', '日'];
+
+/// 该日期所在周的周一（本地自然日）。
+DateTime startOfWeek(DateTime day) =>
+    addDays(startOfDay(day), -(day.weekday - 1));
+
+/// 该日期所在周的 7 天，周一到周日。
+List<DateTime> weekOf(DateTime day) {
+  final monday = startOfWeek(day);
+  return List.generate(7, (i) => addDays(monday, i));
+}
+
+/// 某个月的 42 天网格（6 行 × 7 列，周一起始），首尾补上相邻月的日期。
+///
+/// 固定 42 格的好处是切换月份时高度不跳动。
+List<DateTime> monthGrid(DateTime month) {
+  final firstOfMonth = DateTime(month.year, month.month, 1);
+  final start = startOfWeek(firstOfMonth);
+  return List.generate(42, (i) => addDays(start, i));
+}
+
+/// 该日期所在月的 1 号。
+DateTime startOfMonth(DateTime day) => DateTime(day.year, day.month, 1);
+
+/// 月份加减，自动处理跨年。
+DateTime addMonths(DateTime month, int delta) =>
+    DateTime(month.year, month.month + delta, 1);
+
+/// 标题里用的月份，例如「2026年11月」。
+String monthTitle(DateTime month) => '${month.year}年${month.month}月';

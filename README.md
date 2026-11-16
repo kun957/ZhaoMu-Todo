@@ -9,7 +9,10 @@
 
 ## 已实现
 
-- **三视图**：今天 / 明天 / 全部，按自然日划分，跨零点自动刷新
+- **日期条**：首页顶部一周 7 天，左右翻周、点哪天看哪天，不再局限于「今天/明天」
+- **日程概览**：月视图网格，每格显示当天任务摘要，点一下跳回首页那天
+- **收件箱**：没排日期的任务收在首页右上角，不占列表视线
+- **跨零点**：应用挂着过夜，「今天」自动滚动到新的一天
 - **番茄钟**：25 分钟专注 / 5 分钟休息，圆环进度、暂停继续、跳过，完成一轮自动入库
 - **专注统计**：今日番茄个数与累计专注分钟，随数据库实时刷新
 - **任务管理**：新建、编辑（标题 / 备注 / 日期 / 优先级）、勾选完成、软删除
@@ -34,9 +37,9 @@
 
 在 Android 17（API 37，x86_64）模拟器上实拍：
 
-| 今天（空态） | 任务列表 | 专注 |
+| 首页（日期条） | 日程概览 | 专注 |
 |---|---|---|
-| ![今天空态](docs/screenshots/01-today-empty.png) | ![任务列表](docs/screenshots/02-today-list.png) | ![专注页](docs/screenshots/03-focus.png) |
+| ![首页](docs/screenshots/11-home.png) | ![日程概览](docs/screenshots/12-calendar.png) | ![专注页](docs/screenshots/03-focus.png) |
 
 Windows 桌面版（宽度 ≥ 900 时自动切成左侧导航栏，同一套页面代码）：
 
@@ -106,10 +109,15 @@ lib/
     │   ├── pomodoro_controller.dart  接真实时钟、写库、发提醒
     │   └── focus_providers.dart
     ├── tasks/
-    │   ├── home_shell.dart       窄屏/宽屏两套外壳
-    │   ├── task_list_page.dart   三视图共用列表页
+    │   ├── home_shell.dart       窄屏/宽屏两套外壳，4 个入口
+    │   ├── day_page.dart         首页：日期条 + 当天任务
+    │   ├── date_strip.dart       顶部一周日期条
+    │   ├── inbox_page.dart       收件箱（无日期任务）
     │   ├── task_providers.dart   riverpod 数据源
-    │   └── widgets/              任务卡片、快速添加、编辑面板
+    │   └── widgets/              任务卡片、快速添加、编辑面板、列表
+    ├── calendar/
+    │   └── calendar_page.dart    日程概览月视图
+    └── focus/
     └── settings/settings_page.dart
 ```
 

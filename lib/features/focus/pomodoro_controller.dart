@@ -81,7 +81,8 @@ class PomodoroController extends StateNotifier<PomodoroViewState> {
 
   void _startTicker() {
     _stopTicker();
-    _ticker = Timer.periodic(const Duration(milliseconds: 500), (_) => _onTick());
+    _ticker =
+        Timer.periodic(const Duration(milliseconds: 500), (_) => _onTick());
   }
 
   void _stopTicker() {
