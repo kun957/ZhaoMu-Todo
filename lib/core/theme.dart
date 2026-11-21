@@ -2,6 +2,16 @@ import 'package:material_ui/material_ui.dart';
 
 import 'theme_presets.dart';
 
+/// 应用字体族：全平台统一用 Noto Sans SC（思源黑体，SIL OFL 1.1，免费商用）。
+///
+/// 选它的理由是对比出来的：把第三方待办 App 的截图和几个候选字族逐字比对，
+/// 笔画结构（"跟"的足字旁、"统"的绞丝旁、"面"的内部）和思源黑体完全一致，
+/// 字形方正饱满、横画平直。MiSans 偏瘦长，Noto 的字面更宽、更像「印刷体」。
+///
+/// 三个字重都是真字体（400/500/600），不是引擎合成粗体，所以笔画边缘干净。
+/// 字体随包发布，缺字（如 ★→ 这类符号）由系统字体逐字回退，不会出现豆腐块。
+const String kAppFontFamily = 'NotoSansSC';
+
 /// 品牌主色：低饱和的青绿（马尔斯绿一路），长时间注视不刺眼。
 const Color kBrandGreen = Color(0xFF2E8B75);
 
@@ -49,11 +59,13 @@ class AppTheme {
     final scheme = dynamicScheme ?? effective.toScheme(brightness);
 
     final fieldRadius = BorderRadius.circular(16);
+    // 全平台统一 MiSans（字体随包发布，缺字走系统回退）
+    final fontFamily = kAppFontFamily;
 
     return ThemeData(
       useMaterial3: true,
       colorScheme: scheme,
-      fontFamily: 'MiSans',
+      fontFamily: fontFamily,
       scaffoldBackgroundColor: effective.backgroundFor(brightness),
       splashFactory: InkSparkle.splashFactory,
       visualDensity: VisualDensity.standard,
@@ -63,49 +75,57 @@ class AppTheme {
           .apply(
             bodyColor: scheme.onSurface,
             displayColor: scheme.onSurface,
-            fontFamily: 'MiSans',
+            fontFamily: fontFamily,
           )
           .copyWith(
             displaySmall: TextStyle(
+              fontFamily: fontFamily,
               fontSize: 34,
               fontWeight: FontWeight.w700,
               letterSpacing: -1.2,
               color: scheme.onSurface,
             ),
             headlineMedium: TextStyle(
+              fontFamily: fontFamily,
               fontSize: 30,
               fontWeight: FontWeight.w700,
               letterSpacing: -0.8,
               color: scheme.onSurface,
             ),
             headlineSmall: TextStyle(
+              fontFamily: fontFamily,
               fontSize: 22,
               fontWeight: FontWeight.w600,
               letterSpacing: -0.3,
               color: scheme.onSurface,
             ),
             titleMedium: TextStyle(
+              fontFamily: fontFamily,
               fontSize: 16,
               fontWeight: FontWeight.w600,
               letterSpacing: -0.2,
               color: scheme.onSurface,
             ),
             bodyLarge: TextStyle(
+              fontFamily: fontFamily,
               fontSize: 16,
               height: 1.45,
               color: scheme.onSurface,
             ),
             bodyMedium: TextStyle(
+              fontFamily: fontFamily,
               fontSize: 14,
               height: 1.45,
               color: scheme.onSurface,
             ),
             bodySmall: TextStyle(
+              fontFamily: fontFamily,
               fontSize: 12,
               height: 1.4,
               color: scheme.onSurfaceVariant,
             ),
             labelSmall: TextStyle(
+              fontFamily: fontFamily,
               fontSize: 11,
               letterSpacing: 0.2,
               color: scheme.onSurfaceVariant,
@@ -175,7 +195,13 @@ class AppTheme {
         side: BorderSide.none,
         backgroundColor: scheme.surfaceContainerHighest.withValues(alpha: 0.55),
         selectedColor: scheme.primaryContainer,
-        labelStyle: TextStyle(fontSize: 13, color: scheme.onSurface),
+        // 单独给 chip 指定字体：labelStyle 不走 textTheme，不写就用系统默认字体，
+        // 会和正文的 Noto Sans SC 不一样。
+        labelStyle: TextStyle(
+          fontFamily: fontFamily,
+          fontSize: 13,
+          color: scheme.onSurface,
+        ),
         padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 2),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
       ),
@@ -186,7 +212,13 @@ class AppTheme {
             borderRadius: BorderRadius.circular(kRadius + 2),
           ),
           padding: const EdgeInsets.symmetric(horizontal: 22, vertical: 14),
-          textStyle: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600),
+          // textStyle 不走 textTheme，不写 fontFamily 就回落到系统默认字体，
+          // 和正文的 Noto Sans SC 不是一套（chip 那边踩过同样的坑）。
+          textStyle: TextStyle(
+            fontFamily: fontFamily,
+            fontSize: 15,
+            fontWeight: FontWeight.w600,
+          ),
         ),
       ),
 

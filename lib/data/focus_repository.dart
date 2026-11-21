@@ -27,15 +27,20 @@ class FocusRepository {
   final AppDatabase _db;
 
   /// 记录一轮完成的专注。
+  ///
+  /// [taskId] 是这一轮关联的任务（「轻触选择专注事件」选中的那件事），
+  /// 可以为空 —— 没关联也不影响计一个番茄。
   Future<void> record({
     required DateTime startedAt,
     required Duration duration,
+    String? taskId,
     bool completed = true,
   }) async {
     final now = DateTime.now();
     await _db.into(_db.focusSessions).insert(
           FocusSessionsCompanion.insert(
             id: _uuid.v4(),
+            taskId: Value(taskId),
             startedAt: startedAt,
             endedAt: startedAt.add(duration),
             durationSeconds: duration.inSeconds,

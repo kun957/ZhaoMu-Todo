@@ -1,7 +1,10 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/bulk_move.dart';
 import '../../core/day.dart';
+import '../../data/backup_service.dart';
 import '../../data/database.dart';
+import '../../data/public_backup_exporter.dart';
 import '../../data/task_repository.dart';
 
 /// 全局唯一的数据库实例，随应用生命周期关闭。
@@ -13,6 +16,30 @@ final databaseProvider = Provider<AppDatabase>((ref) {
 
 final taskRepositoryProvider = Provider<TaskRepository>(
   (ref) => TaskRepository(ref.watch(databaseProvider)),
+);
+
+/// 备份写入/读取的公共目录（Android 的「文档/朝暮Todo」等，卸载不会删）。
+final publicBackupExporterProvider = Provider<PublicBackupExporter>(
+  (ref) => const PublicBackupExporter(),
+);
+
+/// 是否已经拿到备份目录的 SAF 授权。
+///
+/// 首页顶部的提醒条读它：未授权时一直显示「去授权」，授权成功后
+/// `ref.invalidate(folderAccessProvider)` 就会立刻消失。
+///
+/// 注意 Android 的持久目录授权在**卸载时会被系统清掉**，所以重装后
+/// 这里必然是 false —— 这是系统安全模型，App 自己无法恢复。
+final folderAccessProvider = FutureProvider<bool>(
+  (ref) => ref.watch(publicBackupExporterProvider).hasFolderAccess(),
+);
+
+/// 备份 / 恢复。导入后数据库是同一个连接，drift 的 stream 会自动把新数据推给界面。
+final backupServiceProvider = Provider<BackupService>(
+  (ref) => BackupService(
+    ref.watch(databaseProvider),
+    publicExporter: ref.watch(publicBackupExporterProvider),
+  ),
 );
 
 /// 「今天」的 00:00。由 HomeShell 在跨零点时刷新。
@@ -38,6 +65,15 @@ final dayTasksProvider = StreamProvider.family<List<Task>, DateTime>(
   (ref, day) => ref.watch(taskRepositoryProvider).watchDay(day),
 );
 
+/// 批量移动面板里「选中的若干天」对应的任务流。
+///
+/// key 是 [DaySelection]（值对象），点选日期不会重复订阅；
+/// autoDispose 让面板关掉后这些临时查询自动回收。
+final daysTasksProvider = StreamProvider.autoDispose
+    .family<List<Task>, DaySelection>((ref, selection) {
+  return ref.watch(taskRepositoryProvider).watchOnDays(selection.days);
+});
+
 /// 某个月的任务流，日历页按天分组渲染。
 final monthTasksProvider = StreamProvider.family<List<Task>, DateTime>(
   (ref, month) => ref.watch(taskRepositoryProvider).watchMonth(month),
@@ -52,3 +88,12 @@ final inboxTasksProvider = StreamProvider<List<Task>>(
 final openTasksProvider = StreamProvider<List<Task>>(
   (ref) => ref.watch(taskRepositoryProvider).watchOpen(),
 );
+
+/// 今天之前还没完成的待办（昨天遗留 + 更早的逾期）。
+///
+/// 首页每天第一眼的「要不要移到今天」读它；跨过零点时 [todayProvider] 一变，
+/// 这条流会跟着重新订阅，刚变成「昨天」的那天才算进来。
+final overdueTasksProvider = StreamProvider<List<Task>>((ref) {
+  final today = ref.watch(todayProvider);
+  return ref.watch(taskRepositoryProvider).watchOverdueBefore(today);
+});

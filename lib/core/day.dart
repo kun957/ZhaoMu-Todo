@@ -17,6 +17,16 @@ DateTime addDays(DateTime value, int days) =>
 bool isSameDay(DateTime a, DateTime b) =>
     a.year == b.year && a.month == b.month && a.day == b.day;
 
+/// 两个日期相差几个自然日（[to] 晚于 [from] 时为正）。
+///
+/// 先按 UTC 的「年月日」重排再相减：直接用本地时间做差，
+/// 遇上夏令时切换的那一天会算出 23 / 25 小时，`inDays` 就会少算一天。
+int daysBetween(DateTime from, DateTime to) {
+  final a = DateTime.utc(from.year, from.month, from.day);
+  final b = DateTime.utc(to.year, to.month, to.day);
+  return b.difference(a).inDays;
+}
+
 /// 把截止日期渲染成人话标签；[today] 需传入今天 00:00。
 String dueLabel(DateTime? due, DateTime today) {
   if (due == null) return '收集箱';

@@ -1,8 +1,10 @@
 import 'package:drift/drift.dart';
 import 'package:uuid/uuid.dart';
 
+import '../core/bulk_move.dart';
 import '../core/day.dart';
 import '../core/recurrence_rule.dart';
+import '../core/task_sort.dart';
 import 'database.dart';
 
 const Uuid _uuid = Uuid();
@@ -87,6 +89,121 @@ class TaskRepository {
     return query.watch();
   }
 
+  /// 监听 [day] 之前（不含当天）还没完成的任务：昨天的、更早的逾期都算遗留。
+  ///
+  /// 首页每天第一眼的「要不要移到今天」读这一条流；按日期升序，
+  /// 所以 `first` 就是拖得最久的那条。
+  Stream<List<Task>> watchOverdueBefore(DateTime day) {
+    final before = startOfDay(day);
+    final query = _db.select(_db.tasks)
+      ..where(
+        (t) =>
+            t.deleted.equals(false) &
+            t.done.equals(false) &
+            t.dueAt.isNotNull() &
+            t.dueAt.isSmallerThanValue(before),
+      )
+      ..orderBy([
+        (t) => OrderingTerm(expression: t.dueAt),
+        (t) => OrderingTerm(expression: t.sortOrder),
+      ]);
+    return query.watch();
+  }
+
+  /// 把一批任务改到某一天，按传入顺序排到那天已有任务的末尾。
+  ///
+  /// 只改日期和顺序，标题、备注、优先级、重复规则都不动；已软删除的跳过，
+  /// 所以返回值可能小于 [ids] 的长度。整批放在一个事务里，中途失败不会只挪一半。
+  Future<int> moveToDay(Iterable<String> ids, DateTime day) async {
+    final ordered = ids.toList();
+    if (ordered.isEmpty) return 0;
+
+    final target = startOfDay(day);
+    final now = DateTime.now();
+    var moved = 0;
+    await _db.transaction(() async {
+      var order = await _nextOrder(target);
+      for (final id in ordered) {
+        final rows = await (_db.update(_db.tasks)
+              ..where((t) => t.id.equals(id) & t.deleted.equals(false)))
+            .write(
+          TasksCompanion(
+            dueAt: Value(target),
+            sortOrder: Value(order),
+            updatedAt: Value(now),
+          ),
+        );
+        if (rows > 0) {
+          moved += rows;
+          order += _orderStep;
+        }
+      }
+    });
+    return moved;
+  }
+
+  /// 监听指定若干天里的任务，按日期、手动顺序排。
+  ///
+  /// 批量移动面板靠它统计「选中的日期里各有多少条（未完成 / 已完成）」。
+  /// 连续日期会先压成区间再查询，选一整月也只有一组条件。
+  Stream<List<Task>> watchOnDays(Iterable<DateTime> days) {
+    final spans = daySpans(days);
+    if (spans.isEmpty) return Stream<List<Task>>.value(const <Task>[]);
+    return _onSpansQuery(spans).watch();
+  }
+
+  /// 读出指定若干天里的任务（一次性），批量移动执行前核对用。
+  Future<List<Task>> tasksOnDays(Iterable<DateTime> days) async {
+    final spans = daySpans(days);
+    if (spans.isEmpty) return const <Task>[];
+    return _onSpansQuery(spans).get();
+  }
+
+  SimpleSelectStatement<$TasksTable, Task> _onSpansQuery(List<DaySpan> spans) {
+    final query = _db.select(_db.tasks)
+      ..orderBy([
+        (t) => OrderingTerm(expression: t.dueAt),
+        (t) => OrderingTerm(expression: t.sortOrder),
+      ]);
+    query.where((t) {
+      final first = spans.first;
+      var inSpans = t.dueAt.isBiggerOrEqualValue(first.start) &
+          t.dueAt.isSmallerThanValue(first.end);
+      for (final span in spans.skip(1)) {
+        inSpans = inSpans |
+            (t.dueAt.isBiggerOrEqualValue(span.start) &
+                t.dueAt.isSmallerThanValue(span.end));
+      }
+      return t.deleted.equals(false) & inSpans;
+    });
+    return query;
+  }
+
+  /// 把选中日期里的任务批量移到 [to]，可按完成状态筛选。
+  ///
+  /// 目标日期本身不在移动范围内：如果用户把目标日期也选进「来源」，
+  /// 那天的任务原地不动，不会被重新排到末尾。
+  /// 返回值是实际移动的条数（已删除、状态不符、本来就在目标日期的都不算）。
+  Future<int> moveDaysToDay({
+    required Iterable<DateTime> fromDays,
+    required DateTime to,
+    bool includeOpen = true,
+    bool includeDone = false,
+  }) async {
+    if (!includeOpen && !includeDone) return 0;
+
+    final target = startOfDay(to);
+    final source = fromDays.where((day) => !isSameDay(day, target));
+    final tasks = await tasksOnDays(source);
+
+    final ids = <String>[
+      for (final task in tasks)
+        if (task.done ? includeDone : includeOpen) task.id,
+    ];
+    if (ids.isEmpty) return 0;
+    return moveToDay(ids, target);
+  }
+
   /// 监听一段时间内完成的任务（按 completedAt），统计页按天聚合。
   Stream<List<Task>> watchCompletedBetween(DateTime start, DateTime end) {
     final query = _db.select(_db.tasks)
@@ -98,6 +215,25 @@ class TaskRepository {
             t.completedAt.isSmallerThanValue(end),
       )
       ..orderBy([(t) => OrderingTerm(expression: t.completedAt)]);
+    return query.watch();
+  }
+
+  /// 监听某段日期内截止的任务（左闭右开），按 dueAt 升序。
+  ///
+  /// 首页的工作量曲线和热力图都靠这一条流：一次取回整段窗口，
+  /// 在内存里按天聚合，省得一天一个查询。
+  Stream<List<Task>> watchDueBetween(DateTime start, DateTime end) {
+    final from = startOfDay(start);
+    final to = startOfDay(end);
+    final query = _db.select(_db.tasks)
+      ..where(
+        (t) =>
+            t.deleted.equals(false) &
+            t.dueAt.isNotNull() &
+            t.dueAt.isBiggerOrEqualValue(from) &
+            t.dueAt.isSmallerThanValue(to),
+      )
+      ..orderBy([(t) => OrderingTerm(expression: t.dueAt)]);
     return query.watch();
   }
 
@@ -114,16 +250,21 @@ class TaskRepository {
 
     final now = DateTime.now();
     final order = await _nextOrder(dueAt);
+    final day = dueAt == null ? null : startOfDay(dueAt);
+    // 同优先级组里已经拖过顺序的话，新任务按时间插进那个序列；
+    // 没拖过就留空，组内继续按时间排。
+    final rank = await _priorityRankFor(priority, day, now);
     await _db.into(_db.tasks).insert(
           Task(
             id: _uuid.v4(),
             title: text,
             notes: notes.trim(),
-            dueAt: dueAt == null ? null : startOfDay(dueAt),
+            dueAt: day,
             priority: priority,
             done: false,
             deleted: false,
             sortOrder: order,
+            priorityRank: rank,
             createdAt: now,
             updatedAt: now,
             completedAt: null,
@@ -183,6 +324,10 @@ class TaskRepository {
   }
 
   /// 编辑标题、备注、日期、优先级与重复规则。
+  ///
+  /// 优先级改了就是换到另一个「紧急程度组」：新组里如果已经拖过顺序，
+  /// 这条任务按时间重新插个位置；新组没拖过就留空，继续按时间排。
+  /// 只改日期不动组内位置——用户手动排过的顺序优先。
   Future<void> updateDetails(
     Task task, {
     required String title,
@@ -193,12 +338,17 @@ class TaskRepository {
   }) async {
     final text = title.trim();
     if (text.isEmpty) return;
+    final day = dueAt == null ? null : startOfDay(dueAt);
+    final rank = priority == task.priority
+        ? task.priorityRank
+        : await _priorityRankFor(priority, day, task.createdAt);
     await (_db.update(_db.tasks)..where((t) => t.id.equals(task.id))).write(
       TasksCompanion(
         title: Value(text),
         notes: Value(notes.trim()),
-        dueAt: Value(dueAt == null ? null : startOfDay(dueAt)),
+        dueAt: Value(day),
         priority: Value(priority),
+        priorityRank: Value(rank),
         recurrence: Value(recurrence),
         updatedAt: Value(DateTime.now()),
       ),
@@ -231,6 +381,98 @@ class TaskRepository {
         );
       }
     });
+  }
+
+  /// 「按紧急程度」排序下，在某个优先级组里拖动之后重写组内顺序。
+  ///
+  /// 只动这一个组：别的优先级组、按天的手动顺序（sortOrder）都不碰，
+  /// 所以首页、收件箱、全部待办看到的组内顺序始终是同一份。
+  ///
+  /// 组里可能有当前列表看不到的任务（比如别的日期的同优先级任务），
+  /// 它们原来的位置（槽位）保持不变，只有 [orderedIds] 这几条按新顺序
+  /// 填回原来的槽位——这样在首页拖出来的结果和收件箱里拖出来的结果
+  /// 不会互相覆盖。
+  Future<void> reorderPriorityGroup({
+    required int priority,
+    required List<String> orderedIds,
+  }) async {
+    if (orderedIds.isEmpty) return;
+
+    final group = await (_db.select(_db.tasks)
+          ..where(
+            (t) => t.deleted.equals(false) & t.priority.equals(priority),
+          ))
+        .get();
+    final moving = orderedIds.toSet();
+    final current = sortedTasks(group, TaskSortMode.priority);
+    final reordered = <String>[];
+    var cursor = 0;
+    for (final task in current) {
+      if (moving.contains(task.id)) {
+        reordered.add(orderedIds[cursor++]);
+      } else {
+        reordered.add(task.id);
+      }
+    }
+
+    final now = DateTime.now();
+    await _db.batch((batch) {
+      for (var i = 0; i < reordered.length; i++) {
+        batch.update(
+          _db.tasks,
+          TasksCompanion(
+            priorityRank: Value((i + 1) * _orderStep),
+            updatedAt: Value(now),
+          ),
+          where: (t) => t.id.equals(reordered[i]),
+        );
+      }
+    });
+  }
+
+  /// 新任务在同优先级组里的手动位置。
+  ///
+  /// 组里没人拖过（`priorityRank` 全是 null）时返回 null，组内继续按时间排。
+  /// 一旦组里有了手动顺序，就按时间找到插入点取前后 rank 的中值，
+  /// 这样「默认按时间」和「拖过之后按手动」能共存。
+  Future<double?> _priorityRankFor(
+    int priority,
+    DateTime? dueAt,
+    DateTime createdAt,
+  ) async {
+    final ranked = await (_db.select(_db.tasks)
+          ..where(
+            (t) =>
+                t.deleted.equals(false) &
+                t.priority.equals(priority) &
+                t.priorityRank.isNotNull(),
+          )
+          ..orderBy([(t) => OrderingTerm(expression: t.priorityRank)]))
+        .get();
+    if (ranked.isEmpty) return null;
+
+    double? previous;
+    for (final task in ranked) {
+      if (_isLater(task, dueAt, createdAt)) {
+        final next = task.priorityRank!;
+        return previous == null ? next - _orderStep : (previous + next) / 2;
+      }
+      previous = task.priorityRank;
+    }
+    return previous! + _orderStep;
+  }
+
+  /// 已经排好序的 [task] 是不是应该排在这条「[dueAt] + [createdAt]」之后。
+  ///
+  /// 和组内默认排序保持一致：截止日期升序、没有日期的最后、同一天看创建时间。
+  static bool _isLater(Task task, DateTime? dueAt, DateTime createdAt) {
+    final existing = task.dueAt;
+    if (existing == null) {
+      return dueAt != null || task.createdAt.isAfter(createdAt);
+    }
+    if (dueAt == null) return false;
+    if (!existing.isAtSameMomentAs(dueAt)) return existing.isAfter(dueAt);
+    return task.createdAt.isAfter(createdAt);
   }
 
   /// 取同一个「日期分组」里最大的 sortOrder，再往后排。

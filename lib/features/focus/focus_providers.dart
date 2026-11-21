@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../data/focus_repository.dart';
 import '../tasks/task_providers.dart';
+import 'focus_settings_controller.dart';
 import 'pomodoro_controller.dart';
 
 final focusRepositoryProvider = Provider<FocusRepository>(
@@ -9,9 +10,21 @@ final focusRepositoryProvider = Provider<FocusRepository>(
 );
 
 /// 番茄钟控制器：页面销毁后仍应继续走，所以挂在全局 Provider 上。
+///
+/// 时长由 [focusPresetProvider] 决定；用户改时长时先交给引擎判断
+/// 能不能在保持进度的前提下生效，再把引擎实际采用的时长同步回设置里
+/// （比如计时途中被锁定时，持久化的值要回滚到真实生效的那一份）。
 final pomodoroProvider =
     StateNotifierProvider<PomodoroController, PomodoroViewState>((ref) {
-  return PomodoroController(ref.watch(focusRepositoryProvider));
+  final controller = PomodoroController(
+    ref.watch(focusRepositoryProvider),
+    preset: ref.watch(focusPresetProvider),
+  );
+  ref.listen(
+    focusPresetProvider,
+    (previous, next) => controller.applyPreset(next),
+  );
+  return controller;
 });
 
 /// 今日专注汇总，随数据库变化自动刷新。

@@ -1,10 +1,16 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/day.dart';
+import '../../core/theme_controller.dart';
+import '../../data/auto_backup.dart';
+import '../../data/backup_service.dart';
+import '../../data/public_backup_exporter.dart';
 import '../calendar/calendar_page.dart';
+import '../calendar/calendar_providers.dart';
 import '../focus/focus_page.dart';
 import '../settings/settings_page.dart';
 import '../stats/stats_page.dart';
@@ -21,7 +27,8 @@ class HomeShell extends ConsumerStatefulWidget {
   ConsumerState<HomeShell> createState() => _HomeShellState();
 }
 
-class _HomeShellState extends ConsumerState<HomeShell> {
+class _HomeShellState extends ConsumerState<HomeShell>
+    with WidgetsBindingObserver {
   Timer? _midnightTimer;
 
   static const List<({String label, IconData icon, IconData selected})> _tabs =
@@ -52,7 +59,37 @@ class _HomeShellState extends ConsumerState<HomeShell> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    // 启动自动备份：读一次 provider 就会创建控制器并开始监听数据库。
+    // 放在这里而不是设置页，是因为用户可能从来不打开设置。
+    ref.read(autoBackupProvider);
     _scheduleMidnightRefresh();
+    // 等第一帧画完再弹「找到自动备份」的对话框，避免和启动动画抢焦点
+    WidgetsBinding.instance.addPostFrameCallback((_) => _offerAutoRestore());
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _midnightTimer?.cancel();
+    super.dispose();
+  }
+
+  /// App 回到前台时重读系统日历。
+  ///
+  /// 典型场景：用户在系统日历 App 里加了日程，再切回本 App——
+  /// 系统日历不会给 Flutter 发变更通知，必须在这里主动刷新，
+  /// 否则日历页会一直显示切走之前的旧数据。
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      refreshDeviceCalendar(ref);
+    }
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      // 切到后台时立刻补写一次，别等 debounce —— 用户可能切走就直接卸载了
+      unawaited(ref.read(autoBackupProvider.notifier).flushNow());
+    }
   }
 
   /// 应用常驻过夜时，「今天」要跟着零点滚动。
@@ -76,25 +113,303 @@ class _HomeShellState extends ConsumerState<HomeShell> {
     );
   }
 
-  @override
-  void dispose() {
-    _midnightTimer?.cancel();
-    super.dispose();
+  /// 切换底部/侧边导航。
+  ///
+  /// 切到「日历」（下标 1）时主动重读一次系统日历：
+  /// 用户可能是先在系统日历里加了日程才切过来，IndexedStack 会保留旧状态。
+  void _onTabSelected(int value) {
+    ref.read(homeTabProvider.notifier).state = value;
+    if (value == 1) refreshDeviceCalendar(ref);
+  }
+
+  /// 用户选过「不用了」就记一笔，本次安装不再问。
+  static const String _autoRestoreOfferedKey = 'auto_restore_offered';
+
+  /// 首次启动时处理「备份目录」这件事。
+  ///
+  /// 读得到备份就直接问要不要恢复；读不到（全新安装 / 卸载重装）就引导授权一次。
+  /// 只在本地库为空时触发，避免正常使用中被反复打扰。
+  Future<void> _offerAutoRestore() async {
+    if (!mounted) return;
+    final prefs = ref.read(sharedPreferencesProvider);
+    if (prefs.getBool(_autoRestoreOfferedKey) == true) return;
+
+    final db = ref.read(databaseProvider);
+    // 本地已经有数据就不打扰（正常升级、正常使用）
+    if ((await db.select(db.tasks).get()).isNotEmpty) return;
+    if ((await db.select(db.focusSessions).get()).isNotEmpty) return;
+    if (!mounted) return;
+
+    final content = await ref
+        .read(publicBackupExporterProvider)
+        .read(PublicBackupExporter.autoSaveFileName);
+    if (!mounted) return;
+
+    // 自动读不到时的兜底。Android 11+ 在卸载时会把公共文件里登记的归属包名
+    // 清掉，重装后的新安装（uid 也变了）被系统挡在外面，MediaStore 查不到这一行。
+    // 这是系统安全限制，App 绕不过去，只能引导用户授权一次目录。
+    if (content == null || content.isEmpty) {
+      await _offerFolderSetup();
+      return;
+    }
+
+    final BackupPayload payload;
+    try {
+      payload = BackupPayload.fromJson(
+        jsonDecode(content),
+        currentSchemaVersion: db.schemaVersion,
+      );
+    } catch (_) {
+      // 备份文件坏了就不打扰启动，用户还能在设置页手动导入
+      return;
+    }
+    if (payload.tasks.isEmpty && payload.focusSessions.isEmpty) return;
+
+    // 关键：询问期间冻结自动备份。
+    // 否则用户在这个对话框还没处理时加的第一条任务，会在 2 秒后
+    // 把这份「待恢复的备份」覆盖成只有一条记录的新库，数据就真没了。
+    final autoBackup = ref.read(autoBackupProvider.notifier)..suspend();
+    try {
+      final restore = await showDialog<bool>(
+        context: context,
+        builder: (context) => AlertDialog(
+          title: const Text('找到一份自动备份'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                '备份时间：${_describeTime(payload.exportedAt)}\n'
+                '内容：${payload.tasks.length} 条任务、'
+                '${payload.focusSessions.length} 条专注记录',
+              ),
+              const SizedBox(height: 12),
+              const Text('这是上次卸载前自动保存的，要恢复到这台手机上吗？'),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.of(context).pop(false),
+              child: const Text('不用了'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.of(context).pop(true),
+              child: const Text('恢复'),
+            ),
+          ],
+        ),
+      );
+
+      await prefs.setBool(_autoRestoreOfferedKey, true);
+      if (restore != true || !mounted) return;
+
+      final result = await ref
+          .read(backupServiceProvider)
+          .importContent(content, overwrite: true);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text(
+              '已恢复 ${result.taskCount} 条任务、'
+              '${result.sessionCount} 条专注记录',
+            ),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    } catch (error) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('恢复失败：$error'),
+            backgroundColor: Theme.of(context).colorScheme.error,
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+    } finally {
+      // 无论恢复与否都解冻；导入成功后的 tableUpdates 会正常触发一次备份
+      autoBackup.resume();
+    }
+  }
+
+  /// 引导用户把「文档」目录授权给 App，只问一次。
+  ///
+  /// 覆盖两种首次使用的情形：
+  /// * **全新安装**：授权后备份固定写同一个文件，不会越存越多；
+  /// * **卸载重装**：卸载会清掉 MediaStore 归属和 SAF 持久授权，读不回旧文件，
+  ///   授权一次才能把备份捞回来。
+  ///
+  /// 已经授权过就直接返回，不再打扰。
+  Future<void> _offerFolderSetup() async {
+    if (!mounted) return;
+    final exporter = ref.read(publicBackupExporterProvider);
+    if (await exporter.hasFolderAccess()) return;
+    if (!mounted) return;
+
+    final prefs = ref.read(sharedPreferencesProvider);
+    final go = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('把备份目录授权给本 App'),
+        content: const Text(
+          '授权后，自动备份会固定写在「文档/朝暮Todo」并覆盖同一个文件；'
+          '如果这是卸载后重装，还能从那里把上次的数据恢复回来。\n\n'
+          '不授权也能正常使用，但重装后 App 读不回旧备份，'
+          '文件也可能越存越多。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('以后再说'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('去授权'),
+          ),
+        ],
+      ),
+    );
+    await prefs.setBool(_autoRestoreOfferedKey, true);
+    if (go != true || !mounted) return;
+    await _grantFolderAndTryRestore();
+  }
+
+  /// 请求目录授权，拿到后（如果库还是空的）尝试从备份里恢复。
+  ///
+  /// **必须冻住自动备份**：打开系统目录选择器会让 App 进入 paused，
+  /// HomeShell 的生命周期回调会在那里触发一次强制写盘。如果此时库还是空的，
+  /// 就会把「待恢复的那份备份」覆盖成空文件，数据真就没了。
+  Future<void> _grantFolderAndTryRestore() async {
+    final exporter = ref.read(publicBackupExporterProvider);
+    final autoBackup = ref.read(autoBackupProvider.notifier)..suspend();
+    try {
+      final granted = await exporter.requestFolderAccess();
+      if (!granted || !mounted) return;
+      ref.invalidate(folderAccessProvider);
+
+      // 只有空库才自动恢复：用户已经在用的数据不能被一次授权覆盖掉。
+      final db = ref.read(databaseProvider);
+      final empty = (await db.select(db.tasks).get()).isEmpty &&
+          (await db.select(db.focusSessions).get()).isEmpty;
+      if (!empty) {
+        _tellUser('已授权，备份会固定覆盖「文档/朝暮Todo」里的同一个文件');
+        return;
+      }
+
+      final content =
+          await exporter.read(PublicBackupExporter.autoSaveFileName);
+      if (!mounted) return;
+      if (content == null || content.isEmpty) {
+        _tellUser('已授权。目录里暂时没有备份，之后会自动写到这里');
+        return;
+      }
+
+      final result = await ref
+          .read(backupServiceProvider)
+          .importContent(content, overwrite: true);
+      if (!mounted) return;
+      _tellUser(
+        '已恢复 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录',
+      );
+    } on PublicExportException catch (error) {
+      _tellUser(error.message);
+    } catch (error) {
+      if (!mounted) return;
+      _tellUser('恢复失败：$error');
+    } finally {
+      // 恢复成功后 tableUpdates 会正常触发一次备份，所以这里直接解冻即可。
+      autoBackup.resume();
+    }
+  }
+
+  void _tellUser(String message) {
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
+  }
+
+  /// 首页顶部的「备份目录未授权」提示条。
+  ///
+  /// 背景一直铺到状态栏下面，所以顶部 padding 加上了状态栏高度。
+  Widget _backupFolderHint() {
+    final theme = Theme.of(context);
+    final topInset = MediaQuery.paddingOf(context).top;
+    final onColor = theme.colorScheme.onSecondaryContainer;
+    return Material(
+      color: theme.colorScheme.secondaryContainer,
+      child: InkWell(
+        onTap: _grantFolderAndTryRestore,
+        child: Padding(
+          padding: EdgeInsets.fromLTRB(16, topInset + 10, 8, 10),
+          child: Row(
+            children: [
+              Icon(Icons.folder_off_outlined, size: 18, color: onColor),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '备份目录未授权，卸载重装后可能找不回数据',
+                  style: theme.textTheme.bodySmall?.copyWith(color: onColor),
+                ),
+              ),
+              TextButton(
+                onPressed: _grantFolderAndTryRestore,
+                child: const Text('去授权'),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  static String _describeTime(DateTime value) {
+    final local = value.toLocal();
+    String two(int v) => v.toString().padLeft(2, '0');
+    return '${local.year}-${two(local.month)}-${two(local.day)} '
+        '${two(local.hour)}:${two(local.minute)}';
   }
 
   @override
   Widget build(BuildContext context) {
     final index = ref.watch(homeTabProvider);
     final wide = MediaQuery.sizeOf(context).width >= 900;
-    final body = IndexedStack(index: index, children: _pages);
+
+    // 未授权备份目录时，首页顶部常驻一条提醒。
+    // 点一下就能授权，省得「重装后才发现备份没生效」。
+    final folderAccess = ref.watch(folderAccessProvider);
+    final showBackupHint = index == 0 && folderAccess.value == false;
+
+    final pages = IndexedStack(index: index, children: _pages);
+    final body = Column(
+      children: [
+        if (showBackupHint) _backupFolderHint(),
+        Expanded(
+          // 提示条已经占掉了状态栏那块高度，页面自己就别再留一遍顶部 padding。
+          child: showBackupHint
+              ? MediaQuery.removePadding(
+                  context: context,
+                  removeTop: true,
+                  child: pages,
+                )
+              : pages,
+        ),
+      ],
+    );
 
     if (!wide) {
       return Scaffold(
         body: body,
         bottomNavigationBar: NavigationBar(
           selectedIndex: index,
-          onDestinationSelected: (value) =>
-              ref.read(homeTabProvider.notifier).state = value,
+          onDestinationSelected: _onTabSelected,
           destinations: [
             for (final tab in _tabs)
               NavigationDestination(
@@ -116,8 +431,7 @@ class _HomeShellState extends ConsumerState<HomeShell> {
             minExtendedWidth: 220,
             backgroundColor: theme.colorScheme.surface,
             selectedIndex: index,
-            onDestinationSelected: (value) =>
-                ref.read(homeTabProvider.notifier).state = value,
+            onDestinationSelected: _onTabSelected,
             leading: Padding(
               padding: const EdgeInsets.fromLTRB(16, 24, 16, 20),
               child: Row(

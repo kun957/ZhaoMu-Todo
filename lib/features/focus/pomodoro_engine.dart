@@ -9,14 +9,62 @@ enum PomodoroPhase { focus, shortBreak }
 
 enum PomodoroStatus { idle, running, paused, finished }
 
-class PomodoroEngine {
-  PomodoroEngine({
-    this.focusDuration = const Duration(minutes: 25),
-    this.breakDuration = const Duration(minutes: 5),
-  }) : _remaining = focusDuration;
+/// 专注时长可以调的范围（分钟）。下限 5 分钟还能算一次有效专注，
+/// 上限 120 分钟对应「一个上午的深度工作」，两头都不至于离谱。
+const int kMinFocusMinutes = 5;
+const int kMaxFocusMinutes = 120;
 
-  final Duration focusDuration;
-  final Duration breakDuration;
+/// 用户选定的一轮时长：专注 + 休息。
+///
+/// 是一个不可变值，改时长就等于换一份新配置，界面据此判断「这一轮要不要重来」。
+class PomodoroPreset {
+  const PomodoroPreset({
+    this.focusMinutes = 25,
+    this.breakMinutes = 5,
+  });
+
+  static const PomodoroPreset fallback = PomodoroPreset();
+
+  final int focusMinutes;
+  final int breakMinutes;
+
+  Duration get focusDuration => Duration(minutes: focusMinutes);
+  Duration get breakDuration => Duration(minutes: breakMinutes);
+
+  /// 分钟数卡到 5–120，顺手四舍五入到整数分钟。
+  static int clampFocusMinutes(num minutes) =>
+      minutes.round().clamp(kMinFocusMinutes, kMaxFocusMinutes);
+
+  /// 休息时长跟专注时长走：短轮次配短休息，长轮次（≥60 分钟）给 10 分钟缓冲，
+  /// 这样拖到 120 分钟也不会出现「专注两小时只歇 5 分钟」的割裂感。
+  PomodoroPreset copyWithFocusMinutes(int minutes) {
+    final focus = clampFocusMinutes(minutes);
+    return PomodoroPreset(
+      focusMinutes: focus,
+      breakMinutes: focus >= 60 ? 10 : 5,
+    );
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is PomodoroPreset &&
+      other.focusMinutes == focusMinutes &&
+      other.breakMinutes == breakMinutes;
+
+  @override
+  int get hashCode => Object.hash(focusMinutes, breakMinutes);
+
+  @override
+  String toString() => 'PomodoroPreset($focusMinutes + $breakMinutes)';
+}
+
+class PomodoroEngine {
+  PomodoroEngine({PomodoroPreset preset = PomodoroPreset.fallback})
+      : _preset = preset,
+        _total = preset.focusDuration,
+        _remaining = preset.focusDuration;
+
+  PomodoroPreset _preset;
 
   PomodoroPhase _phase = PomodoroPhase.focus;
   PomodoroStatus _status = PomodoroStatus.idle;
@@ -25,20 +73,28 @@ class PomodoroEngine {
   Duration _remaining;
   DateTime? _endsAt;
 
+  /// 当前阶段的原始总时长，进度环按它算比例。
+  ///
+  /// 不直接在 getter 里读 preset —— 用户在专注途中改了时长，
+  /// 正在跑的这一轮仍要按改动之前约定的时长走完，否则计时会莫名其妙地跳。
+  Duration _total;
+
+  PomodoroPreset get preset => _preset;
   PomodoroPhase get phase => _phase;
   PomodoroStatus get status => _status;
 
   bool get isRunning => _status == PomodoroStatus.running;
+  bool get isPaused => _status == PomodoroStatus.paused;
   bool get isFocus => _phase == PomodoroPhase.focus;
 
   /// 当前阶段的总时长，用于画进度环。
-  Duration get total =>
-      _phase == PomodoroPhase.focus ? focusDuration : breakDuration;
+  Duration get total => _total;
 
   /// 当前剩余时长（四舍五入到秒，避免界面显示 24:59.999）。
   Duration remainingAt(DateTime now) {
-    if (_status == PomodoroStatus.running && _endsAt != null) {
-      final left = _endsAt!.difference(now);
+    final endsAt = _endsAt;
+    if (_status == PomodoroStatus.running && endsAt != null) {
+      final left = endsAt.difference(now);
       if (left.isNegative) return Duration.zero;
       return Duration(seconds: left.inSeconds);
     }
@@ -47,7 +103,7 @@ class PomodoroEngine {
 
   /// 0..1 的完成比例。
   double progressAt(DateTime now) {
-    final t = total.inMilliseconds;
+    final t = _total.inMilliseconds;
     if (t <= 0) return 1;
     final done = (t - remainingAt(now).inMilliseconds) / t;
     return done.clamp(0.0, 1.0);
@@ -56,7 +112,7 @@ class PomodoroEngine {
   /// 开始或继续。
   void start(DateTime now) {
     if (_status == PomodoroStatus.running) return;
-    if (_remaining <= Duration.zero) _remaining = total;
+    if (_remaining <= Duration.zero) _remaining = _total;
     _endsAt = now.add(_remaining);
     _status = PomodoroStatus.running;
   }
@@ -72,13 +128,14 @@ class PomodoroEngine {
   void reset() {
     _status = PomodoroStatus.idle;
     _endsAt = null;
-    _remaining = total;
+    _remaining = _total;
   }
 
   /// 由外部定时器每秒调用一次；返回 true 表示这一轮刚刚走完。
   bool tick(DateTime now) {
-    if (_status != PomodoroStatus.running || _endsAt == null) return false;
-    if (now.isBefore(_endsAt!)) return false;
+    final endsAt = _endsAt;
+    if (_status != PomodoroStatus.running || endsAt == null) return false;
+    if (now.isBefore(endsAt)) return false;
     _remaining = Duration.zero;
     _endsAt = null;
     _status = PomodoroStatus.finished;
@@ -92,9 +149,50 @@ class PomodoroEngine {
         : PomodoroPhase.focus;
     _status = PomodoroStatus.idle;
     _endsAt = null;
-    _remaining = total;
+    _reloadTotal();
   }
 
   /// 跳过当前阶段（不记录为完成）。
   void skip() => advance();
+
+  /// 换一套时长配置，返回 true 表示正在计时的这一轮被重置了。
+  ///
+  /// 只改时长不影响「此刻在做什么」：
+  /// * 空闲 / 已暂停 / 刚结束 —— 直接按新时长重新装填，没什么可惜的；
+  /// * 正在跑且新时长比已过去的时间还长 —— 保留进度，只挪动终点；
+  /// * 正在跑但新时长已经追不上已过去的时间 —— 只能重来，否则进度环会溢出。
+  bool applyPreset(PomodoroPreset preset, DateTime now) {
+    if (preset == _preset) return false;
+    final wasRunning = isRunning;
+    final elapsed = _total - remainingAt(now);
+
+    _preset = preset;
+
+    if (!wasRunning) {
+      _reloadTotal();
+      return false;
+    }
+
+    final next = _phase == PomodoroPhase.focus
+        ? preset.focusDuration
+        : preset.breakDuration;
+    if (next > elapsed) {
+      _total = next;
+      _endsAt = now.add(next - elapsed);
+      return false;
+    }
+
+    _reloadTotal();
+    _status = PomodoroStatus.idle;
+    _endsAt = null;
+    return true;
+  }
+
+  /// 按当前阶段装上最新时长，并回到空闲态。
+  void _reloadTotal() {
+    _total = _phase == PomodoroPhase.focus
+        ? _preset.focusDuration
+        : _preset.breakDuration;
+    _remaining = _total;
+  }
 }

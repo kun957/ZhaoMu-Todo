@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  自适应图标（Adaptive Icon）。
+  background 是满铺的深绿渐变，系统无论裁成圆形还是圆角方形，底色都是深绿方底；
+  foreground 只放「晨昏环 + 白勾」，并缩到 66dp 安全区内；
+  monochrome 供 Android 13+ 的主题图标（Material You）使用。
+-->
 <adaptive-icon xmlns:android="http://schemas.android.com/apk/res/android">
   <background android:drawable="@drawable/ic_launcher_background"/>
-  <foreground>
-      <inset
-          android:drawable="@drawable/ic_launcher_foreground"
-          android:inset="0%" />
-  </foreground>
+  <foreground android:drawable="@drawable/ic_launcher_foreground"/>
+  <monochrome android:drawable="@drawable/ic_launcher_monochrome"/>
 </adaptive-icon>

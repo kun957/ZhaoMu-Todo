@@ -7,6 +7,8 @@ analyzer:
     - windows/**
     - macos/**
     - linux/**
+    # 第三方插件的本地修补副本：代码风格是上游的，不参与本项目的 lint
+    - third_party/**
 include: package:flutter_lints/flutter.yaml
 
 linter:

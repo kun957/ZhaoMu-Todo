@@ -1,0 +1,415 @@
+// 「新的一天，把没做完的挪到今天」的回归测试。
+//
+// 三块分开测：
+// 1. 纯规则（该不该弹、文案怎么说）——不碰界面；
+// 2. 仓储层（哪些算遗留、挪动只动该动的）——内存数据库；
+// 3. 卡片交互（一键挪 / 逐条勾选 / 今日不再提醒 / 已提醒过就不再弹）。
+import 'package:drift/native.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:todo/core/catch_up.dart';
+import 'package:todo/core/day.dart';
+import 'package:todo/core/theme.dart';
+import 'package:todo/core/theme_controller.dart';
+import 'package:todo/data/database.dart';
+import 'package:todo/data/task_repository.dart';
+import 'package:todo/features/tasks/task_providers.dart';
+import 'package:todo/features/tasks/widgets/catch_up_prompt.dart';
+
+final DateTime _today = DateTime(2026, 11, 19);
+final DateTime _yesterday = DateTime(2026, 11, 18);
+
+void main() {
+  late AppDatabase db;
+  late TaskRepository repository;
+  late SharedPreferences prefs;
+
+  setUp(() async {
+    db = AppDatabase.forTesting(NativeDatabase.memory());
+    repository = TaskRepository(db);
+    SharedPreferences.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
+  });
+
+  tearDown(() => db.close());
+
+  Future<void> addTask({
+    required String id,
+    required String title,
+    DateTime? due,
+    bool done = false,
+    bool deleted = false,
+    double sortOrder = 1000,
+    int priority = 1,
+  }) async {
+    final now = DateTime(2026, 11, 19, 9);
+    await db.into(db.tasks).insert(
+          Task(
+            id: id,
+            title: title,
+            notes: '',
+            dueAt: due,
+            priority: priority,
+            done: done,
+            deleted: deleted,
+            sortOrder: sortOrder,
+            createdAt: now,
+            updatedAt: now,
+            completedAt: done ? now : null,
+            recurrence: '',
+          ),
+        );
+  }
+
+  group('纯规则', () {
+    test('开关关掉、没有遗留、今天已经提醒过，都不该再弹', () {
+      expect(
+        shouldOfferCatchUp(
+          enabled: false,
+          promptedOn: null,
+          today: _today,
+          overdueCount: 3,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldOfferCatchUp(
+          enabled: true,
+          promptedOn: null,
+          today: _today,
+          overdueCount: 0,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldOfferCatchUp(
+          enabled: true,
+          promptedOn: _today,
+          today: _today,
+          overdueCount: 3,
+        ),
+        isFalse,
+      );
+      expect(
+        shouldOfferCatchUp(
+          enabled: true,
+          promptedOn: null,
+          today: _today,
+          overdueCount: 3,
+        ),
+        isTrue,
+      );
+      // 昨天提醒过，今天还是要问
+      expect(
+        shouldOfferCatchUp(
+          enabled: true,
+          promptedOn: _yesterday,
+          today: _today,
+          overdueCount: 1,
+        ),
+        isTrue,
+      );
+    });
+
+    test('只有全是昨天的才说「昨天」，更早的说明逾期几天', () {
+      expect(
+        catchUpHeadline(count: 3, earliest: _yesterday, today: _today),
+        '昨天，您有 3 条待办尚未完成',
+      );
+      expect(
+        catchUpHeadline(
+          count: 2,
+          earliest: DateTime(2026, 11, 15),
+          today: _today,
+        ),
+        '您有 2 条待办尚未完成',
+      );
+      expect(
+        catchUpNote(earliest: _yesterday, today: _today),
+        '要把它们一起移到今天吗？',
+      );
+      expect(
+        catchUpNote(
+          earliest: DateTime(2026, 11, 15),
+          today: _today,
+        ),
+        '最早的一条在 11月15日，已逾期 4 天',
+      );
+    });
+
+    test('daysBetween 只数自然日，跨月也对', () {
+      expect(daysBetween(DateTime(2026, 11, 18), _today), 1);
+      expect(daysBetween(DateTime(2026, 10, 31), DateTime(2026, 11, 2)), 2);
+      expect(daysBetween(_today, _today), 0);
+      expect(daysBetween(_today, _yesterday), -1);
+    });
+
+    test('开关和「今天已提醒」都会落盘，重开也能读回来', () async {
+      final controller = CatchUpController(prefs);
+      expect(controller.state.enabled, isTrue, reason: '默认开着');
+      expect(controller.state.promptedOn, isNull);
+
+      await controller.setEnabled(false);
+      await controller.markPrompted(_today);
+      expect(prefs.getBool(CatchUpController.enabledKey), isFalse);
+      expect(prefs.getString(CatchUpController.promptedDayKey), '2026-11-19');
+
+      final reloaded = CatchUpController(prefs);
+      expect(reloaded.state.enabled, isFalse);
+      expect(reloaded.state.promptedOnDay(_today), isTrue);
+      expect(reloaded.state.promptedOnDay(_yesterday), isFalse);
+    });
+  });
+
+  group('仓储层', () {
+    test('只认今天之前、没完成的：已完成、已删除、收件箱都不算遗留', () async {
+      await addTask(id: 'y1', title: '昨天的', due: _yesterday);
+      await addTask(id: 'y2', title: '前天的', due: DateTime(2026, 11, 17));
+      await addTask(id: 't1', title: '今天的', due: _today);
+      await addTask(id: 'done', title: '昨天已完成', due: _yesterday, done: true);
+      await addTask(
+        id: 'deleted',
+        title: '昨天已删除',
+        due: _yesterday,
+        deleted: true,
+      );
+      await addTask(id: 'inbox', title: '收件箱');
+
+      final overdue = await repository.watchOverdueBefore(_today).first;
+      expect(overdue.map((t) => t.id), ['y2', 'y1'], reason: '按日期升序');
+    });
+
+    test('moveToDay 排到今天末尾，不动其它日期的任务', () async {
+      await addTask(id: 'today', title: '今天本来就有', due: _today);
+      await addTask(id: 'y1', title: '昨天的', due: _yesterday);
+      await addTask(id: 'y2', title: '前天的', due: DateTime(2026, 11, 17));
+      await addTask(id: 'later', title: '明天的', due: DateTime(2026, 11, 20));
+      await addTask(id: 'done', title: '昨天已完成', due: _yesterday, done: true);
+      await addTask(id: 'inbox', title: '收件箱');
+
+      final moved = await repository.moveToDay(['y1', 'y2'], _today);
+      expect(moved, 2);
+
+      final rows = {
+        for (final task in await db.select(db.tasks).get()) task.id: task,
+      };
+      expect(rows['y1']!.dueAt, _today);
+      expect(rows['y2']!.dueAt, _today);
+      expect(rows['later']!.dueAt, DateTime(2026, 11, 20));
+      expect(rows['done']!.dueAt, _yesterday, reason: '已完成的不该被挪');
+      expect(rows['inbox']!.dueAt, isNull);
+      // 今天原有的排最前，随后按传入顺序
+      expect(rows['today']!.sortOrder, lessThan(rows['y1']!.sortOrder));
+      expect(rows['y1']!.sortOrder, lessThan(rows['y2']!.sortOrder));
+    });
+
+    test('moveToDay 跳过已删除的，返回值是实际条数', () async {
+      await addTask(id: 'live', title: '还在', due: _yesterday);
+      await addTask(
+        id: 'gone',
+        title: '删掉了',
+        due: _yesterday,
+        deleted: true,
+      );
+
+      final moved = await repository.moveToDay(['gone', 'live'], _today);
+      expect(moved, 1);
+
+      final rows = {
+        for (final task in await db.select(db.tasks).get()) task.id: task,
+      };
+      expect(rows['live']!.dueAt, _today);
+      expect(rows['gone']!.dueAt, _yesterday, reason: '墓碑行不该被改');
+    });
+
+    test('moveToDay 空列表直接返回 0', () async {
+      expect(await repository.moveToDay(const [], _today), 0);
+    });
+  });
+
+  group('首页卡片', () {
+    ProviderContainer makeContainer({SharedPreferences? preferences}) {
+      final container = ProviderContainer(
+        overrides: [
+          databaseProvider.overrideWith((ref) => db),
+          sharedPreferencesProvider.overrideWithValue(preferences ?? prefs),
+          todayProvider.overrideWith((ref) => _today),
+        ],
+      );
+      addTearDown(container.dispose);
+      return container;
+    }
+
+    Widget wrap(ProviderContainer container) => UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: const Scaffold(
+              body: Stack(
+                children: [
+                  Positioned(
+                    top: 6,
+                    left: 12,
+                    right: 12,
+                    child: CatchUpPrompt(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+
+    testWidgets('昨天有遗留时浮出提醒，点「全部移到今天」全部挪走', (tester) async {
+      await addTask(id: 'a', title: '写周报', due: _yesterday);
+      await addTask(id: 'b', title: '回邮件', due: _yesterday, sortOrder: 2000);
+      await addTask(id: 'c', title: '看日志', due: _yesterday, sortOrder: 3000);
+
+      final container = makeContainer();
+      await tester.pumpWidget(wrap(container));
+      await tester.pumpAndSettle();
+
+      expect(find.text('昨天，您有 3 条待办尚未完成'), findsOneWidget);
+      expect(find.text('全部移到今天'), findsOneWidget);
+      expect(find.text('查看详情'), findsOneWidget);
+      expect(find.text('今日不再提醒'), findsOneWidget);
+
+      await tester.tap(find.text('全部移到今天'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('全部移到今天'), findsNothing, reason: '挪完卡片就该收起');
+      expect(find.text('已把 3 条待办移到今天'), findsOneWidget);
+      final rows = await db.select(db.tasks).get();
+      expect(rows.every((t) => isSameDay(t.dueAt!, _today)), isTrue);
+      expect(
+        prefs.getString(CatchUpController.promptedDayKey),
+        '2026-11-19',
+        reason: '显示时就要记下今天已提醒',
+      );
+    });
+
+    testWidgets('「查看详情」可以只勾选一部分挪走', (tester) async {
+      await addTask(id: 'a', title: '写周报', due: _yesterday);
+      await addTask(id: 'b', title: '回邮件', due: _yesterday, sortOrder: 2000);
+      await addTask(id: 'c', title: '看日志', due: _yesterday, sortOrder: 3000);
+
+      final container = makeContainer();
+      await tester.pumpWidget(wrap(container));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('查看详情'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('选择要移到今天的待办'), findsOneWidget);
+      expect(find.text('写周报'), findsOneWidget);
+      expect(find.text('移到今天（3）'), findsOneWidget);
+
+      // 取消一条：按钮上的数量跟着变
+      await tester.tap(find.text('写周报'));
+      await tester.pump();
+      expect(find.text('移到今天（2）'), findsOneWidget);
+
+      await tester.tap(find.text('移到今天（2）'));
+      await tester.pumpAndSettle();
+
+      final rows = {
+        for (final task in await db.select(db.tasks).get()) task.id: task,
+      };
+      expect(rows['a']!.dueAt, _yesterday, reason: '取消勾选的那条留在昨天');
+      expect(rows['b']!.dueAt, _today);
+      expect(rows['c']!.dueAt, _today);
+      expect(find.text('已把 2 条待办移到今天'), findsOneWidget);
+    });
+
+    testWidgets('取消勾选面板不改数据，卡片还在', (tester) async {
+      await addTask(id: 'a', title: '写周报', due: _yesterday);
+
+      final container = makeContainer();
+      await tester.pumpWidget(wrap(container));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('查看详情'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.byTooltip('关闭'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('全部移到今天'), findsOneWidget);
+      final rows = await db.select(db.tasks).get();
+      expect(rows.single.dueAt, _yesterday);
+    });
+
+    testWidgets('点「今日不再提醒」当场收起并记到今天', (tester) async {
+      await addTask(id: 'a', title: '写周报', due: _yesterday);
+
+      final container = makeContainer();
+      await tester.pumpWidget(wrap(container));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('今日不再提醒'));
+      await tester.pumpAndSettle();
+
+      expect(find.text('全部移到今天'), findsNothing);
+      expect(prefs.getString(CatchUpController.promptedDayKey), '2026-11-19');
+    });
+
+    testWidgets('今天已经提醒过就不再出现', (tester) async {
+      await addTask(id: 'a', title: '写周报', due: _yesterday);
+
+      final container = makeContainer();
+      await container
+          .read(catchUpSettingsProvider.notifier)
+          .markPrompted(_today);
+
+      await tester.pumpWidget(wrap(container));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('尚未完成'), findsNothing);
+    });
+
+    testWidgets('跨过零点后重新提醒，昨天点过「今日不再提醒」也照问', (tester) async {
+      await addTask(id: 'a', title: '写周报', due: _yesterday);
+
+      final container = makeContainer();
+      await tester.pumpWidget(wrap(container));
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.text('今日不再提醒'));
+      await tester.pumpAndSettle();
+      expect(find.text('全部移到今天'), findsNothing);
+
+      // 模拟 HomeShell 的零点刷新：「今天」和「选中日期」一起滚到 11/20
+      final tomorrow = DateTime(2026, 11, 20);
+      container.read(todayProvider.notifier).state = tomorrow;
+      container.read(selectedDateProvider.notifier).state = tomorrow;
+      await tester.pumpAndSettle();
+
+      expect(find.text('全部移到今天'), findsOneWidget, reason: '新的一天要重新问');
+      expect(
+        find.text('您有 1 条待办尚未完成'),
+        findsOneWidget,
+        reason: '拖了两天就不再说是「昨天」',
+      );
+      expect(
+        find.text('最早的一条在 11月18日，已逾期 2 天'),
+        findsOneWidget,
+      );
+    });
+
+    testWidgets('设置里关掉提醒后不再出现', (tester) async {
+      await addTask(id: 'a', title: '写周报', due: _yesterday);
+
+      SharedPreferences.setMockInitialValues(
+        {CatchUpController.enabledKey: false},
+      );
+      final disabledPrefs = await SharedPreferences.getInstance();
+      final container = makeContainer(preferences: disabledPrefs);
+
+      await tester.pumpWidget(wrap(container));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('尚未完成'), findsNothing);
+      expect(disabledPrefs.getBool(CatchUpController.enabledKey), isFalse);
+    });
+  });
+}

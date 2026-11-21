@@ -28,6 +28,15 @@
 	<string>$(FLUTTER_BUILD_NUMBER)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<!--
+	  备份要能被用户取走：这两项让「文件」App 里出现「我的 iPhone → 朝暮Todo」，
+	  用户可以把 Documents/朝暮Todo 里的备份拷到 iCloud 云盘等沙盒之外的位置。
+	  iOS 的沙盒目录本身在卸载时同样会被清空，只能靠用户手动取走。
+	-->
+	<key>UIFileSharingEnabled</key>
+	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

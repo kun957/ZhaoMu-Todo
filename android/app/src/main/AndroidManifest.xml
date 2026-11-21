@@ -1,15 +1,43 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
-    <!-- 只读系统日历：在「日程概览」里叠加显示手机上的日程 -->
+    <!--
+      只读系统日历：在「日程概览」里叠加显示手机上的日程。
+      注意：WRITE_CALENDAR 必须声明，哪怕我们只读不写。
+      原因：device_calendar 插件的 arePermissionsGranted() 要求
+      READ_CALENDAR 和 WRITE_CALENDAR 同时授权，缺一个就直接返回 false，
+      导致 retrieveCalendars() 永远被拒（报 401 "not allowed to modify their calendar(s)"）。
+      这是插件实现所限，本 App 代码里不会写入任何日历数据。
+    -->
     <uses-permission android:name="android.permission.READ_CALENDAR"/>
+    <uses-permission android:name="android.permission.WRITE_CALENDAR"/>
     <!-- 番茄钟到点提醒：通知、精确闹钟、震动、开机后恢复定时通知 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
+    <!--
+      备份自动落到公共「文档/朝暮Todo」目录：Android 10+ 走 MediaStore，不需要任何权限；
+      只有 Android 9 及以下需要直接写外部存储，因此这条权限限定 maxSdkVersion=28，
+      高版本系统上不会申请、也不会出现在权限列表里。
+    -->
+    <uses-permission
+        android:name="android.permission.WRITE_EXTERNAL_STORAGE"
+        android:maxSdkVersion="28"/>
+    <!--
+      hasFragileUserData（Android 10+）：卸载时由系统弹出一个「是否保留应用数据」的
+      询问框。用户选保留，/data/data/<包名> 会原地留下，重装同包名应用后数据自动回来
+      （包名 cn.lighttodo.todo，签名见 android/app/build.gradle.kts 的固定 keystore）。
+
+      注意两点，别把它当唯一保险：
+      1. 默认值就是 false —— 不声明这一行，系统会静默全删，没有任何提示；
+      2. 不是所有卸载路径都会弹框（adb uninstall 不弹，部分厂商 ROM、商店内卸载也不弹），
+         用户也可能顺手点了「删除」。所以真正的兜底是设置页里那份自动写到公共
+         「文档/朝暮Todo」的备份，见 lib/data/public_backup_exporter.dart。
+    -->
     <application
         android:label="朝暮Todo"
         android:name="${applicationName}"
-        android:icon="@mipmap/ic_launcher">
+        android:icon="@mipmap/ic_launcher"
+        android:hasFragileUserData="true">
         <activity
             android:name=".MainActivity"
             android:exported="true"

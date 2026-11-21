@@ -7,10 +7,34 @@ final deviceCalendarProvider = Provider<DeviceCalendarService>(
   (ref) => DeviceCalendarService(),
 );
 
-/// 某个月的系统日历日程。桌面端没有系统日历，直接返回空。
+/// 系统日历的「刷新信号」。
+///
+/// 系统日历不是 Flutter 的数据源，App 收不到「日历被改了」的推送，
+/// 只能在这些时机主动重读：
+///   - App 从后台回到前台（用户去别的日历 App 里加了日程再切回来）
+///   - 切换到「日历」标签页
+///   - 日历页下拉刷新 / 点刷新按钮
+///   - 设置页点「重新读取系统日历」
+/// 每自增一次，[monthDeviceEventsProvider] 就会重算。
+final deviceCalendarRefreshTick = StateProvider<int>((ref) => 0);
+
+/// 某个月的系统日历日程（含诊断信息）。桌面端没有系统日历，直接返回空。
+///
+/// 注意 watch 了 [deviceCalendarRefreshTick]：否则 FutureProvider 只算一次，
+/// 用户在外面加的日程永远不会出现在日历页。
 final monthDeviceEventsProvider =
-    FutureProvider.family<List<DeviceEvent>, DateTime>((ref, month) async {
+    FutureProvider.family<DeviceEventsResult, DateTime>((ref, month) async {
+  ref.watch(deviceCalendarRefreshTick);
   final service = ref.watch(deviceCalendarProvider);
-  if (!service.isSupported) return const <DeviceEvent>[];
-  return service.eventsBetween(startOfMonth(month), addMonths(month, 1));
+  if (!service.isSupported) {
+    return const DeviceEventsResult(events: [], calendarCount: 0);
+  }
+  return service.readEventsBetween(startOfMonth(month), addMonths(month, 1));
 });
+
+/// 主动触发一次系统日历重读。
+///
+/// 用法：`refreshDeviceCalendar(ref)`，[ref] 由 `ConsumerWidget` / `ConsumerState` 提供。
+void refreshDeviceCalendar(WidgetRef ref) {
+  ref.read(deviceCalendarRefreshTick.notifier).state++;
+}

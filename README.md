@@ -9,23 +9,31 @@
 
 ## 已实现
 
-- **日期条**：首页顶部一周 7 天，左右翻周、点哪天看哪天，不再局限于「今天/明天」
-- **日程概览**：月视图网格，每格显示当天任务摘要，点一下跳回首页那天
-- **系统日历**：只读叠加手机日历里的日程（左侧竖线标记），桌面端没有系统日历 API，自动跳过
+- **日期条**：首页顶部一周 7 天，左右滑动翻周、点哪天看哪天，不再局限于「今天/明天」；滑到别的周后左下角浮出「今天」圆钮，一键回到今天
+- **日程概览**：月视图网格，左右滑动翻月，每个格子「日期 + 农历 + 任务摘要」，点一下跳回首页那天
+- **农历与节气**：格子里的日期下方显示农历（初一显示月份名、闰月标「闰」），节气当天显示节气名并用主色强调
+- **法定节假日**：放假日角标「休」（红）、调休上班日角标「班」（蓝灰），数据离线内置 2025–2026 年国务院安排
+- **本月概览**：有安排的天数、放假/调休天数、节日、最忙的一天、今天之后待完成、下一个有安排
+- **系统日历**：只读叠加手机日历里的日程（格子内左侧色条 + 日期行小圆点），桌面端没有系统日历 API，自动跳过
 - **收件箱**：没排日期的任务收在首页右上角，不占列表视线
 - **全部待办**：一屏按日期分组看完所有未完成的事，组间留白，不挤成表格
 - **跨零点**：应用挂着过夜，「今天」自动滚动到新的一天
+- **跨天遗留提醒**：新的一天第一次打开首页，会问一句「昨天有 N 条待办尚未完成」——可一键全部移到今天，也可逐条勾选；每天只问一次，设置里能关掉
+- **批量移动**：首页 / 日历页顶栏的「批量移动」里多选日期（可跨月，支持整月 / 本周 / 有待办），按未完成 / 已完成筛选后一次性挪到指定日期
 - **重复任务**：每天 / 工作日 / 每周指定几天 / 每月几号，完成时按规则自动生成下一次
 - **统计报表**：近 7 天专注时长柱状图 + 完成数，全部从本地库聚合，不联网
 - **桌面集成**（Windows/macOS/Linux）：系统托盘、关闭收进托盘、全局快捷键 `Ctrl+Shift+Space` 呼出、开机自启
 - **番茄钟**：25 分钟专注 / 5 分钟休息，圆环进度、暂停继续、跳过，完成一轮自动入库
 - **到点提醒**：开始专注时就把结束时刻预定进系统闹钟，切后台、锁屏也会响（需通知权限）
 - **专注统计**：今日番茄个数与累计专注分钟，随数据库实时刷新
-- **任务管理**：新建、编辑（标题 / 备注 / 日期 / 优先级）、勾选完成、软删除
+- **任务管理**：右下角圆形「+」打开快速添加面板（标题 + 今天 / 明天 / 收件箱 / 自定义日期，回车即建），编辑（标题 / 备注 / 日期 / 优先级）、勾选完成、软删除
 - **拖拽排序**：手机长按拖拽，桌面右侧有拖拽手柄；顺序写入数据库并持久化
 - **响应式布局**：宽度 ≥ 900 时自动切成「左侧导航栏 + 右侧列表」，否则用底部导航切换
+- **更新日志**：设置页里按版本列出每版改了什么；升级后入口挂「新」徽章，打开即已读
 - **深色模式**：跟随系统
 - **数据持久化**：drift（SQLite）响应式查询，改一处、界面自动刷新
+- **数据视图**：设置里按日期查看任务与专注的可读清单（Markdown），今天 / 本周 / 本月 / 全部或自选范围，可复制或另存为 `.md`
+- **备份与迁移**：导出 / 导入只处理单个 `.json` —— 一个文件就能把数据搬到新设备或重装后的空库
 
 ## 验证结果（本机构建于 2026-11-16）
 
@@ -46,6 +54,12 @@
 | 首页（日期条） | 日程概览 | 统计 |
 |---|---|---|
 | ![首页](docs/screenshots/11-home.png) | ![日程概览](docs/screenshots/12-calendar.png) | ![统计](docs/screenshots/14-stats.png) |
+
+跨天遗留提醒（同一台模拟器实拍，为演示先往库里放了几条「昨天」的待办）：
+
+| 首页的提醒卡片 | 逐条勾选要移到今天 |
+|---|---|
+| ![遗留提醒](docs/screenshots/32-catch-up-prompt.png) | ![勾选移到今天](docs/screenshots/33-catch-up-picker.png) |
 
 Windows 桌面版（宽度 ≥ 900 时自动切成左侧导航栏，同一套页面代码）：
 
@@ -96,6 +110,44 @@ Windows 的 `.ico` 由 `tool/gen_icon.py` 直接写成多尺寸（16~256）并�
 | iOS | 应用沙盒内 `Documents/qingdan.sqlite` |
 | macOS / Linux / Windows | 用户「文档」目录下的 `qingdan.sqlite` |
 
+**卸载 App 会连数据库一起删掉**，所以数据安全靠两层：
+
+1. **自动备份到公共目录（主保险）**：数据一改就自动写一份 `qingdan-autosave.json` 到
+   卸载不会删的位置 —— Android 是 `文档/朝暮Todo/`，桌面端是用户「文档」下的
+   `朝暮Todo/`，iOS 是沙盒 `Documents/朝暮Todo/`（配合 Info.plist 的文件共享，
+   能在「文件」App 里拷到 iCloud 云盘）。切到后台时还会强制补写一次，保证卸载前
+   最后一次改动也在里面。
+
+   Android 上有两条写入通道，**优先用第一条**：
+
+   - **SAF 目录授权**：用户在设置页（或重装后的恢复弹窗里）把「文档」授权给 App 一次，
+     App 就能用 `DocumentsContract` 直接管理整个「朝暮Todo」文件夹 —— 覆盖同名文件、
+     删掉系统改名出来的 `qingdan-autosave (1).json`，目录里永远只留一份。
+   - **`MediaStore.Files`（未授权时的兜底）**：不需要任何权限，但受系统限制，
+     卸载重装后归属登记会被清空，新安装既读不回、也删不掉旧文件，会越堆越多。
+
+   **重装后怎么找回**：Android 11+ 在卸载时会把公共文件里登记的归属包名清成 NULL，
+   重装后的新安装（uid 也变了）被 MediaStore 挡在外面 —— 这是系统安全模型，App 绕不过去。
+   所以重装后第一次打开会提示「**授权目录并恢复**」，把「文档」授权一次后即可读回备份，
+   并且从此走上 SAF 通道，不会再堆积文件。Android 10 及以下、桌面端不受这个限制，
+   可以直接自动读回并询问是否恢复。
+
+   写入 MediaStore 时**不能用** `MediaStore.Downloads`：那个集合强制顶层目录是
+   `Download/`，写 `Documents/...` 会被系统拒绝，表现为备份永远失败、卸载后数据全丢。
+
+   实现见 [`lib/data/auto_backup.dart`](lib/data/auto_backup.dart) 与
+   [`lib/data/public_backup_exporter.dart`](lib/data/public_backup_exporter.dart)。
+   设置页有「自动备份」开关（默认开）、「上次备份距今多久」和「备份目录」授权状态。
+
+   手动备份与迁移只走一个 `.json`（[`lib/data/backup_service.dart`](lib/data/backup_service.dart)）：
+   导出只产出 json，导入也只认 json。给人看的 Markdown 是独立的「数据视图」
+   （[`lib/features/settings/data_view_page.dart`](lib/features/settings/data_view_page.dart)），
+   按日期生成，不参与备份，也不会被当成恢复数据源。
+2. **系统级的「保留数据」询问（补保险）**：[`AndroidManifest.xml`](android/app/src/main/AndroidManifest.xml)
+   声明了 `android:hasFragileUserData="true"`，Android 10+ 卸载时系统会询问是否保留
+   应用数据。实测部分国产 ROM（如 vivo）不弹这个框，所以它只能当补充，
+   不能当唯一保障。
+
 - 引擎是 SQLite，原生库由 `sqlite3_flutter_libs` 提供；ORM 是 drift，表定义在
   [`lib/data/database.dart`](lib/data/database.dart)，结构快照在 `drift_schemas/`。
 - 数据库操作跑在独立 isolate（`NativeDatabase.createBackgroundConnection`），不阻塞 UI。
@@ -106,18 +158,25 @@ Windows 的 `.ico` 由 `tool/gen_icon.py` 直接写成多尺寸（16~256）并�
 
 ## 字体与图标
 
-**字体：MiSans**（小米科技，免费商用）
+**字体：全平台统一 Noto Sans SC（思源黑体，SIL OFL 1.1，免费商用）**
 
-- 用的是 `Regular / Medium / Semibold` 三个字重，放在 `assets/fonts/`
-- 原始 OTF 每个 6 MB 多，已用 `fonttools` 按常用字符（拉丁 + CJK 基本区 + 标点）子集化到 4.5 MB/个
-- 许可要求「在软件中注明使用了 MiSans 字体」，已写在设置页「关于 → 字体」
+- 字族在 [`core/theme.dart`](lib/core/theme.dart) 的 `kAppFontFamily` 里固定为 `NotoSansSC`，
+  桌面端和手机端看到的是同一套字
+- 选择依据是逐字比对：把第三方待办 App 的截图和候选字族放在一起放大看，
+  「跟」的足字旁、「统」的绞丝旁、「面」的内部结构和思源黑体完全一致；
+  它的字面更宽、横画平直，比 MiSans 的瘦长字形更接近「印刷体」
+- 用的是 `Regular / Medium / SemiBold` 三个字重，都是真字体，不是引擎合成粗体
+- 字体文件从 `NotoSansSC-VF.ttf`（可变字体，Windows 自带）按 wght 轴实例化成三个静态字重，
+  再子集化到 7.2 MB/个；缺字（✓ ★ → 等）由系统字体逐字回退，不会出现豆腐块
+- 许可：SIL Open Font License 1.1，可随应用分发；设置页「关于 → 字体」已注明
 
-重新子集化：
+重新子集化（先实例化，再裁字集）：
 
 ```powershell
-python -m fontTools.subset MiSans-Regular.otf \
-  --unicodes="U+0020-007E,U+00A0-00FF,U+2000-206F,U+3000-303F,U+4E00-9FFF,U+FF00-FFEF" \
-  --output-file=assets/fonts/MiSans-Regular.otf --no-hinting
+python -c "from fontTools.ttLib import TTFont; from fontTools.varLib.instancer import instantiateVariableFont; f=TTFont(r'C:\Windows\Fonts\NotoSansSC-VF.ttf'); instantiateVariableFont(f,{'wght':400},updateFontNames=False).save(r'%TEMP%\NotoSC-Regular.ttf')"
+python -m fontTools.subset %TEMP%\NotoSC-Regular.ttf ^
+  --unicodes="U+0020-007E,U+00A0-00FF,U+2000-206F,U+3000-303F,U+4E00-9FFF,U+FF00-FFEF" ^
+  --output-file=assets/fonts/NotoSansSC-Regular.ttf --no-hinting
 ```
 
 **图标：晨昏环 + 勾**
@@ -142,7 +201,7 @@ python -m fontTools.subset MiSans-Regular.otf \
 5. **圆角分两档**：卡片 14、输入类与按钮 28（胶囊），中间值一律不用。
 
 已完成的条目整块降饱和度 + 删除线，配色用 220ms 缓动过渡；
-底部快捷输入是胶囊形，和卡片形成对比。
+新建任务收进右下角的圆形悬浮按钮，列表版面留给内容，要记东西再点开。
 
 ## 技术栈
 
@@ -163,14 +222,22 @@ lib/
 ├── main.dart                     入口，挂载 ProviderScope
 ├── app.dart                      MaterialApp 与主题
 ├── core/
+│   ├── changelog.dart            版本号、更新日志数据与已读状态
+│   ├── catch_up.dart             跨天遗留提醒的规则与偏好
 │   ├── day.dart                  自然日工具（今天/明天/逾期判定）
 │   ├── recurrence_rule.dart      重复规则解析与下次日期（纯函数）
+│   ├── lunar_calendar.dart       农历与二十四节气（离线查表，`tool/gen_lunar.py` 生成）
+│   ├── holidays.dart             法定节假日与调休（2025–2026 年国务院安排）
 │   └── theme.dart                配色、优先级颜色
 ├── data/
 │   ├── database.dart             drift 表定义（含同步预留字段）
 │   ├── database.g.dart           build_runner 生成
 │   ├── task_repository.dart      任务读写收口
-│   └── focus_repository.dart     专注记录写入与今日汇总
+│   ├── focus_repository.dart     专注记录写入与今日汇总
+│   ├── backup_service.dart       导出 / 导入单个 .json（数据迁移）
+│   ├── auto_backup.dart          数据一改就自动写公共目录
+│   ├── public_backup_exporter.dart  写「文档/朝暮Todo」（卸载不丢）
+│   └── markdown_renderer.dart    数据视图的 Markdown 渲染（纯函数，可按日期筛选）
 └── features/
     ├── focus/
     │   ├── focus_page.dart       番茄钟界面（圆环 + 控制 + 统计）
@@ -183,11 +250,14 @@ lib/
     │   ├── date_strip.dart       顶部一周日期条
     │   ├── inbox_page.dart       收件箱（无日期任务）
     │   ├── task_providers.dart   riverpod 数据源
-    │   └── widgets/              任务卡片、快速添加、编辑面板、列表
+    │   └── widgets/              任务卡片、快速添加、编辑面板、列表、跨天遗留提醒
     ├── calendar/
     │   └── calendar_page.dart    日程概览月视图
-    └── focus/
-    └── settings/settings_page.dart
+    └── settings/
+        ├── settings_page.dart    设置页（备份、数据视图入口、外观）
+        ├── data_view_page.dart   数据视图：按日期看 Markdown 清单
+        ├── changelog_page.dart   更新日志
+        └── widgets/markdown_view.dart  轻量 Markdown 预览渲染
 ```
 
 ## 运行
@@ -204,7 +274,7 @@ flutter devices             # 查看可用设备
 ### 构建
 
 ```powershell
-flutter build apk --release          # Android
+flutter build apk --release          # Android（只出 arm64 单架构包，约 36 MB）
 flutter build windows --release      # Windows（需安装 VS「使用 C++ 的桌面开发」）
 flutter build macos --release        # 只能在 macOS 上执行
 flutter build ios --release          # 只能在 macOS + Xcode 上执行
@@ -213,6 +283,11 @@ flutter build web --release          # 产物在 build/web
 ```
 
 产物位置：`build\app\outputs\flutter-apk\app-release.apk`
+
+> **Android 只出 arm64 单架构包。** `android\app\build.gradle.kts` 的
+> `packaging.jniLibs.excludes` 会在打包阶段排掉 `armeabi-v7a` / `x86` / `x86_64`，
+> 所以直接跑上面的命令即可（不用额外加 `--target-platform`），包体从全架构的
+> 79 MB 降到 36 MB。代价是 x86_64 模拟器上装不了，只能装 arm64 真机。
 
 ### 改了数据库表结构之后
 

@@ -41,6 +41,13 @@ RING_ANGLE = 135
 CHECK_POINTS = [(392, 466), (486, 560), (632, 400)]
 CHECK_STROKE = 100
 
+# Android 自适应图标的前景内容比例（相对自己画布）。
+# Windows / iOS / Web 用上面满幅的环（外径直径占 63%），环贴着圆角内缘最饱。
+# Android 是另一套尺寸规则：108dp 画布、72dp 可见、66dp 安全区。
+# 满幅 63% 放进 108dp 画布，环会顶到安全区边缘；按这个比例收成 v50，
+# 启动器裁成圆角方形 / 圆形时四周都留得下深绿底。
+ANDROID_CONTENT_SCALE = 0.50
+
 # UI 里的小 logo（侧边栏 32px）：同一套设计，但环更粗、勾更大。
 # 直接用 1024 主图缩到 32px 会糊成一团，所以单独出这版。
 LOGO_SIZE = 256
@@ -112,10 +119,54 @@ def _ring_layer(size: int) -> Image.Image:
     return ring
 
 
-def _artwork(size: int) -> Image.Image:
-    """环 + 勾，透明底。Android 自适应图标的前景层就是它。"""
-    layer = _ring_layer(size)
-    return Image.alpha_composite(layer, _check_layer(size))
+def _artwork(size: int, content_scale: float = 1.0, center_check: bool = False) -> Image.Image:
+    """环 + 勾，透明底。
+
+    content_scale=1.0 时满幅（Windows / iOS / Web 用）；
+    传 0.5 时把「环 + 勾」整体缩到画布的一半并居中，供 Android 自适应图标使用。
+
+    center_check=True 时，把白勾单独校正到圆环的几何中心。
+    原设计的 CHECK_POINTS 是配合满幅大环调的手感位置，勾本来就偏上约 26px；
+    环缩到 50% 后这个偏移会变得刺眼，所以 Android 版需要单独把勾居中对齐。
+    """
+    ring = _ring_layer(size)
+    check = _check_layer(size)
+    if center_check:
+        check = _center_check(ring, check)
+    art = Image.alpha_composite(ring, check)
+    if content_scale >= 1.0:
+        return art
+    bbox = art.getbbox()
+    if bbox:
+        art = art.crop(bbox)
+    target = max(1, int(round(size * content_scale)))
+    k = target / max(art.size)
+    art = art.resize(
+        (max(1, int(round(art.size[0] * k))), max(1, int(round(art.size[1] * k)))),
+        Image.LANCZOS,
+    )
+    canvas = Image.new("RGBA", (size, size), (0, 0, 0, 0))
+    canvas.alpha_composite(art, ((size - art.size[0]) // 2, (size - art.size[1]) // 2))
+    return canvas
+
+
+def _center_check(ring: Image.Image, check: Image.Image) -> Image.Image:
+    """把白勾平移，使其 bbox 中心对上圆环 bbox 中心（水平垂直都对齐）。"""
+    ring_box = ring.getbbox()
+    check_box = check.getbbox()
+    if not ring_box or not check_box:
+        return check
+    rx = (ring_box[0] + ring_box[2]) / 2.0
+    ry = (ring_box[1] + ring_box[3]) / 2.0
+    cx = (check_box[0] + check_box[2]) / 2.0
+    cy = (check_box[1] + check_box[3]) / 2.0
+    dx = int(round(rx - cx))
+    dy = int(round(ry - cy))
+    if dx == 0 and dy == 0:
+        return check
+    moved = Image.new("RGBA", check.size, (0, 0, 0, 0))
+    moved.paste(check, (dx, dy))
+    return moved
 
 
 def build_background() -> Image.Image:
@@ -174,8 +225,17 @@ def build_icon() -> Image.Image:
 
 
 def build_foreground() -> Image.Image:
-    """Android 自适应图标的前景层：环 + 勾。"""
+    """Android 自适应图标的前景层：环 + 勾（满幅，仅供预览/兼容旧流程）。"""
     return _artwork(SIZE * SS).resize((SIZE, SIZE), Image.LANCZOS)
+
+
+def build_android_foreground() -> Image.Image:
+    """Android 自适应图标专用前景层：环 + 勾缩到 ANDROID_CONTENT_SCALE，并把勾居中。
+
+    和 Windows 用的满幅版分开，是因为两个平台的尺寸规则不同：
+    Windows 不裁切、要环贴着圆角内缘；Android 有 66dp 安全区，必须留边。
+    """
+    return _artwork(SIZE * SS, ANDROID_CONTENT_SCALE, center_check=True).resize((SIZE, SIZE), Image.LANCZOS)
 
 
 def build_logo() -> Image.Image:
@@ -228,6 +288,8 @@ if __name__ == "__main__":
     icon.save(os.path.join(out_dir, "app_icon.png"))
     icon.resize((512, 512), Image.LANCZOS).save(os.path.join(out_dir, "app_icon_512.png"))
     build_foreground().save(os.path.join(out_dir, "app_icon_foreground.png"))
+    # Android 自适应图标专用：内容缩到画布的 50%，避开 66dp 安全区。
+    build_android_foreground().save(os.path.join(out_dir, "app_icon_foreground_android.png"))
     build_background().save(os.path.join(out_dir, "app_icon_background.png"))
     build_logo().save(os.path.join(out_dir, "app_logo.png"))
 

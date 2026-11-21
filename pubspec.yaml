@@ -1,7 +1,7 @@
 name: todo
 description: 朝暮Todo —— 一款跨平台的待办事项与时间管理应用
 publish_to: 'none'
-version: 0.10.0+10
+version: 0.15.3+23
 
 environment:
   sdk: '>=3.6.0 <4.0.0'
@@ -28,14 +28,45 @@ dependencies:
   hotkey_manager: ^0.4.0
   dynamic_color: ^2.1.0
   shared_preferences: ^2.5.6
+  path_provider: ^2.1.6
+  file_picker: ^11.0.3
 
 dev_dependencies:
   flutter_test:
+    sdk: flutter
+  # 日历页布局测试里要提供 MaterialLocalizations（RefreshIndicator 依赖它）
+  flutter_localizations:
     sdk: flutter
   flutter_lints: ^6.0.0
   build_runner: ^2.4.13
   drift_dev: ^2.20.0
   flutter_launcher_icons: ^0.14.4
+
+# window_manager 0.7.0（pub 上最新版）在 Web 上编译不过：
+#   legacy 兼容层的 getId() 无条件访问 window.nativeObject，
+#   而 nativeapi 0.6.1 的 web 实现没有该 getter，dart2js 报错。
+# 这里指到项目内的修补副本（third_party/window_manager），
+# 用条件导入把该分支拆开，原生平台行为完全不变。
+# 上游修好后删掉这段 override 即可。
+#
+# device_calendar 4.3.3 有两个 Android 端缺陷，同样用本地副本修：
+#   1. arePermissionsGranted() 要求 READ_CALENDAR + WRITE_CALENDAR 同时授权，
+#      只声明读权限时永远拿不到日历（Manifest 里已补上 WRITE_CALENDAR）；
+#   2. parseCalendarRow / parseEvent 用 getInt/getLong 直接读列，
+#      遇到 NULL 会抛 IllegalArgumentException（表现为 PlatformException 500），
+#      一条脏数据就能让整个日历功能瘫痪。
+#
+# file_picker 11.0.3 在 AGP 9+ 上主动不应用 kotlin-android 插件，
+# 但本项目 app 模块仍用外部 KGP，导致库的 Kotlin 源码不被编译，
+# 构建时报 GeneratedPluginRegistrant 找不到 FilePickerPlugin。
+# 本地副本里改为无条件应用 kotlin-android。
+dependency_overrides:
+  window_manager:
+    path: third_party/window_manager
+  device_calendar:
+    path: third_party/device_calendar
+  file_picker:
+    path: third_party/file_picker
 
 flutter:
   uses-material-design: true
@@ -45,13 +76,13 @@ flutter:
     # 侧边栏 logo：32px 专用版，环更粗、勾更大，直接缩主图会糊
     - assets/icon/app_logo.png
   fonts:
-    # MiSans（小米字体，免费商用，已按常用字符子集化压缩体积）
-    # 许可要求：使用处需注明来源，见 README 与设置页「关于」
-    - family: MiSans
+    # Noto Sans SC（思源黑体，SIL OFL 1.1，免费商用，可随应用分发）
+    # 字形方正饱满，和第三方待办 App 的观感一致；已按常用字符子集化压缩体积
+    - family: NotoSansSC
       fonts:
-        - asset: assets/fonts/MiSans-Regular.otf
+        - asset: assets/fonts/NotoSansSC-Regular.ttf
           weight: 400
-        - asset: assets/fonts/MiSans-Medium.otf
+        - asset: assets/fonts/NotoSansSC-Medium.ttf
           weight: 500
-        - asset: assets/fonts/MiSans-Semibold.otf
+        - asset: assets/fonts/NotoSansSC-SemiBold.ttf
           weight: 600

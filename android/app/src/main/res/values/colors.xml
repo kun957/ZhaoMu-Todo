@@ -1,4 +1,9 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_launcher_background">#2E8B75</color>
+    <!--
+      自适应图标的背景色，必须与 assets/icon/app_icon_background.png 的实际颜色一致。
+      之前这里写成 #2E8B75（亮绿），而背景图是深墨绿 #245E4D，
+      部分启动器会用纯色而非图片渲染背景层，导致同一 App 在不同手机上底色不一致。
+    -->
+    <color name="ic_launcher_background">#245E4D</color>
 </resources>

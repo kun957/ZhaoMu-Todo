@@ -1,5 +1,580 @@
 package cn.lighttodo.todo
 
+import android.annotation.TargetApi
+import android.app.Activity
+import android.content.ContentResolver
+import android.content.ContentUris
+import android.content.ContentValues
+import android.content.Intent
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
+import android.provider.MediaStore
 import io.flutter.embedding.android.FlutterActivity
+import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.MethodChannel
+import java.io.File
+import java.io.IOException
 
-class MainActivity : FlutterActivity()
+/**
+ * 宿主 Activity。
+ *
+ * 除了 Flutter 默认行为，这里只做一件事：读写公共「文档/朝暮Todo」目录。
+ * 应用私有目录 /data/data/<包名>/ 在卸载时会被系统删掉，公共文档目录不会，
+ * 所以自动备份固定往那里写一份，重装后能找回来。
+ *
+ * 两条写入通道，优先用第一条：
+ *
+ * 1. **SAF 目录授权（推荐，用户授权过才可用）**：用户通过系统选择器把
+ *    「文档」目录授权给本 App，之后用 `DocumentsContract` 直接读写整个
+ *    「朝暮Todo」文件夹。好处是**能删掉旧文件** —— 不会像 MediaStore 那样
+ *    每次重装都堆出一个 `qingdan-autosave (1).json`。
+ * 2. **MediaStore.Files（未授权时的兜底）**：不需要任何权限，但受系统限制，
+ *    卸载重装后归属包名会被清空，新安装既读不回、也删不掉旧文件。
+ *
+ * 对应 Dart 侧：lib/data/public_backup_exporter.dart
+ */
+class MainActivity : FlutterActivity() {
+
+    /** 等待系统选择器回传结果的回调；为空表示没有进行中的选择。 */
+    private var pendingPick: MethodChannel.Result? = null
+
+    override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
+        super.configureFlutterEngine(flutterEngine)
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "saveToDocuments" ->
+                        saveToDocuments(call.argument<Map<*, *>>("files"), result)
+
+                    "readFromDocuments" ->
+                        result.success(readFromDocuments(call.argument<String>("name")))
+
+                    // 目录授权：让用户把「文档」（或其中的「朝暮Todo」）交给 App 管。
+                    "pickBackupFolder" -> pickBackupFolder(result)
+
+                    "hasFolderAccess" -> result.success(savedTreeUri() != null)
+
+                    "releaseFolderAccess" -> {
+                        clearTreeUri()
+                        result.success(true)
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    // ---------------------------------------------------------------- 写入
+
+    private fun saveToDocuments(raw: Map<*, *>?, result: MethodChannel.Result) {
+        if (raw == null || raw.isEmpty()) {
+            result.error("empty", "没有需要写入的备份文件", null)
+            return
+        }
+
+        // StandardMessageCodec 解码出来的是 HashMap<Object?, Object?>，
+        // 直接按 Map<String, String> 取会 ClassCastException，这里逐个转一次。
+        val files = LinkedHashMap<String, String>()
+        for ((key, value) in raw) {
+            val name = key?.toString()?.trim().orEmpty()
+            if (name.isEmpty()) continue
+            files[name] = value?.toString() ?: ""
+        }
+        if (files.isEmpty()) {
+            result.error("empty", "没有需要写入的备份文件", null)
+            return
+        }
+
+        try {
+            // 有目录授权就走 tree：能覆盖同名文件、顺带清掉旧变体。
+            val viaTree = writeViaTree(files)
+            if (viaTree != null) {
+                result.success(viaTree)
+                return
+            }
+            result.success(writeToPublicDocuments(files))
+        } catch (e: Exception) {
+            result.error("write_failed", e.message ?: "写入公共目录失败", null)
+        }
+    }
+
+    private fun writeToPublicDocuments(files: Map<String, String>): Map<String, Any> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            writeViaMediaStore(files)
+        } else {
+            writeToLegacyDocuments(files)
+        }
+
+    /**
+     * Android 10+：用 `MediaStore.Files` 集合把非媒体文件写到任意公共目录
+     * （这里是「文档/朝暮Todo」），不需要任何存储权限。
+     *
+     * 注意**不能用** `MediaStore.Downloads`：那个集合强制顶层目录必须是
+     * `Download/`，写 `Documents/...` 会被系统直接拒绝（insert 返回 null），
+     * 表现为自动备份永远失败、卸载后数据全丢。这个坑在真机上很难发现，
+     * 因为失败信息只落在设置页的副标题里。`MediaStore.Files` 没有这个限制。
+     *
+     * IS_PENDING 保证别的 App/扫描器看不到写了一半的文件。
+     */
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun writeViaMediaStore(files: Map<String, String>): Map<String, Any> {
+        val relativeDir = "${Environment.DIRECTORY_DOCUMENTS}/$FOLDER"
+        val resolver = contentResolver
+        val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val written = mutableListOf<String>()
+
+        for ((name, content) in files) {
+            val bytes = content.toByteArray(Charsets.UTF_8)
+            val existing = findExistingUri(resolver, collection, relativeDir, name)
+
+            if (existing != null) {
+                if (overwriteExisting(resolver, existing, bytes)) {
+                    written.add(name)
+                    continue
+                }
+                // 覆盖失败（个别 ROM 不允许 truncate）：删掉旧条目再写新的，
+                // 否则同名文件会被 MediaStore 自动改成「(1)」「(2)」，越堆越多。
+                runCatching { resolver.delete(existing, null, null) }
+            }
+            insertNewFile(resolver, collection, relativeDir, name, bytes)
+            written.add(name)
+        }
+
+        return mapOf("location" to relativeDir, "files" to written)
+    }
+
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun insertNewFile(
+        resolver: ContentResolver,
+        collection: Uri,
+        relativeDir: String,
+        name: String,
+        bytes: ByteArray,
+    ) {
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeTypeOf(name))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativeDir)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+            // 显式登记归属包名。Android 11+ 的 MediaStore 只把「自己拥有」的
+            // 非媒体文件返回给查询方，owner 为空就等于谁都查不到 —— 卸载重装后
+            // 同包名的新安装也读不回来。
+            put(MediaStore.MediaColumns.OWNER_PACKAGE_NAME, packageName)
+        }
+
+        val uri = try {
+            resolver.insert(collection, values)
+        } catch (e: Exception) {
+            null
+        } ?: throw IOException("系统拒绝在「$relativeDir」创建 $name")
+
+        try {
+            resolver.openOutputStream(uri)?.use { output ->
+                output.write(bytes)
+                output.flush()
+            } ?: throw IOException("无法写入 $name")
+
+            val done = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            resolver.update(uri, done, null, null)
+        } catch (e: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw e
+        }
+    }
+
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun overwriteExisting(
+        resolver: ContentResolver,
+        uri: Uri,
+        bytes: ByteArray,
+    ): Boolean = try {
+        // "wt" = write + truncate，避免新内容比旧内容短时尾巴残留
+        resolver.openOutputStream(uri, "wt")?.use { output ->
+            output.write(bytes)
+            output.flush()
+        } != null
+    } catch (e: Exception) {
+        false
+    }
+
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun findExistingUri(
+        resolver: ContentResolver,
+        collection: Uri,
+        relativeDir: String,
+        name: String,
+    ): Uri? {
+        // 优先精确匹配「目录 + 文件名」；个别 ROM 的 RELATIVE_PATH 写法不一致，
+        // 再退一步只按文件名找（这名字是本 App 专用的，不会误伤别的文件）。
+        // 两者都按 _ID 倒序：万一历史版本堆出过多份，也要拿最新那一份。
+        val newestFirst = "${MediaStore.MediaColumns._ID} DESC"
+        val exact = queryOne(
+            resolver,
+            collection,
+            "${MediaStore.MediaColumns.DISPLAY_NAME}=? AND ${MediaStore.MediaColumns.RELATIVE_PATH}=?",
+            arrayOf(name, "$relativeDir/"),
+            newestFirst,
+        )
+        if (exact != null) return exact
+        return queryOne(
+            resolver,
+            collection,
+            "${MediaStore.MediaColumns.DISPLAY_NAME}=?",
+            arrayOf(name),
+            newestFirst,
+        )
+    }
+
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun queryOne(
+        resolver: ContentResolver,
+        collection: Uri,
+        selection: String,
+        args: Array<String>,
+        sortOrder: String,
+    ): Uri? = try {
+        val cursor = resolver.query(
+            collection,
+            arrayOf(MediaStore.MediaColumns._ID),
+            selection,
+            args,
+            sortOrder,
+        ) ?: return null
+        cursor.use {
+            if (!it.moveToFirst()) return null
+            ContentUris.withAppendedId(
+                collection,
+                it.getLong(0),
+            )
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * Android 9 及以下：没有 MediaStore 的 pending 语义，直接写外部存储。
+     * 需要 WRITE_EXTERNAL_STORAGE（Manifest 里限定了 maxSdkVersion=28）。
+     */
+    @Suppress("DEPRECATION")
+    private fun writeToLegacyDocuments(files: Map<String, String>): Map<String, Any> {
+        val root = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+        val dir = File(root, FOLDER)
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw IOException("无法创建目录 ${dir.absolutePath}")
+        }
+
+        val written = mutableListOf<String>()
+        for ((name, content) in files) {
+            File(dir, name).writeText(content, Charsets.UTF_8)
+            written.add(name)
+        }
+
+        return mapOf(
+            "location" to dir.absolutePath,
+            "files" to written,
+        )
+    }
+
+    // ------------------------------------------------------------ 目录授权
+
+    /**
+     * 打开目录选择器，让用户把「文档」（或其中的「朝暮Todo」）授权给 App。
+     *
+     * 有了这份持久授权，App 就能直接删除目录里的旧备份 —— 这正是
+     * MediaStore 做不到、导致 `qingdan-autosave (1).json` 越堆越多的原因。
+     */
+    private fun pickBackupFolder(result: MethodChannel.Result) {
+        if (pendingPick != null) {
+            result.error("busy", "选择窗口已经打开", null)
+            return
+        }
+        pendingPick = result
+
+        val initial = DocumentsContract.buildDocumentUri(
+            EXTERNAL_STORAGE_PROVIDER,
+            "primary:${Environment.DIRECTORY_DOCUMENTS}",
+        )
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT_TREE).apply {
+            // 用字面量而不是 Intent.EXTRA_INITIAL_URI：后者是 API 26 才有的
+            // 常量，直接引用会让 minSdk 更低的构建失败；低版本系统忽略这个 extra。
+            putExtra(EXTRA_INITIAL_URI, initial)
+        }
+        try {
+            startActivityForResult(intent, REQUEST_PICK_FOLDER)
+        } catch (e: Exception) {
+            pendingPick = null
+            result.error("pick_failed", e.message ?: "打不开目录选择器", null)
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
+        if (requestCode == REQUEST_PICK_FOLDER) {
+            val pending = pendingPick
+            pendingPick = null
+            if (pending == null) return
+
+            val uri = data?.data
+            if (resultCode != Activity.RESULT_OK || uri == null) {
+                pending.success(false)
+                return
+            }
+            try {
+                // 持久化：重启 App 后依然有效（卸载才会失效）。
+                contentResolver.takePersistableUriPermission(
+                    uri,
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+                prefs().edit().putString(KEY_TREE_URI, uri.toString()).apply()
+                pending.success(true)
+            } catch (e: Exception) {
+                pending.error("permission_failed", e.message ?: "没拿到目录权限", null)
+            }
+            return
+        }
+        super.onActivityResult(requestCode, resultCode, data)
+    }
+
+    private fun prefs() = getSharedPreferences(PREFS_NAME, MODE_PRIVATE)
+
+    /**
+     * 取出仍然有效的已授权目录。
+     *
+     * 必须同时检查 [ContentResolver.getPersistedUriPermissions]，因为用户可以在
+     * 系统设置里撤销授权；只信 SharedPreferences 会在撤销后一路抛 SecurityException。
+     */
+    private fun savedTreeUri(): Uri? {
+        val raw = prefs().getString(KEY_TREE_URI, null) ?: return null
+        val uri = runCatching { Uri.parse(raw) }.getOrNull() ?: return null
+        val stillGranted = contentResolver.persistedUriPermissions.any {
+            it.uri == uri && it.isWritePermission
+        }
+        return if (stillGranted) uri else null
+    }
+
+    private fun clearTreeUri() {
+        val raw = prefs().getString(KEY_TREE_URI, null)
+        if (raw != null) {
+            runCatching {
+                contentResolver.releasePersistableUriPermission(
+                    Uri.parse(raw),
+                    Intent.FLAG_GRANT_READ_URI_PERMISSION or
+                        Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+        }
+        prefs().edit().remove(KEY_TREE_URI).apply()
+    }
+
+    // --------------------------------------------------------- tree 读写
+
+    private class TreeEntry(val name: String, val uri: Uri, val isDir: Boolean)
+
+    /**
+     * 定位到备份目录：如果用户授权的是「文档」，就在里面找/建「朝暮Todo」；
+     * 如果用户直接授权的就是「朝暮Todo」，就用它本身。
+     */
+    private fun backupDirUri(): Uri? {
+        val tree = savedTreeUri() ?: return null
+        val rootId = DocumentsContract.getTreeDocumentId(tree)
+        val rootDoc = DocumentsContract.buildDocumentUriUsingTree(tree, rootId)
+
+        if (queryDisplayName(rootDoc) == FOLDER) return rootDoc
+
+        val children = listChildren(rootDoc)
+        children.firstOrNull { it.isDir && it.name == FOLDER }?.let { return it.uri }
+
+        return runCatching {
+            DocumentsContract.createDocument(
+                contentResolver,
+                rootDoc,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                FOLDER,
+            )
+        }.getOrNull()
+    }
+
+    private fun listChildren(dirUri: Uri): List<TreeEntry> {
+        val dirDocId = runCatching { DocumentsContract.getDocumentId(dirUri) }.getOrNull()
+            ?: return emptyList()
+        val childrenUri = DocumentsContract.buildChildDocumentsUriUsingTree(dirUri, dirDocId)
+        val entries = mutableListOf<TreeEntry>()
+        try {
+            contentResolver.query(
+                childrenUri,
+                arrayOf(
+                    DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                    DocumentsContract.Document.COLUMN_DISPLAY_NAME,
+                    DocumentsContract.Document.COLUMN_MIME_TYPE,
+                ),
+                null,
+                null,
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val docId = cursor.getString(0) ?: continue
+                    entries.add(
+                        TreeEntry(
+                            name = cursor.getString(1).orEmpty(),
+                            uri = DocumentsContract.buildDocumentUriUsingTree(dirUri, docId),
+                            isDir = cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR,
+                        ),
+                    )
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.d("PublicStorage", "listChildren failed: ${e.message}")
+        }
+        return entries
+    }
+
+    private fun queryDisplayName(docUri: Uri): String? = try {
+        contentResolver.query(
+            docUri,
+            arrayOf(DocumentsContract.Document.COLUMN_DISPLAY_NAME),
+            null,
+            null,
+            null,
+        )?.use { cursor ->
+            if (cursor.moveToFirst()) cursor.getString(0) else null
+        }
+    } catch (e: Exception) {
+        null
+    }
+
+    /**
+     * 通过已授权目录写入。没有授权时返回 null，调用方回退到 MediaStore。
+     *
+     * 关键点：写之前先把同名文件及被系统改名过的 `xxx (1).json`、`xxx (2).json`
+     * 一起收出来 —— 有目录授权就能真的删掉它们，目录里永远只留一份。
+     */
+    private fun writeViaTree(files: Map<String, String>): Map<String, Any>? {
+        val dir = backupDirUri() ?: return null
+        val written = mutableListOf<String>()
+
+        for ((name, content) in files) {
+            val bytes = content.toByteArray(Charsets.UTF_8)
+            val sameFamily = listChildren(dir).filter {
+                !it.isDir && (it.name == name || isRenamedVariant(it.name, name))
+            }
+            val target = sameFamily.firstOrNull { it.name == name }
+
+            if (target != null) {
+                val output = contentResolver.openOutputStream(target.uri, "wt")
+                    ?: throw IOException("无法写入 $name")
+                output.use {
+                    it.write(bytes)
+                    it.flush()
+                }
+                sameFamily.filter { it.uri != target.uri }.forEach {
+                    runCatching { DocumentsContract.deleteDocument(contentResolver, it.uri) }
+                }
+            } else {
+                val created = DocumentsContract.createDocument(
+                    contentResolver,
+                    dir,
+                    mimeTypeOf(name),
+                    name,
+                ) ?: throw IOException("无法在目录里创建 $name")
+                contentResolver.openOutputStream(created, "wt")?.use {
+                    it.write(bytes)
+                    it.flush()
+                }
+                sameFamily.forEach {
+                    runCatching { DocumentsContract.deleteDocument(contentResolver, it.uri) }
+                }
+            }
+            written.add(name)
+        }
+
+        return mapOf("location" to FOLDER, "files" to written)
+    }
+
+    /** `qingdan-autosave.json` → 匹配系统自动改名出来的 `qingdan-autosave (2).json`。 */
+    private fun isRenamedVariant(candidate: String, original: String): Boolean {
+        val dot = original.lastIndexOf('.')
+        val base = if (dot > 0) original.substring(0, dot) else original
+        val ext = if (dot > 0) original.substring(dot) else ""
+        return candidate.matches(
+            Regex("^${Regex.escape(base)} \\(\\d+\\)${Regex.escape(ext)}$"),
+        )
+    }
+
+    // ---------------------------------------------------------------- 读取
+
+    private fun readFromDocuments(name: String?): String? {
+        if (name.isNullOrBlank()) return null
+        // 优先走已授权目录：重装后即使 MediaStore 读不回来，这里也读得到。
+        readViaTree(name)?.let { return it }
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            readViaMediaStore("${Environment.DIRECTORY_DOCUMENTS}/$FOLDER", name)
+        } else {
+            readFromLegacyDocuments(name)
+        }
+    }
+
+    private fun readViaTree(name: String): String? {
+        val dir = backupDirUri() ?: return null
+        val entry = listChildren(dir).firstOrNull { !it.isDir && it.name == name } ?: return null
+        return try {
+            contentResolver.openInputStream(entry.uri)
+                ?.bufferedReader(Charsets.UTF_8)
+                ?.use { it.readText() }
+        } catch (e: Exception) {
+            android.util.Log.d("PublicStorage", "readViaTree failed: ${e.message}")
+            null
+        }
+    }
+
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun readViaMediaStore(relativeDir: String, name: String): String? {
+        // 必须和写入用同一个集合（MediaStore.Files），否则查不到自己写的文件。
+        val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = findExistingUri(contentResolver, collection, relativeDir, name) ?: return null
+        return try {
+            contentResolver.openInputStream(uri)
+                ?.bufferedReader(Charsets.UTF_8)
+                ?.use { it.readText() }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readFromLegacyDocuments(name: String): String? {
+        val root = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
+        val file = File(File(root, FOLDER), name)
+        if (!file.exists()) return null
+        return try {
+            file.readText(Charsets.UTF_8)
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun mimeTypeOf(name: String): String = when {
+        name.endsWith(".json", ignoreCase = true) -> "application/json"
+        name.endsWith(".md", ignoreCase = true) -> "text/markdown"
+        else -> "application/octet-stream"
+    }
+
+    companion object {
+        private const val CHANNEL = "cn.lighttodo.todo/public_storage"
+        private const val FOLDER = "朝暮Todo"
+        private const val REQUEST_PICK_FOLDER = 4001
+
+        private const val PREFS_NAME = "public_storage"
+        private const val KEY_TREE_URI = "backup_tree_uri"
+
+        /** 系统「内部存储」DocumentsProvider 的授权名，用于拼初始目录 URI。 */
+        private const val EXTERNAL_STORAGE_PROVIDER = "com.android.externalstorage.documents"
+
+        /** `Intent.EXTRA_INITIAL_URI` 的字符串值（该常量 API 26 才引入）。 */
+        private const val EXTRA_INITIAL_URI = "android.provider.extra.INITIAL_URI"
+    }
+}

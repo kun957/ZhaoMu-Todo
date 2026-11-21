@@ -1,19 +1,32 @@
-import 'dart:io' show Platform;
+import 'dart:convert';
+import 'dart:io' show File, Platform;
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/changelog.dart';
+import '../../core/catch_up.dart';
 import '../../core/desktop_shell.dart';
 import '../../core/theme_controller.dart';
 import '../../core/theme_presets.dart';
+import '../../data/auto_backup.dart';
+import '../../data/backup_history.dart';
+import '../../data/backup_service.dart';
+import '../../data/public_backup_exporter.dart';
+import '../calendar/calendar_providers.dart';
+import '../tasks/task_providers.dart';
+import 'changelog_page.dart';
+import 'data_view_page.dart';
 
-/// 设置页：MVP 阶段先做信息展示，把「数据在哪、接下来做什么」讲清楚。
-class SettingsPage extends StatelessWidget {
+/// 设置页：只放能用的开关和入口，不写开发计划或解释性文案。
+class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
 
   @override
-  Widget build(BuildContext context) {
+  Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     return Scaffold(
       body: SafeArea(
@@ -28,6 +41,10 @@ class SettingsPage extends StatelessWidget {
                   style: theme.textTheme.headlineMedium,
                 ),
                 const SizedBox(height: 20),
+                if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) ...[
+                  const _SectionCard(children: [_CalendarAccessTile()]),
+                  const SizedBox(height: 16),
+                ],
                 if (DesktopShell.instance.isDesktop) ...[
                   _SectionCard(
                     children: const [
@@ -61,17 +78,26 @@ class SettingsPage extends StatelessWidget {
                     ListTile(
                       leading: const Icon(Icons.storage_outlined),
                       title: const Text('数据存储'),
-                      subtitle: const Text('本地 SQLite，离线可用，不上传任何数据'),
+                      subtitle: const Text('全部数据存在本机，离线可用'),
                     ),
-                    const Divider(height: 1),
+                  ],
+                ),
+                const SizedBox(height: 16),
+                const _SectionCard(children: [_CatchUpTile()]),
+                const SizedBox(height: 16),
+                const _SectionCard(children: [_BackupTile()]),
+                const SizedBox(height: 16),
+                _SectionCard(
+                  children: [
                     ListTile(
-                      leading: const Icon(Icons.sync_outlined),
-                      title: const Text('云同步'),
-                      subtitle: const Text('下一版本支持：多端登录后增量同步'),
-                      trailing: Chip(
-                        label: const Text('规划中'),
-                        labelStyle: theme.textTheme.labelSmall,
-                        visualDensity: VisualDensity.compact,
+                      leading: const Icon(Icons.article_outlined),
+                      title: const Text('数据视图'),
+                      subtitle: const Text('按日期生成可读清单，可复制或另存'),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const DataViewPage(),
+                        ),
                       ),
                     ),
                   ],
@@ -82,22 +108,11 @@ class SettingsPage extends StatelessWidget {
                     ListTile(
                       leading: const Icon(Icons.info_outline),
                       title: const Text('关于'),
-                      subtitle: const Text('朝暮Todo 0.10.0 · Flutter 跨平台版本'),
+                      subtitle: Text('版本 $kAppVersion'),
                     ),
                     const Divider(height: 1),
-                    const ListTile(
-                      leading: Icon(Icons.text_fields),
-                      title: Text('字体'),
-                      subtitle: Text('MiSans · 小米科技（免费商用）'),
-                    ),
+                    const _ChangelogTile(),
                   ],
-                ),
-                const SizedBox(height: 24),
-                Text(
-                  '下一步：多端云同步 · 周报导出 · 番茄白噪音 · 自定义主题色',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
                 ),
               ],
             ),
@@ -230,6 +245,598 @@ class _Swatch extends StatelessWidget {
           ],
         ),
       ),
+    );
+  }
+}
+
+/// 系统日历读取权限。
+///
+/// 排障用：用户反馈「在系统日历里加了日程，App 里看不到」时，
+/// 最常见的两个原因就是「没给日历权限」和「没重新读一次」。
+/// 这里把权限状态摆到明面上，并给一个手动重读入口。
+class _CalendarAccessTile extends ConsumerStatefulWidget {
+  const _CalendarAccessTile();
+
+  @override
+  ConsumerState<_CalendarAccessTile> createState() =>
+      _CalendarAccessTileState();
+}
+
+class _CalendarAccessTileState extends ConsumerState<_CalendarAccessTile> {
+  bool? _granted;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _check();
+  }
+
+  Future<void> _check() async {
+    // 只查状态，不弹系统授权框（进设置页时不该突然跳权限弹窗）
+    final ok = await ref.read(deviceCalendarProvider).checkPermission();
+    if (mounted) setState(() => _granted = ok);
+  }
+
+  Future<void> _request() async {
+    final ok = await ref.read(deviceCalendarProvider).ensurePermission();
+    if (mounted) {
+      setState(() => _granted = ok);
+      if (ok) refreshDeviceCalendar(ref);
+    }
+  }
+
+  void _refresh() {
+    setState(() => _busy = true);
+    refreshDeviceCalendar(ref);
+    // 日历读取是异步的，这里不做精确等待，给用户一个即时反馈即可
+    Future<void>.delayed(const Duration(milliseconds: 600), () {
+      if (mounted) setState(() => _busy = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final granted = _granted;
+    final status = granted == null
+        ? '检查中…'
+        : granted
+            ? '已授权'
+            : '未授权';
+
+    return Column(
+      children: [
+        ListTile(
+          leading: const Icon(Icons.event_available_outlined),
+          title: const Text('系统日历'),
+          subtitle: Text(status),
+          trailing: granted == false
+              ? FilledButton.tonal(
+                  onPressed: _request,
+                  child: const Text('授权'),
+                )
+              : null,
+        ),
+        if (granted == true) ...[
+          const Divider(height: 1),
+          ListTile(
+            leading: const Icon(Icons.refresh),
+            title: const Text('重新读取系统日历'),
+            trailing: _busy
+                ? const SizedBox(
+                    width: 18,
+                    height: 18,
+                    child: CircularProgressIndicator(strokeWidth: 2),
+                  )
+                : null,
+            onTap: _busy ? null : _refresh,
+          ),
+        ],
+      ],
+    );
+  }
+}
+
+/// 数据备份：导出 / 导入本地 JSON 备份。
+///
+/// 重装 App、换手机、或者不小心卸载之前，先把这份 JSON 存到手机外面，
+/// 之后用「从文件导入」原样恢复。
+///
+/// 备份**只**处理 `.json`：可读的 Markdown 已经是独立的「数据视图」，
+/// 不再跟着备份一起生成，也不会被当成恢复数据源。
+class _BackupTile extends ConsumerStatefulWidget {
+  const _BackupTile();
+
+  @override
+  ConsumerState<_BackupTile> createState() => _BackupTileState();
+}
+
+class _BackupTileState extends ConsumerState<_BackupTile> {
+  bool _busy = false;
+
+  /// 是否已经拿到「文档」目录的授权；null 表示还在查询。
+  bool? _folderGranted;
+
+  @override
+  void initState() {
+    super.initState();
+    _refreshFolderAccess();
+  }
+
+  Future<void> _refreshFolderAccess() async {
+    final granted =
+        await ref.read(publicBackupExporterProvider).hasFolderAccess();
+    if (!mounted) return;
+    setState(() => _folderGranted = granted);
+  }
+
+  /// 把「文档」目录授权给 App。
+  ///
+  /// 授权后自动备份改走 SAF 直接管理文件夹：能覆盖同名文件、清掉系统改名
+  /// 出来的 `qingdan-autosave (1).json`，不会每次重装都多一份。
+  Future<void> _authorizeFolder() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    // 打开系统目录选择器会让 App 进入 paused 并触发一次强制写盘；
+    // 如果此时库还是空的，就会把待恢复的备份覆盖成空文件 —— 先冻结。
+    final autoBackup = ref.read(autoBackupProvider.notifier)..suspend();
+    try {
+      final ok =
+          await ref.read(publicBackupExporterProvider).requestFolderAccess();
+      if (!mounted) return;
+      if (ok) {
+        // 首页顶部那条「未授权」提醒读的是这个 provider，授权后要立刻刷新。
+        ref.invalidate(folderAccessProvider);
+        await _refreshFolderAccess();
+        if (!mounted) return;
+        _toast('已授权，之后的自动备份会覆盖同一个文件');
+      }
+    } on PublicExportException catch (error) {
+      _toast(error.message, error: true);
+    } finally {
+      autoBackup.resume();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 备份已经不再顺带生成 Markdown：可读视图交给「数据视图」按日期生成。
+  void _toast(String message, {bool error = false}) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+          backgroundColor: error ? Theme.of(context).colorScheme.error : null,
+        ),
+      );
+  }
+
+  Future<void> _export() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final service = ref.read(backupServiceProvider);
+      final result = await service.exportToAppDirectory();
+      if (!mounted) return;
+
+      // 记下这次成功导出：设置页副标题立刻变成「刚刚备份过」
+      await ref.read(backupHistoryProvider).record(
+            publicLocation: result.publicExport?.location,
+          );
+      if (!mounted) return;
+      setState(() {});
+
+      // 已经有一份落在卸载不会删的公共目录里，就不用每次再让人「另存为」；
+      // 只有公共目录写失败时才退回手动保存，保证备份一定出得去。
+      if (result.savedOutsideApp) {
+        _toast(
+          '已导出 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录，'
+          '并自动存到「${result.publicExport!.location}」',
+        );
+        return;
+      }
+
+      // 保留原来的「另存为」兜底：桌面端、iOS 以及写公共目录失败时用
+      final saved = await _trySaveAs(
+        await result.file.readAsString(),
+        result.file,
+      );
+      if (!mounted) return;
+
+      if (saved != null) {
+        _toast('已导出 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录');
+      } else {
+        await _showExportPathDialog(result);
+      }
+    } catch (error) {
+      _toast('导出失败：$error', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 尝试用系统「另存为」对话框把文件交到用户手上。
+  ///
+  /// 桌面端稳定支持；部分安卓机型不支持保存对话框，返回 null 走兜底提示。
+  Future<String?> _trySaveAs(String content, File file) async {
+    if (kIsWeb) return null;
+    try {
+      final bytes = Uint8List.fromList(utf8.encode(content));
+      return await FilePicker.saveFile(
+        dialogTitle: '保存备份文件',
+        fileName: file.uri.pathSegments.last,
+        bytes: bytes,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> _showExportPathDialog(ExportResult result) async {
+    final path = result.file.path;
+    await showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('备份已生成'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '共 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录。',
+            ),
+            if (result.publicExportError != null) ...[
+              const SizedBox(height: 12),
+              Text(
+                '没能自动存到公共目录：${result.publicExportError}\n'
+                '请按下面的方法把文件保存到手机外面。',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+              ),
+            ],
+            const SizedBox(height: 12),
+            const Text('文件路径：'),
+            const SizedBox(height: 4),
+            SelectableText(
+              path,
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 12),
+            Text(
+              '这是唯一的备份文件：既能读懂，也能原样恢复。'
+              '请把它复制到手机存储或电脑上保存。',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+            const SizedBox(height: 8),
+            Text(
+              '安卓上可以点「复制路径」，再用文件管理器按路径找到它。',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () {
+              Clipboard.setData(ClipboardData(text: path));
+              Navigator.of(context).pop();
+              _toast('路径已复制');
+            },
+            child: const Text('复制路径'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _import() async {
+    if (_busy) return;
+
+    final picked = await FilePicker.pickFiles(
+      dialogTitle: '选择备份文件',
+      type: FileType.any,
+      withData: true,
+    );
+    final file = picked?.files.firstOrNull;
+    if (file == null) return;
+
+    // 小文件直接读内存；大文件按路径读，避免 in-memory 拷贝
+    String content;
+    try {
+      final bytes = file.bytes ??
+          (file.path == null ? null : await File(file.path!).readAsBytes());
+      if (bytes == null) {
+        _toast('读不到这个文件', error: true);
+        return;
+      }
+      content = utf8.decode(bytes);
+    } catch (error) {
+      _toast('读取文件失败：$error', error: true);
+      return;
+    }
+
+    // 只接受 .json：Markdown 是展示文件，选中时给一句明确的提示
+    final service = ref.read(backupServiceProvider);
+    try {
+      content = await service.resolveImportContent(file.name, content);
+    } on BackupException catch (error) {
+      _toast(error.message, error: true);
+      return;
+    }
+
+    // 先解析一下，确认是备份文件再问用户用哪种方式导入
+    final BackupPayload payload;
+    try {
+      payload = BackupPayload.fromJson(
+        jsonDecode(content),
+        currentSchemaVersion: ref.read(databaseProvider).schemaVersion,
+      );
+    } on BackupException catch (error) {
+      _toast(error.message, error: true);
+      return;
+    } on FormatException {
+      _toast('文件不是合法的 JSON，可能已损坏', error: true);
+      return;
+    } catch (error) {
+      _toast('备份文件无法识别：$error', error: true);
+      return;
+    }
+
+    if (!mounted) return;
+    final overwrite = await _askImportMode(payload);
+    if (overwrite == null || !mounted) return;
+
+    setState(() => _busy = true);
+    try {
+      final result = await service.importContent(content, overwrite: overwrite);
+      if (!mounted) return;
+      _toast(
+        result.overwritten
+            ? '已恢复 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录'
+            : '已合并 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录'
+                '${result.skipped > 0 ? '，跳过 ${result.skipped} 条较旧数据' : ''}',
+      );
+    } catch (error) {
+      _toast('导入失败：$error', error: true);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 询问导入方式。返回 true = 覆盖，false = 合并，null = 取消。
+  Future<bool?> _askImportMode(BackupPayload payload) {
+    final exported = payload.exportedAt;
+    final when =
+        '${exported.year}-${_two(exported.month)}-${_two(exported.day)} '
+        '${_two(exported.hour)}:${_two(exported.minute)}';
+    return showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('导入备份'),
+        content: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(
+              '备份时间：$when\n'
+              '内容：${payload.tasks.length} 条任务、'
+              '${payload.focusSessions.length} 条专注记录',
+            ),
+            const SizedBox(height: 16),
+            Text(
+              '「合并」会把备份里较新的任务补进来，不动现有数据；'
+              '「覆盖」会先清空当前全部数据再恢复成备份的样子，'
+              '适合重装后从零恢复。',
+              style: Theme.of(context).textTheme.bodySmall,
+            ),
+          ],
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('覆盖当前数据'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('合并'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  static String _two(int value) => value.toString().padLeft(2, '0');
+
+  /// 自动备份的副标题：状态、上次写入时间、失败原因都放这儿。
+  static String _autoBackupSubtitle(AutoBackupState state) {
+    if (!state.enabled) {
+      return '已关闭';
+    }
+    final error = state.lastError;
+    if (error != null) {
+      return '上次备份失败：$error';
+    }
+    final saved = state.lastSavedAt;
+    if (saved == null) {
+      return '改动后自动存一份到公共目录';
+    }
+    final elapsed = DateTime.now().difference(saved);
+    final when = elapsed.inMinutes < 1
+        ? '刚刚'
+        : elapsed.inHours < 1
+            ? '${elapsed.inMinutes} 分钟前'
+            : elapsed.inDays < 1
+                ? '${elapsed.inHours} 小时前'
+                : '${elapsed.inDays} 天前';
+    return '上次自动备份：$when';
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final history = ref.watch(backupHistoryProvider);
+    final autoBackup = ref.watch(autoBackupProvider);
+    final now = DateTime.now();
+    final lastBackup = history.lastBackupAt;
+    final stale = isBackupStale(lastBackup, now);
+    final lastLocation = history.lastPublicLocation;
+    final hasLocation = lastLocation != null && lastLocation.isNotEmpty;
+    return Column(
+      children: [
+        ListTile(
+          leading: const Icon(Icons.backup_outlined),
+          title: const Text('备份数据'),
+          subtitle: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                describeLastBackup(lastBackup, now),
+                style: stale ? TextStyle(color: theme.colorScheme.error) : null,
+              ),
+              if (hasLocation)
+                Text(
+                  '已自动存到「$lastLocation」',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: theme.colorScheme.onSurfaceVariant,
+                  ),
+                ),
+            ],
+          ),
+          isThreeLine: hasLocation,
+          trailing: _busy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : null,
+        ),
+        const Divider(height: 1),
+        SwitchListTile(
+          secondary: const Icon(Icons.autorenew),
+          title: const Text('自动备份'),
+          subtitle: Text(_autoBackupSubtitle(autoBackup)),
+          value: autoBackup.enabled,
+          onChanged: _busy
+              ? null
+              : (value) =>
+                  ref.read(autoBackupProvider.notifier).setEnabled(value),
+        ),
+        const Divider(height: 1),
+        ListTile(
+          leading: const Icon(Icons.folder_outlined),
+          title: const Text('备份目录'),
+          subtitle: Text(
+            _folderGranted == null
+                ? '正在检查…'
+                : _folderGranted!
+                    ? '已授权，固定写入「文档/朝暮Todo」'
+                    : '未授权，点此授权',
+          ),
+          trailing: _busy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : null,
+          onTap: _busy ? null : _authorizeFolder,
+        ),
+        const Divider(height: 1),
+        ListTile(
+          leading: const Icon(Icons.file_upload_outlined),
+          title: const Text('导出到文件'),
+          subtitle: const Text('导出 .json 备份'),
+          onTap: _busy ? null : _export,
+        ),
+        const Divider(height: 1),
+        ListTile(
+          leading: const Icon(Icons.file_download_outlined),
+          title: const Text('从文件导入'),
+          subtitle: const Text('选择要恢复的 .json 备份'),
+          onTap: _busy ? null : _import,
+        ),
+      ],
+    );
+  }
+}
+
+/// 更新日志入口：有新版本没看过时，右边挂一个「新」徽章。
+class _ChangelogTile extends ConsumerWidget {
+  const _ChangelogTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final unread = ref.watch(changelogUnreadProvider);
+    final latest = kChangelog.first;
+
+    return ListTile(
+      leading: const Icon(Icons.new_releases_outlined),
+      title: const Text('更新日志'),
+      subtitle: Text('${latest.label} · ${latest.title}'),
+      trailing: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (unread)
+            Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              decoration: BoxDecoration(
+                color: theme.colorScheme.primary,
+                borderRadius: BorderRadius.circular(999),
+              ),
+              child: Text(
+                '新',
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: theme.colorScheme.onPrimary,
+                  fontWeight: FontWeight.w600,
+                ),
+              ),
+            ),
+          const Icon(Icons.chevron_right),
+        ],
+      ),
+      onTap: () {
+        // 打开即视为已读：回到设置页时小红点应该已经消失
+        ref.read(changelogSeenProvider.notifier).markRead();
+        Navigator.of(context).push(
+          MaterialPageRoute<void>(builder: (_) => const ChangelogPage()),
+        );
+      },
+    );
+  }
+}
+
+/// 「每日遗留提醒」开关。
+///
+/// 关掉之后首页就不再问「昨天的活要不要挪到今天」，适合习惯让任务停在
+/// 原日期、自己决定什么时候补的人。
+class _CatchUpTile extends ConsumerWidget {
+  const _CatchUpTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final settings = ref.watch(catchUpSettingsProvider);
+    return SwitchListTile(
+      secondary: const Icon(Icons.wb_twilight),
+      title: const Text('每日遗留提醒'),
+      subtitle: Text(
+        settings.enabled ? '每天第一次打开时，提示没做完的待办' : '已关闭',
+      ),
+      value: settings.enabled,
+      onChanged: (value) =>
+          ref.read(catchUpSettingsProvider.notifier).setEnabled(value),
     );
   }
 }

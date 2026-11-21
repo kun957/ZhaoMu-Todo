@@ -5,9 +5,10 @@ import '../../core/day.dart';
 import '../tasks/task_providers.dart';
 import 'stats_providers.dart';
 
-/// 统计页：近 7 天的专注时长柱状图 + 完成情况。
+/// 统计页：按周查看完成了多少待办，可以往前翻到更早的周。
 ///
-/// 数据全部来自本地库（专注记录表 + 任务的 completedAt），不联网。
+/// 数据只来自本地任务表的 completedAt，和专注记录无关；专注页有自己的
+/// 今日统计，这里不重复出现。
 class StatsPage extends ConsumerWidget {
   const StatsPage({super.key});
 
@@ -15,6 +16,7 @@ class StatsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final today = ref.watch(todayProvider);
+    final weekStart = ref.watch(statsWeekStartProvider);
     final async = ref.watch(weekStatsProvider);
 
     return Scaffold(
@@ -23,34 +25,45 @@ class StatsPage extends ConsumerWidget {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 760),
-            child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
-              children: [
-                Text(
-                  '统计',
-                  style: theme.textTheme.headlineMedium,
-                ),
-                const SizedBox(height: 2),
-                Text(
-                  '近 7 天 · 专注与完成情况',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
+            child: GestureDetector(
+              // 手机上左右滑一下也能翻周；纵向滚动仍然交给 ListView。
+              onHorizontalDragEnd: (details) {
+                final velocity = details.primaryVelocity ?? 0;
+                if (velocity > 120) _shiftWeek(ref, -1);
+                if (velocity < -120) _shiftWeek(ref, 1);
+              },
+              child: ListView(
+                padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+                children: [
+                  Text(
+                    '统计',
+                    style: theme.textTheme.headlineMedium,
                   ),
-                ),
-                const SizedBox(height: 20),
-                ...switch (async) {
-                  AsyncData(:final value) => _content(context, value, today),
-                  AsyncError(:final error) => [
-                      Text('数据读取失败：$error'),
-                    ],
-                  _ => const [
-                      Padding(
-                        padding: EdgeInsets.only(top: 60),
-                        child: Center(child: CircularProgressIndicator()),
-                      ),
-                    ],
-                },
-              ],
+                  const SizedBox(height: 2),
+                  Text(
+                    '按周看 · 完成情况',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                  const SizedBox(height: 8),
+                  const _WeekSwitcher(),
+                  const SizedBox(height: 12),
+                  ...switch (async) {
+                    AsyncData(:final value) =>
+                      _content(context, value, today, weekStart),
+                    AsyncError(:final error) => [
+                        Text('数据读取失败：$error'),
+                      ],
+                    _ => const [
+                        Padding(
+                          padding: EdgeInsets.only(top: 60),
+                          child: Center(child: CircularProgressIndicator()),
+                        ),
+                      ],
+                  },
+                ],
+              ),
             ),
           ),
         ),
@@ -62,67 +75,156 @@ class StatsPage extends ConsumerWidget {
     BuildContext context,
     WeekStats stats,
     DateTime today,
+    DateTime weekStart,
   ) {
     final theme = Theme.of(context);
-    final average = stats.days.isEmpty
-        ? 0
-        : (stats.totalFocusMinutes / stats.days.length).round();
-
-    if (stats.isEmpty) {
-      return [
-        Padding(
-          padding: const EdgeInsets.symmetric(vertical: 48),
-          child: Column(
-            children: [
-              Icon(
-                Icons.bar_chart,
-                size: 56,
-                color: theme.colorScheme.outlineVariant,
-              ),
-              const SizedBox(height: 12),
-              Text('还没有数据', style: theme.textTheme.titleMedium),
-              const SizedBox(height: 6),
-              Text(
-                '跑几个番茄、勾掉几件事，这里就会有曲线了',
-                style: theme.textTheme.bodySmall?.copyWith(
-                  color: theme.colorScheme.onSurfaceVariant,
-                ),
-              ),
-            ],
-          ),
-        ),
-      ];
-    }
+    final isCurrentWeek = isSameDay(weekStart, startOfWeek(today));
 
     return [
       _SummaryCard(
-        focusMinutes: stats.totalFocusMinutes,
         completed: stats.totalCompleted,
-        averageMinutes: average,
+        average: stats.averageCompleted,
+        activeDays: stats.activeDays,
       ),
       const SizedBox(height: 16),
       _ChartCard(stats: stats, today: today),
-      const SizedBox(height: 16),
-      Text(
-        '柱高 = 当天专注分钟数，柱下小字 = 当天完成的任务数',
-        style: theme.textTheme.labelSmall?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
+      if (!stats.isEmpty) ...[
+        const SizedBox(height: 16),
+        Text(
+          isCurrentWeek
+              ? '柱高 = 当天完成的任务数 · 日均只算到今天'
+              : '柱高 = 当天完成的任务数 · 日均按整周 7 天算',
+          style: theme.textTheme.labelSmall?.copyWith(
+            color: theme.colorScheme.onSurfaceVariant,
+          ),
         ),
-      ),
+      ],
     ];
   }
 }
 
+/// 翻到前 / 后几周。
+///
+/// 只往过去翻：未来的周还没有「完成」可言，翻过去只有一片空柱。
+/// 本周（offset 0）时「下一周」按钮直接禁用。
+void _shiftWeek(WidgetRef ref, int delta) {
+  final current = ref.read(statsWeekOffsetProvider);
+  final next = current + delta;
+  if (next > 0) return;
+  ref.read(statsWeekOffsetProvider.notifier).state = next;
+}
+
+/// 周区间的标题，例如「11月17日 – 11月23日」。
+///
+/// 跨年时两头都带上年份，免得「12月28日 – 1月3日」看不出是哪一年。
+String weekRangeLabel(DateTime weekStart) {
+  final sunday = addDays(weekStart, 6);
+  if (weekStart.year == sunday.year) {
+    return '${weekStart.month}月${weekStart.day}日 – '
+        '${sunday.month}月${sunday.day}日';
+  }
+  return '${weekStart.year}年${weekStart.month}月${weekStart.day}日 – '
+      '${sunday.year}年${sunday.month}月${sunday.day}日';
+}
+
+/// 区间下面那行小字：本周 / 上一周 / N 周前。
+String relativeWeekLabel(int offset) {
+  if (offset == 0) return '本周';
+  if (offset == -1) return '上一周';
+  return '${-offset} 周前';
+}
+
+/// 周切换条：左右箭头 + 区间标题 + 相对位置，另有「回到本周」。
+class _WeekSwitcher extends ConsumerWidget {
+  const _WeekSwitcher();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final offset = ref.watch(statsWeekOffsetProvider);
+    final weekStart = ref.watch(statsWeekStartProvider);
+    final isCurrentWeek = offset == 0;
+
+    return Column(
+      children: [
+        Row(
+          children: [
+            IconButton(
+              onPressed: () => _shiftWeek(ref, -1),
+              tooltip: '上一周',
+              icon: const Icon(Icons.chevron_left),
+            ),
+            Expanded(
+              child: Column(
+                children: [
+                  FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      weekRangeLabel(weekStart),
+                      maxLines: 1,
+                      style: theme.textTheme.titleMedium?.copyWith(
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 2),
+                  Text(
+                    relativeWeekLabel(offset),
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: isCurrentWeek
+                          ? theme.colorScheme.primary
+                          : theme.colorScheme.onSurfaceVariant,
+                      fontWeight:
+                          isCurrentWeek ? FontWeight.w600 : FontWeight.w400,
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            IconButton(
+              onPressed: isCurrentWeek ? null : () => _shiftWeek(ref, 1),
+              tooltip: '下一周',
+              icon: const Icon(Icons.chevron_right),
+            ),
+          ],
+        ),
+        // 固定高度，翻页时下面的卡片不会上下跳
+        SizedBox(
+          height: 40,
+          child: isCurrentWeek
+              ? null
+              : TextButton.icon(
+                  onPressed: () =>
+                      ref.read(statsWeekOffsetProvider.notifier).state = 0,
+                  style: TextButton.styleFrom(
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  icon: const Icon(Icons.today, size: 16),
+                  label: const Text('回到本周'),
+                ),
+        ),
+      ],
+    );
+  }
+}
+
+/// 日均数字：整数就不带小数点，免得「2.0 个」看着别扭。
+String _formatAverage(double value) {
+  final rounded = value.roundToDouble();
+  if ((value - rounded).abs() < 0.05) return rounded.toInt().toString();
+  return value.toStringAsFixed(1);
+}
+
 class _SummaryCard extends StatelessWidget {
   const _SummaryCard({
-    required this.focusMinutes,
     required this.completed,
-    required this.averageMinutes,
+    required this.average,
+    required this.activeDays,
   });
 
-  final int focusMinutes;
   final int completed;
-  final int averageMinutes;
+  final double average;
+  final int activeDays;
 
   @override
   Widget build(BuildContext context) {
@@ -136,14 +238,6 @@ class _SummaryCard extends StatelessWidget {
           children: [
             Expanded(
               child: _Metric(
-                value: '$focusMinutes',
-                unit: '分钟',
-                label: '专注总时长',
-              ),
-            ),
-            _Divider(color: theme.colorScheme.outlineVariant),
-            Expanded(
-              child: _Metric(
                 value: '$completed',
                 unit: '个',
                 label: '完成任务',
@@ -152,9 +246,17 @@ class _SummaryCard extends StatelessWidget {
             _Divider(color: theme.colorScheme.outlineVariant),
             Expanded(
               child: _Metric(
-                value: '$averageMinutes',
-                unit: '分钟',
-                label: '日均专注',
+                value: _formatAverage(average),
+                unit: '个',
+                label: '日均完成',
+              ),
+            ),
+            _Divider(color: theme.colorScheme.outlineVariant),
+            Expanded(
+              child: _Metric(
+                value: '$activeDays',
+                unit: '天',
+                label: '有完成的天数',
               ),
             ),
           ],
@@ -229,7 +331,7 @@ class _ChartCard extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
-    final peak = stats.peakFocusMinutes == 0 ? 1 : stats.peakFocusMinutes;
+    final peak = stats.peakCompleted == 0 ? 1 : stats.peakCompleted;
 
     return Material(
       color: theme.colorScheme.surface,
@@ -238,20 +340,53 @@ class _ChartCard extends StatelessWidget {
         padding: const EdgeInsets.fromLTRB(12, 20, 12, 12),
         child: SizedBox(
           height: 210,
-          child: Row(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            children: [
-              for (final stat in stats.days)
-                Expanded(
-                  child: _Bar(
-                    stat: stat,
-                    peak: peak,
-                    isToday: isSameDay(stat.day, today),
-                  ),
+          child: stats.isEmpty
+              ? const _EmptyChart()
+              : Row(
+                  crossAxisAlignment: CrossAxisAlignment.end,
+                  children: [
+                    for (final stat in stats.days)
+                      Expanded(
+                        child: _Bar(
+                          stat: stat,
+                          peak: peak,
+                          isToday: isSameDay(stat.day, today),
+                        ),
+                      ),
+                  ],
                 ),
-            ],
-          ),
         ),
+      ),
+    );
+  }
+}
+
+/// 这一周没有任何完成记录时的图表占位。
+class _EmptyChart extends StatelessWidget {
+  const _EmptyChart();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Center(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(
+            Icons.bar_chart,
+            size: 48,
+            color: theme.colorScheme.outlineVariant,
+          ),
+          const SizedBox(height: 10),
+          Text('这一周没有完成记录', style: theme.textTheme.titleSmall),
+          const SizedBox(height: 4),
+          Text(
+            '左右翻一翻，看看别的周',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+        ],
       ),
     );
   }
@@ -272,18 +407,19 @@ class _Bar extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final ratio = (stat.focusMinutes / peak).clamp(0.0, 1.0);
-    // 0 分钟也留一条细底，让「这天没专注」看得出来
-    final barHeight = stat.focusMinutes == 0 ? 4.0 : 10 + ratio * 110;
+    final ratio = (stat.completed / peak).clamp(0.0, 1.0);
+    // 0 也留一条细底，让「这天没完成」看得出来
+    final barHeight = stat.completed == 0 ? 4.0 : 10 + ratio * 110;
 
     return Column(
       mainAxisAlignment: MainAxisAlignment.end,
       children: [
         Text(
-          stat.focusMinutes > 0 ? '${stat.focusMinutes}' : '',
+          stat.completed > 0 ? '${stat.completed}' : '',
           style: theme.textTheme.labelSmall?.copyWith(
-            fontSize: 9,
-            color: scheme.onSurfaceVariant,
+            fontSize: 10,
+            color: isToday ? scheme.primary : scheme.onSurfaceVariant,
+            fontWeight: isToday ? FontWeight.w600 : FontWeight.w400,
           ),
         ),
         const SizedBox(height: 4),
@@ -307,14 +443,6 @@ class _Bar extends StatelessWidget {
             fontSize: 10,
             color: isToday ? scheme.primary : scheme.onSurfaceVariant,
             fontWeight: isToday ? FontWeight.w600 : FontWeight.w400,
-          ),
-        ),
-        const SizedBox(height: 2),
-        Text(
-          stat.completed > 0 ? '✓${stat.completed}' : '',
-          style: theme.textTheme.labelSmall?.copyWith(
-            fontSize: 9,
-            color: scheme.onSurfaceVariant,
           ),
         ),
       ],

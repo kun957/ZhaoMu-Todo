@@ -44,6 +44,15 @@ app.*.map.json
 /android/app/profile
 /android/app/release
 
+# 签名口令文件（不要提交到仓库；keystore/*.jks 本身必须备份好，丢了就无法覆盖更新）
+/android/key.properties
+
 # Widget Preview related
 .widget_preview/
 build_apk.log
+
+# 调试截图（AI 会话过程产物，不入库）
+.dsh-shots/
+
+# Gradle 构建报告
+/android/build/

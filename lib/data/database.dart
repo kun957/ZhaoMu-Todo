@@ -29,6 +29,14 @@ class Tasks extends Table {
   /// 手动拖拽排序，步长 1000，留出中值插入的空间。
   RealColumn get sortOrder => real().withDefault(const Constant(0))();
 
+  /// 「按紧急程度」排序时，同一优先级组内的手动顺序。
+  ///
+  /// null 表示这一组还没被拖过：组内按截止日期排（没有日期的沉底）。
+  /// 用户一旦在某个组里拖动，整组的这个值都会被写成 1000、2000……，
+  /// 之后组内按它排。它和 [sortOrder]（按天的手动顺序）各管一段，
+  /// 互相不影响——所以「按紧急程度」里拖出来的顺序不会弄乱「自定义」。
+  RealColumn get priorityRank => real().nullable()();
+
   DateTimeColumn get createdAt => dateTime()();
 
   DateTimeColumn get updatedAt => dateTime()();
@@ -75,14 +83,20 @@ class AppDatabase extends _$AppDatabase {
   /// 都会落到各平台标准的应用数据目录里。
   AppDatabase() : super(driftDatabase(name: 'qingdan'));
 
+  /// 测试用：接一个内存数据库（`NativeDatabase.memory()`），不碰磁盘。
+  AppDatabase.forTesting(super.e);
+
   @override
-  int get schemaVersion => 3;
+  int get schemaVersion => 4;
 
   /// 迁移历史：
   /// * v1 → v2：新增专注记录表
   /// * v2 → v3：任务表新增 `recurrence`（重复规则）
+  /// * v3 → v4：任务表新增 `priority_rank`（同优先级组内的手动顺序）
   ///
   /// 一律用 createTable / addColumn，保证老用户升级时不会丢已有任务。
+  /// `priority_rank` 是可空列，老数据留空即可——留空就是「组内还没拖过」，
+  /// 排序仍然按截止日期走，不需要回填。
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async => m.createAll(),
@@ -92,6 +106,9 @@ class AppDatabase extends _$AppDatabase {
           }
           if (from < 3) {
             await m.addColumn(tasks, tasks.recurrence);
+          }
+          if (from < 4) {
+            await m.addColumn(tasks, tasks.priorityRank);
           }
         },
       );

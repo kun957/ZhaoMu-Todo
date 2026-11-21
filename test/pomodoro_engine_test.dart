@@ -77,4 +77,117 @@ void main() {
       expect(engine.progressAt(t0.add(const Duration(hours: 1))), 1.0);
     });
   });
+
+  group('可调专注时长', () {
+    test('按预设时长装填，进度环按新总时长算', () {
+      final engine =
+          PomodoroEngine(preset: const PomodoroPreset(focusMinutes: 50));
+      expect(engine.remainingAt(t0), const Duration(minutes: 50));
+      expect(engine.total, const Duration(minutes: 50));
+      engine.start(t0);
+      expect(
+        engine.progressAt(t0.add(const Duration(minutes: 25))),
+        closeTo(0.5, 0.001),
+      );
+    });
+
+    test('时长卡在 5 到 120 分钟之间', () {
+      expect(PomodoroPreset.clampFocusMinutes(1), kMinFocusMinutes);
+      expect(PomodoroPreset.clampFocusMinutes(0), kMinFocusMinutes);
+      expect(PomodoroPreset.clampFocusMinutes(-30), kMinFocusMinutes);
+      expect(PomodoroPreset.clampFocusMinutes(121), kMaxFocusMinutes);
+      expect(PomodoroPreset.clampFocusMinutes(999), kMaxFocusMinutes);
+      expect(PomodoroPreset.clampFocusMinutes(30), 30);
+      expect(PomodoroPreset.clampFocusMinutes(29.6), 30);
+    });
+
+    test('休息时长跟着专注时长走：长轮次给 10 分钟', () {
+      final short = const PomodoroPreset().copyWithFocusMinutes(45);
+      expect(short.focusMinutes, 45);
+      expect(short.breakMinutes, 5);
+
+      final long = const PomodoroPreset().copyWithFocusMinutes(60);
+      expect(long.breakMinutes, 10);
+      expect(
+        const PomodoroPreset().copyWithFocusMinutes(120).breakMinutes,
+        10,
+      );
+    });
+
+    test('空闲时改时长立刻生效，且不算「被迫重来」', () {
+      final engine = PomodoroEngine();
+      engine.start(t0);
+      engine.reset();
+      final restarted =
+          engine.applyPreset(const PomodoroPreset(focusMinutes: 45), t0);
+      expect(restarted, isFalse);
+      expect(engine.status, PomodoroStatus.idle);
+      expect(engine.remainingAt(t0), const Duration(minutes: 45));
+    });
+
+    test('休息阶段改时长只影响休息时长', () {
+      final engine = PomodoroEngine();
+      engine.advance();
+      expect(engine.phase, PomodoroPhase.shortBreak);
+      engine.applyPreset(
+        const PomodoroPreset(focusMinutes: 90, breakMinutes: 10),
+        t0,
+      );
+      expect(engine.remainingAt(t0), const Duration(minutes: 10));
+    });
+
+    test('计时中把时长拖长：保留已过去的时间，只挪终点', () {
+      final engine = PomodoroEngine();
+      engine.start(t0);
+      final at = t0.add(const Duration(minutes: 10));
+      final restarted =
+          engine.applyPreset(const PomodoroPreset(focusMinutes: 60), at);
+      expect(restarted, isFalse);
+      expect(engine.status, PomodoroStatus.running);
+      // 已经过了 10 分钟：60 - 10 = 剩 50 分钟
+      expect(engine.remainingAt(at), const Duration(minutes: 50));
+      expect(
+        engine.progressAt(at),
+        closeTo(10 / 60, 0.001),
+      );
+    });
+
+    test('计时中把时长拖短到已用时间以内：只能重来', () {
+      final engine = PomodoroEngine();
+      engine.start(t0);
+      final at = t0.add(const Duration(minutes: 20));
+      final restarted =
+          engine.applyPreset(const PomodoroPreset(focusMinutes: 15), at);
+      expect(restarted, isTrue);
+      expect(engine.status, PomodoroStatus.idle);
+      expect(engine.remainingAt(at), const Duration(minutes: 15));
+    });
+
+    test('同一份时长重复设置不触发任何改动', () {
+      final engine = PomodoroEngine();
+      engine.start(t0);
+      final at = t0.add(const Duration(minutes: 5));
+      expect(
+        engine.applyPreset(const PomodoroPreset(), at),
+        isFalse,
+      );
+      expect(engine.status, PomodoroStatus.running);
+      expect(engine.remainingAt(at), const Duration(minutes: 20));
+    });
+
+    test('换时长后下一次 advance 按新配置排期', () {
+      final engine = PomodoroEngine();
+      engine.applyPreset(
+        const PomodoroPreset(focusMinutes: 120, breakMinutes: 10),
+        t0,
+      );
+      engine.start(t0);
+      expect(engine.tick(t0.add(const Duration(minutes: 120))), isTrue);
+      engine.advance();
+      expect(engine.phase, PomodoroPhase.shortBreak);
+      expect(engine.remainingAt(t0), const Duration(minutes: 10));
+      engine.advance();
+      expect(engine.remainingAt(t0), const Duration(minutes: 120));
+    });
+  });
 }
