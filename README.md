@@ -25,7 +25,7 @@
 ## 下载
 
 - **Android 安装包**：[chaomu-todo-0.16.2.apk](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.2/chaomu-todo-0.16.2.apk) — arm64 单架构，约 38 MB，可直接覆盖安装旧版本，装好后的应用名是「朝暮Todo」
-- **Windows 安装包**：[chaomu-todo-0.16.2-windows-setup.exe](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.2/chaomu-todo-0.16.2-windows-setup.exe) — 64 位安装程序，约 33 MB，装完带开始菜单和桌面快捷方式；数据库和备份都在「文档」目录，覆盖升级不会动数据
+- **Windows 安装包**：[chaomu-todo-0.16.2-windows-setup.exe](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.2/chaomu-todo-0.16.2-windows-setup.exe) — 64 位安装程序，约 31 MB，装完带开始菜单和桌面快捷方式；数据库和备份都在「文档」目录，覆盖升级不会动数据
 - **完整演示视频**：[chaomu-promo-720p.mp4](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.2/chaomu-promo-720p.mp4) — 61 秒 / 720p / 带声音 / 4.7 MB
 - **历史版本**：[Releases](https://github.com/kun957/ZhaoMu-Todo/releases)
 
