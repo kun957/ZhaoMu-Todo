@@ -10,7 +10,7 @@
 
 ![Flutter](https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white)
 ![Dart](https://img.shields.io/badge/Dart-3.6+-0175C2?logo=dart&logoColor=white)
-![Platform](https://img.shields.io/badge/Android%20%7C%20Windows%20%7C%20Web-verified-2E7D6B)
+![Platform](https://img.shields.io/badge/Android%20%7C%20Windows-verified-2E7D6B)
 ![Version](https://img.shields.io/badge/version-0.15.8-2E7D6B)
 ![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg)
 
@@ -175,7 +175,6 @@
 |---|---|---|
 | **Android** | ✅ 已验证 | 只出 arm64 单架构包，约 36 MB；minSdk 24 / targetSdk 36 |
 | **Windows** | ✅ 已验证 | 需要 Visual Studio「使用 C++ 的桌面开发」；托盘与全局快捷键可用 |
-| **Web** | ✅ 已验证 | 浏览器里直接建任务、看日历与统计，数据存在浏览器本地（OPFS / IndexedDB），刷新不丢 |
 | **iOS / macOS** | 🌱 骨架就绪 | 工程目录已生成，需在 Mac + Xcode 上构建，尚未验证 |
 | **Linux** | 🌱 骨架就绪 | 工程目录已生成，需在 Linux 上构建，尚未验证 |
 
@@ -218,7 +217,6 @@ $env:FLUTTER_STORAGE_BASE_URL="https://storage.flutter-io.cn"
 ```bash
 flutter build apk --release       # Android，arm64 单架构，约 36 MB
 flutter build windows --release   # Windows
-flutter build web --release       # 产物在 build/web
 ```
 
 本机有封装脚本，构建完会自动改名成「朝暮Todo.apk」：
