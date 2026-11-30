@@ -175,7 +175,7 @@
 |---|---|---|
 | **Android** | ✅ 已验证 | 只出 arm64 单架构包，约 36 MB；minSdk 24 / targetSdk 36 |
 | **Windows** | ✅ 已验证 | 需要 Visual Studio「使用 C++ 的桌面开发」；托盘与全局快捷键可用 |
-| **Web** | ✅ 可构建 | `flutter build web` 通过，桌面端能力自动降级 |
+| **Web** | ✅ 已验证 | 浏览器里直接建任务、看日历与统计，数据存在浏览器本地（OPFS / IndexedDB），刷新不丢 |
 | **iOS / macOS** | 🌱 骨架就绪 | 工程目录已生成，需在 Mac + Xcode 上构建，尚未验证 |
 | **Linux** | 🌱 骨架就绪 | 工程目录已生成，需在 Linux 上构建，尚未验证 |
 
