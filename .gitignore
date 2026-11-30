@@ -56,3 +56,7 @@ build_apk.log
 
 # Gradle 构建报告
 /android/build/
+
+# Python 工具（tool/gen_*.py）生成的缓存
+__pycache__/
+*.py[cod]
