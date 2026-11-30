@@ -28,6 +28,12 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
       type: DriftSqlType.string,
       requiredDuringInsert: false,
       defaultValue: const Constant(''));
+  static const VerificationMeta _noteMarkdownMeta =
+      const VerificationMeta('noteMarkdown');
+  @override
+  late final GeneratedColumn<String> noteMarkdown = GeneratedColumn<String>(
+      'note_markdown', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
   static const VerificationMeta _dueAtMeta = const VerificationMeta('dueAt');
   @override
   late final GeneratedColumn<DateTime> dueAt = GeneratedColumn<DateTime>(
@@ -105,6 +111,7 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
         id,
         title,
         notes,
+        noteMarkdown,
         dueAt,
         priority,
         done,
@@ -140,6 +147,12 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
     if (data.containsKey('notes')) {
       context.handle(
           _notesMeta, notes.isAcceptableOrUnknown(data['notes']!, _notesMeta));
+    }
+    if (data.containsKey('note_markdown')) {
+      context.handle(
+          _noteMarkdownMeta,
+          noteMarkdown.isAcceptableOrUnknown(
+              data['note_markdown']!, _noteMarkdownMeta));
     }
     if (data.containsKey('due_at')) {
       context.handle(
@@ -206,6 +219,8 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
           .read(DriftSqlType.string, data['${effectivePrefix}title'])!,
       notes: attachedDatabase.typeMapping
           .read(DriftSqlType.string, data['${effectivePrefix}notes'])!,
+      noteMarkdown: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}note_markdown']),
       dueAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}due_at']),
       priority: attachedDatabase.typeMapping
@@ -240,6 +255,17 @@ class Task extends DataClass implements Insertable<Task> {
   final String title;
   final String notes;
 
+  /// Markdown 笔记，和 [notes]（纯文本备注）是**两份独立的内容**。
+  ///
+  /// 备注是弹层里那个两行小框，随时能写、不解析任何语法；笔记是另一份
+  /// 可以写长、带格式和图片的文档，点「写笔记」才进独立页面编辑。
+  /// 有笔记不会影响备注，反之亦然。
+  ///
+  /// null 和空串都表示「还没写笔记」。用可空而不是默认空串有两个原因：
+  /// 语义更准（没写过 vs 写过又删空），而且 drift 生成的数据类里可空列
+  /// 不用在每处 `Task(...)` 构造时都填，现有调用点一个都不用改。
+  final String? noteMarkdown;
+
   /// 截止日期，只保留到「天」，null 表示收件箱（暂不安排时间）。
   final DateTime? dueAt;
 
@@ -270,6 +296,7 @@ class Task extends DataClass implements Insertable<Task> {
       {required this.id,
       required this.title,
       required this.notes,
+      this.noteMarkdown,
       this.dueAt,
       required this.priority,
       required this.done,
@@ -286,6 +313,9 @@ class Task extends DataClass implements Insertable<Task> {
     map['id'] = Variable<String>(id);
     map['title'] = Variable<String>(title);
     map['notes'] = Variable<String>(notes);
+    if (!nullToAbsent || noteMarkdown != null) {
+      map['note_markdown'] = Variable<String>(noteMarkdown);
+    }
     if (!nullToAbsent || dueAt != null) {
       map['due_at'] = Variable<DateTime>(dueAt);
     }
@@ -310,6 +340,9 @@ class Task extends DataClass implements Insertable<Task> {
       id: Value(id),
       title: Value(title),
       notes: Value(notes),
+      noteMarkdown: noteMarkdown == null && nullToAbsent
+          ? const Value.absent()
+          : Value(noteMarkdown),
       dueAt:
           dueAt == null && nullToAbsent ? const Value.absent() : Value(dueAt),
       priority: Value(priority),
@@ -335,6 +368,7 @@ class Task extends DataClass implements Insertable<Task> {
       id: serializer.fromJson<String>(json['id']),
       title: serializer.fromJson<String>(json['title']),
       notes: serializer.fromJson<String>(json['notes']),
+      noteMarkdown: serializer.fromJson<String?>(json['noteMarkdown']),
       dueAt: serializer.fromJson<DateTime?>(json['dueAt']),
       priority: serializer.fromJson<int>(json['priority']),
       done: serializer.fromJson<bool>(json['done']),
@@ -354,6 +388,7 @@ class Task extends DataClass implements Insertable<Task> {
       'id': serializer.toJson<String>(id),
       'title': serializer.toJson<String>(title),
       'notes': serializer.toJson<String>(notes),
+      'noteMarkdown': serializer.toJson<String?>(noteMarkdown),
       'dueAt': serializer.toJson<DateTime?>(dueAt),
       'priority': serializer.toJson<int>(priority),
       'done': serializer.toJson<bool>(done),
@@ -371,6 +406,7 @@ class Task extends DataClass implements Insertable<Task> {
           {String? id,
           String? title,
           String? notes,
+          Value<String?> noteMarkdown = const Value.absent(),
           Value<DateTime?> dueAt = const Value.absent(),
           int? priority,
           bool? done,
@@ -385,6 +421,8 @@ class Task extends DataClass implements Insertable<Task> {
         id: id ?? this.id,
         title: title ?? this.title,
         notes: notes ?? this.notes,
+        noteMarkdown:
+            noteMarkdown.present ? noteMarkdown.value : this.noteMarkdown,
         dueAt: dueAt.present ? dueAt.value : this.dueAt,
         priority: priority ?? this.priority,
         done: done ?? this.done,
@@ -402,6 +440,9 @@ class Task extends DataClass implements Insertable<Task> {
       id: data.id.present ? data.id.value : this.id,
       title: data.title.present ? data.title.value : this.title,
       notes: data.notes.present ? data.notes.value : this.notes,
+      noteMarkdown: data.noteMarkdown.present
+          ? data.noteMarkdown.value
+          : this.noteMarkdown,
       dueAt: data.dueAt.present ? data.dueAt.value : this.dueAt,
       priority: data.priority.present ? data.priority.value : this.priority,
       done: data.done.present ? data.done.value : this.done,
@@ -425,6 +466,7 @@ class Task extends DataClass implements Insertable<Task> {
           ..write('id: $id, ')
           ..write('title: $title, ')
           ..write('notes: $notes, ')
+          ..write('noteMarkdown: $noteMarkdown, ')
           ..write('dueAt: $dueAt, ')
           ..write('priority: $priority, ')
           ..write('done: $done, ')
@@ -444,6 +486,7 @@ class Task extends DataClass implements Insertable<Task> {
       id,
       title,
       notes,
+      noteMarkdown,
       dueAt,
       priority,
       done,
@@ -461,6 +504,7 @@ class Task extends DataClass implements Insertable<Task> {
           other.id == this.id &&
           other.title == this.title &&
           other.notes == this.notes &&
+          other.noteMarkdown == this.noteMarkdown &&
           other.dueAt == this.dueAt &&
           other.priority == this.priority &&
           other.done == this.done &&
@@ -477,6 +521,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
   final Value<String> id;
   final Value<String> title;
   final Value<String> notes;
+  final Value<String?> noteMarkdown;
   final Value<DateTime?> dueAt;
   final Value<int> priority;
   final Value<bool> done;
@@ -492,6 +537,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.id = const Value.absent(),
     this.title = const Value.absent(),
     this.notes = const Value.absent(),
+    this.noteMarkdown = const Value.absent(),
     this.dueAt = const Value.absent(),
     this.priority = const Value.absent(),
     this.done = const Value.absent(),
@@ -508,6 +554,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     required String id,
     required String title,
     this.notes = const Value.absent(),
+    this.noteMarkdown = const Value.absent(),
     this.dueAt = const Value.absent(),
     this.priority = const Value.absent(),
     this.done = const Value.absent(),
@@ -527,6 +574,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     Expression<String>? id,
     Expression<String>? title,
     Expression<String>? notes,
+    Expression<String>? noteMarkdown,
     Expression<DateTime>? dueAt,
     Expression<int>? priority,
     Expression<bool>? done,
@@ -543,6 +591,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       if (id != null) 'id': id,
       if (title != null) 'title': title,
       if (notes != null) 'notes': notes,
+      if (noteMarkdown != null) 'note_markdown': noteMarkdown,
       if (dueAt != null) 'due_at': dueAt,
       if (priority != null) 'priority': priority,
       if (done != null) 'done': done,
@@ -561,6 +610,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       {Value<String>? id,
       Value<String>? title,
       Value<String>? notes,
+      Value<String?>? noteMarkdown,
       Value<DateTime?>? dueAt,
       Value<int>? priority,
       Value<bool>? done,
@@ -576,6 +626,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       id: id ?? this.id,
       title: title ?? this.title,
       notes: notes ?? this.notes,
+      noteMarkdown: noteMarkdown ?? this.noteMarkdown,
       dueAt: dueAt ?? this.dueAt,
       priority: priority ?? this.priority,
       done: done ?? this.done,
@@ -601,6 +652,9 @@ class TasksCompanion extends UpdateCompanion<Task> {
     }
     if (notes.present) {
       map['notes'] = Variable<String>(notes.value);
+    }
+    if (noteMarkdown.present) {
+      map['note_markdown'] = Variable<String>(noteMarkdown.value);
     }
     if (dueAt.present) {
       map['due_at'] = Variable<DateTime>(dueAt.value);
@@ -644,6 +698,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
           ..write('id: $id, ')
           ..write('title: $title, ')
           ..write('notes: $notes, ')
+          ..write('noteMarkdown: $noteMarkdown, ')
           ..write('dueAt: $dueAt, ')
           ..write('priority: $priority, ')
           ..write('done: $done, ')
@@ -1096,22 +1151,416 @@ class FocusSessionsCompanion extends UpdateCompanion<FocusSession> {
   }
 }
 
+class $AttachmentsTable extends Attachments
+    with TableInfo<$AttachmentsTable, Attachment> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AttachmentsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+      'id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _taskIdMeta = const VerificationMeta('taskId');
+  @override
+  late final GeneratedColumn<String> taskId = GeneratedColumn<String>(
+      'task_id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _fileNameMeta =
+      const VerificationMeta('fileName');
+  @override
+  late final GeneratedColumn<String> fileName = GeneratedColumn<String>(
+      'file_name', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _byteSizeMeta =
+      const VerificationMeta('byteSize');
+  @override
+  late final GeneratedColumn<int> byteSize = GeneratedColumn<int>(
+      'byte_size', aliasedName, false,
+      type: DriftSqlType.int, requiredDuringInsert: true);
+  static const VerificationMeta _widthMeta = const VerificationMeta('width');
+  @override
+  late final GeneratedColumn<int> width = GeneratedColumn<int>(
+      'width', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
+  static const VerificationMeta _heightMeta = const VerificationMeta('height');
+  @override
+  late final GeneratedColumn<int> height = GeneratedColumn<int>(
+      'height', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
+  static const VerificationMeta _createdAtMeta =
+      const VerificationMeta('createdAt');
+  @override
+  late final GeneratedColumn<DateTime> createdAt = GeneratedColumn<DateTime>(
+      'created_at', aliasedName, false,
+      type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  @override
+  List<GeneratedColumn> get $columns =>
+      [id, taskId, fileName, byteSize, width, height, createdAt];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'attachments';
+  @override
+  VerificationContext validateIntegrity(Insertable<Attachment> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('task_id')) {
+      context.handle(_taskIdMeta,
+          taskId.isAcceptableOrUnknown(data['task_id']!, _taskIdMeta));
+    } else if (isInserting) {
+      context.missing(_taskIdMeta);
+    }
+    if (data.containsKey('file_name')) {
+      context.handle(_fileNameMeta,
+          fileName.isAcceptableOrUnknown(data['file_name']!, _fileNameMeta));
+    } else if (isInserting) {
+      context.missing(_fileNameMeta);
+    }
+    if (data.containsKey('byte_size')) {
+      context.handle(_byteSizeMeta,
+          byteSize.isAcceptableOrUnknown(data['byte_size']!, _byteSizeMeta));
+    } else if (isInserting) {
+      context.missing(_byteSizeMeta);
+    }
+    if (data.containsKey('width')) {
+      context.handle(
+          _widthMeta, width.isAcceptableOrUnknown(data['width']!, _widthMeta));
+    }
+    if (data.containsKey('height')) {
+      context.handle(_heightMeta,
+          height.isAcceptableOrUnknown(data['height']!, _heightMeta));
+    }
+    if (data.containsKey('created_at')) {
+      context.handle(_createdAtMeta,
+          createdAt.isAcceptableOrUnknown(data['created_at']!, _createdAtMeta));
+    } else if (isInserting) {
+      context.missing(_createdAtMeta);
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  Attachment map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return Attachment(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}id'])!,
+      taskId: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}task_id'])!,
+      fileName: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}file_name'])!,
+      byteSize: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}byte_size'])!,
+      width: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}width']),
+      height: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}height']),
+      createdAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}created_at'])!,
+    );
+  }
+
+  @override
+  $AttachmentsTable createAlias(String alias) {
+    return $AttachmentsTable(attachedDatabase, alias);
+  }
+}
+
+class Attachment extends DataClass implements Insertable<Attachment> {
+  /// uuid，同时也是磁盘上的文件名主干。
+  final String id;
+
+  /// 归属任务。
+  final String taskId;
+
+  /// `attachments/` 下的文件名（含扩展名）。
+  final String fileName;
+
+  /// 压缩后的字节数，用于统计总占用。
+  final int byteSize;
+
+  /// 图片的宽高。渲染时先按这个比例占位，图加载完再换上去，
+  /// 避免图片一出现就把下面的内容顶开。
+  final int? width;
+  final int? height;
+  final DateTime createdAt;
+  const Attachment(
+      {required this.id,
+      required this.taskId,
+      required this.fileName,
+      required this.byteSize,
+      this.width,
+      this.height,
+      required this.createdAt});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['task_id'] = Variable<String>(taskId);
+    map['file_name'] = Variable<String>(fileName);
+    map['byte_size'] = Variable<int>(byteSize);
+    if (!nullToAbsent || width != null) {
+      map['width'] = Variable<int>(width);
+    }
+    if (!nullToAbsent || height != null) {
+      map['height'] = Variable<int>(height);
+    }
+    map['created_at'] = Variable<DateTime>(createdAt);
+    return map;
+  }
+
+  AttachmentsCompanion toCompanion(bool nullToAbsent) {
+    return AttachmentsCompanion(
+      id: Value(id),
+      taskId: Value(taskId),
+      fileName: Value(fileName),
+      byteSize: Value(byteSize),
+      width:
+          width == null && nullToAbsent ? const Value.absent() : Value(width),
+      height:
+          height == null && nullToAbsent ? const Value.absent() : Value(height),
+      createdAt: Value(createdAt),
+    );
+  }
+
+  factory Attachment.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return Attachment(
+      id: serializer.fromJson<String>(json['id']),
+      taskId: serializer.fromJson<String>(json['taskId']),
+      fileName: serializer.fromJson<String>(json['fileName']),
+      byteSize: serializer.fromJson<int>(json['byteSize']),
+      width: serializer.fromJson<int?>(json['width']),
+      height: serializer.fromJson<int?>(json['height']),
+      createdAt: serializer.fromJson<DateTime>(json['createdAt']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'taskId': serializer.toJson<String>(taskId),
+      'fileName': serializer.toJson<String>(fileName),
+      'byteSize': serializer.toJson<int>(byteSize),
+      'width': serializer.toJson<int?>(width),
+      'height': serializer.toJson<int?>(height),
+      'createdAt': serializer.toJson<DateTime>(createdAt),
+    };
+  }
+
+  Attachment copyWith(
+          {String? id,
+          String? taskId,
+          String? fileName,
+          int? byteSize,
+          Value<int?> width = const Value.absent(),
+          Value<int?> height = const Value.absent(),
+          DateTime? createdAt}) =>
+      Attachment(
+        id: id ?? this.id,
+        taskId: taskId ?? this.taskId,
+        fileName: fileName ?? this.fileName,
+        byteSize: byteSize ?? this.byteSize,
+        width: width.present ? width.value : this.width,
+        height: height.present ? height.value : this.height,
+        createdAt: createdAt ?? this.createdAt,
+      );
+  Attachment copyWithCompanion(AttachmentsCompanion data) {
+    return Attachment(
+      id: data.id.present ? data.id.value : this.id,
+      taskId: data.taskId.present ? data.taskId.value : this.taskId,
+      fileName: data.fileName.present ? data.fileName.value : this.fileName,
+      byteSize: data.byteSize.present ? data.byteSize.value : this.byteSize,
+      width: data.width.present ? data.width.value : this.width,
+      height: data.height.present ? data.height.value : this.height,
+      createdAt: data.createdAt.present ? data.createdAt.value : this.createdAt,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('Attachment(')
+          ..write('id: $id, ')
+          ..write('taskId: $taskId, ')
+          ..write('fileName: $fileName, ')
+          ..write('byteSize: $byteSize, ')
+          ..write('width: $width, ')
+          ..write('height: $height, ')
+          ..write('createdAt: $createdAt')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode =>
+      Object.hash(id, taskId, fileName, byteSize, width, height, createdAt);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is Attachment &&
+          other.id == this.id &&
+          other.taskId == this.taskId &&
+          other.fileName == this.fileName &&
+          other.byteSize == this.byteSize &&
+          other.width == this.width &&
+          other.height == this.height &&
+          other.createdAt == this.createdAt);
+}
+
+class AttachmentsCompanion extends UpdateCompanion<Attachment> {
+  final Value<String> id;
+  final Value<String> taskId;
+  final Value<String> fileName;
+  final Value<int> byteSize;
+  final Value<int?> width;
+  final Value<int?> height;
+  final Value<DateTime> createdAt;
+  final Value<int> rowid;
+  const AttachmentsCompanion({
+    this.id = const Value.absent(),
+    this.taskId = const Value.absent(),
+    this.fileName = const Value.absent(),
+    this.byteSize = const Value.absent(),
+    this.width = const Value.absent(),
+    this.height = const Value.absent(),
+    this.createdAt = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AttachmentsCompanion.insert({
+    required String id,
+    required String taskId,
+    required String fileName,
+    required int byteSize,
+    this.width = const Value.absent(),
+    this.height = const Value.absent(),
+    required DateTime createdAt,
+    this.rowid = const Value.absent(),
+  })  : id = Value(id),
+        taskId = Value(taskId),
+        fileName = Value(fileName),
+        byteSize = Value(byteSize),
+        createdAt = Value(createdAt);
+  static Insertable<Attachment> custom({
+    Expression<String>? id,
+    Expression<String>? taskId,
+    Expression<String>? fileName,
+    Expression<int>? byteSize,
+    Expression<int>? width,
+    Expression<int>? height,
+    Expression<DateTime>? createdAt,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (taskId != null) 'task_id': taskId,
+      if (fileName != null) 'file_name': fileName,
+      if (byteSize != null) 'byte_size': byteSize,
+      if (width != null) 'width': width,
+      if (height != null) 'height': height,
+      if (createdAt != null) 'created_at': createdAt,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AttachmentsCompanion copyWith(
+      {Value<String>? id,
+      Value<String>? taskId,
+      Value<String>? fileName,
+      Value<int>? byteSize,
+      Value<int?>? width,
+      Value<int?>? height,
+      Value<DateTime>? createdAt,
+      Value<int>? rowid}) {
+    return AttachmentsCompanion(
+      id: id ?? this.id,
+      taskId: taskId ?? this.taskId,
+      fileName: fileName ?? this.fileName,
+      byteSize: byteSize ?? this.byteSize,
+      width: width ?? this.width,
+      height: height ?? this.height,
+      createdAt: createdAt ?? this.createdAt,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (taskId.present) {
+      map['task_id'] = Variable<String>(taskId.value);
+    }
+    if (fileName.present) {
+      map['file_name'] = Variable<String>(fileName.value);
+    }
+    if (byteSize.present) {
+      map['byte_size'] = Variable<int>(byteSize.value);
+    }
+    if (width.present) {
+      map['width'] = Variable<int>(width.value);
+    }
+    if (height.present) {
+      map['height'] = Variable<int>(height.value);
+    }
+    if (createdAt.present) {
+      map['created_at'] = Variable<DateTime>(createdAt.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AttachmentsCompanion(')
+          ..write('id: $id, ')
+          ..write('taskId: $taskId, ')
+          ..write('fileName: $fileName, ')
+          ..write('byteSize: $byteSize, ')
+          ..write('width: $width, ')
+          ..write('height: $height, ')
+          ..write('createdAt: $createdAt, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 abstract class _$AppDatabase extends GeneratedDatabase {
   _$AppDatabase(QueryExecutor e) : super(e);
   $AppDatabaseManager get managers => $AppDatabaseManager(this);
   late final $TasksTable tasks = $TasksTable(this);
   late final $FocusSessionsTable focusSessions = $FocusSessionsTable(this);
+  late final $AttachmentsTable attachments = $AttachmentsTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
-  List<DatabaseSchemaEntity> get allSchemaEntities => [tasks, focusSessions];
+  List<DatabaseSchemaEntity> get allSchemaEntities =>
+      [tasks, focusSessions, attachments];
 }
 
 typedef $$TasksTableCreateCompanionBuilder = TasksCompanion Function({
   required String id,
   required String title,
   Value<String> notes,
+  Value<String?> noteMarkdown,
   Value<DateTime?> dueAt,
   Value<int> priority,
   Value<bool> done,
@@ -1128,6 +1577,7 @@ typedef $$TasksTableUpdateCompanionBuilder = TasksCompanion Function({
   Value<String> id,
   Value<String> title,
   Value<String> notes,
+  Value<String?> noteMarkdown,
   Value<DateTime?> dueAt,
   Value<int> priority,
   Value<bool> done,
@@ -1157,6 +1607,9 @@ class $$TasksTableFilterComposer extends Composer<_$AppDatabase, $TasksTable> {
 
   ColumnFilters<String> get notes => $composableBuilder(
       column: $table.notes, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get noteMarkdown => $composableBuilder(
+      column: $table.noteMarkdown, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<DateTime> get dueAt => $composableBuilder(
       column: $table.dueAt, builder: (column) => ColumnFilters(column));
@@ -1207,6 +1660,10 @@ class $$TasksTableOrderingComposer
   ColumnOrderings<String> get notes => $composableBuilder(
       column: $table.notes, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get noteMarkdown => $composableBuilder(
+      column: $table.noteMarkdown,
+      builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<DateTime> get dueAt => $composableBuilder(
       column: $table.dueAt, builder: (column) => ColumnOrderings(column));
 
@@ -1256,6 +1713,9 @@ class $$TasksTableAnnotationComposer
 
   GeneratedColumn<String> get notes =>
       $composableBuilder(column: $table.notes, builder: (column) => column);
+
+  GeneratedColumn<String> get noteMarkdown => $composableBuilder(
+      column: $table.noteMarkdown, builder: (column) => column);
 
   GeneratedColumn<DateTime> get dueAt =>
       $composableBuilder(column: $table.dueAt, builder: (column) => column);
@@ -1314,6 +1774,7 @@ class $$TasksTableTableManager extends RootTableManager<
             Value<String> id = const Value.absent(),
             Value<String> title = const Value.absent(),
             Value<String> notes = const Value.absent(),
+            Value<String?> noteMarkdown = const Value.absent(),
             Value<DateTime?> dueAt = const Value.absent(),
             Value<int> priority = const Value.absent(),
             Value<bool> done = const Value.absent(),
@@ -1330,6 +1791,7 @@ class $$TasksTableTableManager extends RootTableManager<
             id: id,
             title: title,
             notes: notes,
+            noteMarkdown: noteMarkdown,
             dueAt: dueAt,
             priority: priority,
             done: done,
@@ -1346,6 +1808,7 @@ class $$TasksTableTableManager extends RootTableManager<
             required String id,
             required String title,
             Value<String> notes = const Value.absent(),
+            Value<String?> noteMarkdown = const Value.absent(),
             Value<DateTime?> dueAt = const Value.absent(),
             Value<int> priority = const Value.absent(),
             Value<bool> done = const Value.absent(),
@@ -1362,6 +1825,7 @@ class $$TasksTableTableManager extends RootTableManager<
             id: id,
             title: title,
             notes: notes,
+            noteMarkdown: noteMarkdown,
             dueAt: dueAt,
             priority: priority,
             done: done,
@@ -1613,6 +2077,203 @@ typedef $$FocusSessionsTableProcessedTableManager = ProcessedTableManager<
     ),
     FocusSession,
     PrefetchHooks Function()>;
+typedef $$AttachmentsTableCreateCompanionBuilder = AttachmentsCompanion
+    Function({
+  required String id,
+  required String taskId,
+  required String fileName,
+  required int byteSize,
+  Value<int?> width,
+  Value<int?> height,
+  required DateTime createdAt,
+  Value<int> rowid,
+});
+typedef $$AttachmentsTableUpdateCompanionBuilder = AttachmentsCompanion
+    Function({
+  Value<String> id,
+  Value<String> taskId,
+  Value<String> fileName,
+  Value<int> byteSize,
+  Value<int?> width,
+  Value<int?> height,
+  Value<DateTime> createdAt,
+  Value<int> rowid,
+});
+
+class $$AttachmentsTableFilterComposer
+    extends Composer<_$AppDatabase, $AttachmentsTable> {
+  $$AttachmentsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get taskId => $composableBuilder(
+      column: $table.taskId, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get fileName => $composableBuilder(
+      column: $table.fileName, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get byteSize => $composableBuilder(
+      column: $table.byteSize, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get width => $composableBuilder(
+      column: $table.width, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get height => $composableBuilder(
+      column: $table.height, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnFilters(column));
+}
+
+class $$AttachmentsTableOrderingComposer
+    extends Composer<_$AppDatabase, $AttachmentsTable> {
+  $$AttachmentsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get taskId => $composableBuilder(
+      column: $table.taskId, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get fileName => $composableBuilder(
+      column: $table.fileName, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get byteSize => $composableBuilder(
+      column: $table.byteSize, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get width => $composableBuilder(
+      column: $table.width, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get height => $composableBuilder(
+      column: $table.height, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get createdAt => $composableBuilder(
+      column: $table.createdAt, builder: (column) => ColumnOrderings(column));
+}
+
+class $$AttachmentsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AttachmentsTable> {
+  $$AttachmentsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get taskId =>
+      $composableBuilder(column: $table.taskId, builder: (column) => column);
+
+  GeneratedColumn<String> get fileName =>
+      $composableBuilder(column: $table.fileName, builder: (column) => column);
+
+  GeneratedColumn<int> get byteSize =>
+      $composableBuilder(column: $table.byteSize, builder: (column) => column);
+
+  GeneratedColumn<int> get width =>
+      $composableBuilder(column: $table.width, builder: (column) => column);
+
+  GeneratedColumn<int> get height =>
+      $composableBuilder(column: $table.height, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get createdAt =>
+      $composableBuilder(column: $table.createdAt, builder: (column) => column);
+}
+
+class $$AttachmentsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $AttachmentsTable,
+    Attachment,
+    $$AttachmentsTableFilterComposer,
+    $$AttachmentsTableOrderingComposer,
+    $$AttachmentsTableAnnotationComposer,
+    $$AttachmentsTableCreateCompanionBuilder,
+    $$AttachmentsTableUpdateCompanionBuilder,
+    (Attachment, BaseReferences<_$AppDatabase, $AttachmentsTable, Attachment>),
+    Attachment,
+    PrefetchHooks Function()> {
+  $$AttachmentsTableTableManager(_$AppDatabase db, $AttachmentsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AttachmentsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AttachmentsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AttachmentsTableAnnotationComposer($db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> id = const Value.absent(),
+            Value<String> taskId = const Value.absent(),
+            Value<String> fileName = const Value.absent(),
+            Value<int> byteSize = const Value.absent(),
+            Value<int?> width = const Value.absent(),
+            Value<int?> height = const Value.absent(),
+            Value<DateTime> createdAt = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              AttachmentsCompanion(
+            id: id,
+            taskId: taskId,
+            fileName: fileName,
+            byteSize: byteSize,
+            width: width,
+            height: height,
+            createdAt: createdAt,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String id,
+            required String taskId,
+            required String fileName,
+            required int byteSize,
+            Value<int?> width = const Value.absent(),
+            Value<int?> height = const Value.absent(),
+            required DateTime createdAt,
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              AttachmentsCompanion.insert(
+            id: id,
+            taskId: taskId,
+            fileName: fileName,
+            byteSize: byteSize,
+            width: width,
+            height: height,
+            createdAt: createdAt,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$AttachmentsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $AttachmentsTable,
+    Attachment,
+    $$AttachmentsTableFilterComposer,
+    $$AttachmentsTableOrderingComposer,
+    $$AttachmentsTableAnnotationComposer,
+    $$AttachmentsTableCreateCompanionBuilder,
+    $$AttachmentsTableUpdateCompanionBuilder,
+    (Attachment, BaseReferences<_$AppDatabase, $AttachmentsTable, Attachment>),
+    Attachment,
+    PrefetchHooks Function()>;
 
 class $AppDatabaseManager {
   final _$AppDatabase _db;
@@ -1621,4 +2282,6 @@ class $AppDatabaseManager {
       $$TasksTableTableManager(_db, _db.tasks);
   $$FocusSessionsTableTableManager get focusSessions =>
       $$FocusSessionsTableTableManager(_db, _db.focusSessions);
+  $$AttachmentsTableTableManager get attachments =>
+      $$AttachmentsTableTableManager(_db, _db.attachments);
 }

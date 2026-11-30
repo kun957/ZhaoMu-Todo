@@ -110,6 +110,15 @@ class TaskRepository {
     return query.watch();
   }
 
+  /// 监听单条任务。
+  ///
+  /// 笔记页和弹层里的「笔记」入口都读它：笔记保存后 drift 的 stream 会推一版
+  /// 新的任务下来，弹层上「笔记 · N 张图」的计数就自己更新了，不用手动刷新。
+  Stream<Task?> watchById(String id) {
+    final query = _db.select(_db.tasks)..where((t) => t.id.equals(id));
+    return query.watchSingleOrNull();
+  }
+
   /// 把一批任务改到某一天，按传入顺序排到那天已有任务的末尾。
   ///
   /// 只改日期和顺序，标题、备注、优先级、重复规则都不动；已软删除的跳过，
@@ -353,6 +362,66 @@ class TaskRepository {
         updatedAt: Value(DateTime.now()),
       ),
     );
+  }
+
+  /// 保存 Markdown 笔记。
+  ///
+  /// 只动 `noteMarkdown` 和 updatedAt。标题、备注、日期是弹层的地盘，
+  /// 笔记页不能顺手把它们写一遍——那会把用户在弹层里改了一半、还没点
+  /// 保存的内容冲掉。
+  ///
+  /// 空内容写回 null，等于「这条没有笔记」；弹层据此决定显示「写笔记」
+  /// 还是「笔记 · N 张图 · M 个待勾」。
+  Future<void> saveNoteMarkdown(String taskId, String markdown) async {
+    final text = markdown.trim();
+    await (_db.update(_db.tasks)..where((t) => t.id.equals(taskId))).write(
+      TasksCompanion(
+        noteMarkdown: Value(text.isEmpty ? null : text),
+        updatedAt: Value(DateTime.now()),
+      ),
+    );
+  }
+
+  /// 这条任务名下的附件，按插入顺序。
+  Future<List<Attachment>> attachmentsOf(String taskId) {
+    final query = _db.select(_db.attachments)
+      ..where((a) => a.taskId.equals(taskId))
+      ..orderBy([(a) => OrderingTerm(expression: a.createdAt)]);
+    return query.get();
+  }
+
+  /// 记录一张刚插入的附件。
+  Future<void> addAttachment({
+    required String id,
+    required String taskId,
+    required String fileName,
+    required int byteSize,
+    int? width,
+    int? height,
+  }) async {
+    await _db.into(_db.attachments).insert(
+          AttachmentsCompanion.insert(
+            id: id,
+            taskId: taskId,
+            fileName: fileName,
+            byteSize: byteSize,
+            width: Value(width),
+            height: Value(height),
+            createdAt: DateTime.now(),
+          ),
+        );
+  }
+
+  /// 删掉若干附件记录。文件本体由调用方一起删。
+  Future<void> removeAttachments(Iterable<String> ids) async {
+    if (ids.isEmpty) return;
+    await (_db.delete(_db.attachments)..where((a) => a.id.isIn(ids))).go();
+  }
+
+  /// 全部附件的总字节数（设置页展示占用用）。
+  Future<int> totalAttachmentBytes() async {
+    final rows = await _db.select(_db.attachments).get();
+    return rows.fold<int>(0, (sum, a) => sum + a.byteSize);
   }
 
   /// 软删除：只打墓碑，等同步完成后再做物理清理。

@@ -4,6 +4,8 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/day.dart';
 import '../../../core/recurrence_rule.dart';
 import '../../../data/database.dart';
+import '../../../data/note_attachments.dart';
+import '../task_note_page.dart';
 import '../task_providers.dart';
 
 /// 任务编辑 / 新建面板：底部弹层与对话框共用同一套内容。
@@ -69,31 +71,69 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
   }
 
   Future<void> _save() async {
+    if (await _persist()) {
+      if (!mounted) return;
+      Navigator.of(context).pop();
+    }
+  }
+
+  /// 把面板里的改动写进数据库，但**不关闭**面板。
+  ///
+  /// 拆出来是给「进笔记页」用的：进之前得先把标题、日期这些落库，
+  /// 否则用户在笔记页里看到的是旧标题，返回后改动还悬在输入框里。
+  /// 标题为空时返回 false（跟保存按钮灰掉的条件保持一致）。
+  Future<bool> _persist() async {
     final text = _title.text.trim();
-    if (text.isEmpty || _saving) return;
+    if (text.isEmpty || _saving) return false;
     setState(() => _saving = true);
     final repo = ref.read(taskRepositoryProvider);
     final task = _task;
-    if (task == null) {
-      await repo.create(
-        title: text,
-        notes: _notes.text,
-        dueAt: _dueAt,
-        priority: _priority,
-        recurrence: _recurrence,
-      );
-    } else {
-      await repo.updateDetails(
-        task,
-        title: text,
-        notes: _notes.text,
-        dueAt: _dueAt,
-        priority: _priority,
-        recurrence: _recurrence,
-      );
+    try {
+      if (task == null) {
+        await repo.create(
+          title: text,
+          notes: _notes.text,
+          dueAt: _dueAt,
+          priority: _priority,
+          recurrence: _recurrence,
+        );
+      } else {
+        await repo.updateDetails(
+          task,
+          title: text,
+          notes: _notes.text,
+          dueAt: _dueAt,
+          priority: _priority,
+          recurrence: _recurrence,
+        );
+      }
+    } finally {
+      if (mounted) setState(() => _saving = false);
     }
+    return true;
+  }
+
+  /// 进笔记页。先把面板里的改动落库，再 push。
+  Future<void> _openNote() async {
+    final task = _task;
+    if (task == null) return;
+    await _persist();
     if (!mounted) return;
-    Navigator.of(context).pop();
+
+    // 优先用实时流里的内容：用户可能刚在笔记页里存过（比如从别处返回），
+    // 手里的 task 是打开面板那一刻的快照，可能已经旧了。
+    final live = ref.read(taskByIdProvider(task.id)).valueOrNull ?? task;
+    final title = _title.text.trim();
+
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => TaskNotePage(
+          taskId: task.id,
+          initialTitle: title.isEmpty ? task.title : title,
+          initialMarkdown: live.noteMarkdown ?? '',
+        ),
+      ),
+    );
   }
 
   Future<void> _delete() async {
@@ -126,6 +166,18 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
     final tomorrow = addDays(today, 1);
     final recurrence = RecurrenceRule.parse(_recurrence);
 
+    // 笔记内容和这条任务的实时状态：存完笔记退回来，这里的摘要就是新的。
+    final task = _task;
+    final liveTask = task == null
+        ? null
+        : ref.watch(taskByIdProvider(task.id)).valueOrNull;
+    final noteMarkdown =
+        (liveTask?.noteMarkdown ?? task?.noteMarkdown ?? '').trim();
+    final noteImageCount =
+        NoteAttachments.referencedFiles(noteMarkdown).length;
+    final noteTodoCount =
+        RegExp(r'^\s*- \[ \]', multiLine: true).allMatches(noteMarkdown).length;
+
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
       child: Column(
@@ -141,13 +193,25 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
             style: theme.textTheme.titleMedium,
           ),
           const SizedBox(height: 12),
+          // 备注：永远是纯文本，两到五行，不解析任何语法。
           TextField(
             controller: _notes,
             minLines: 2,
             maxLines: 5,
             decoration: const InputDecoration(hintText: '备注（可选）'),
           ),
-          const SizedBox(height: 18),
+          // 笔记是另一份东西，只在这里给个入口。新建时不显示：
+          // 任务还没 id，进去写完再点「取消」就落空了。
+          if (task != null) ...[
+            const SizedBox(height: 4),
+            _NoteEntry(
+              hasNote: noteMarkdown.isNotEmpty,
+              imageCount: noteImageCount,
+              todoCount: noteTodoCount,
+              onTap: _openNote,
+            ),
+          ],
+          const SizedBox(height: 14),
           Text('日期', style: theme.textTheme.labelMedium),
           const SizedBox(height: 8),
           Wrap(
@@ -252,6 +316,93 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
             ],
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 弹层里的「笔记」入口。
+///
+/// 和上面的备注框是并列的两样东西：备注随时能改，笔记要点进来写。
+/// 没有笔记时是一行小按钮；有笔记时换成一条浅底的行，带上图片/待勾的数量。
+class _NoteEntry extends StatelessWidget {
+  const _NoteEntry({
+    required this.hasNote,
+    required this.imageCount,
+    required this.todoCount,
+    required this.onTap,
+  });
+
+  final bool hasNote;
+  final int imageCount;
+  final int todoCount;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    if (!hasNote) {
+      return Align(
+        alignment: Alignment.centerRight,
+        child: TextButton.icon(
+          onPressed: onTap,
+          icon: const Icon(Icons.edit_note, size: 18),
+          label: const Text('写笔记', style: TextStyle(fontSize: 12.5)),
+          style: TextButton.styleFrom(
+            padding: const EdgeInsets.symmetric(horizontal: 6),
+            minimumSize: const Size(0, 30),
+            tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+          ),
+        ),
+      );
+    }
+
+    final parts = <String>[
+      if (imageCount > 0) '$imageCount 张图',
+      if (todoCount > 0) '$todoCount 个待勾',
+    ];
+    final summary = parts.isEmpty ? '已写笔记' : parts.join(' · ');
+
+    return Material(
+      color: scheme.surfaceContainerHighest.withValues(alpha: 0.45),
+      borderRadius: BorderRadius.circular(10),
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(10),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 9, 6, 9),
+          child: Row(
+            children: [
+              Icon(
+                Icons.description_outlined,
+                size: 16,
+                color: scheme.primary,
+              ),
+              const SizedBox(width: 8),
+              Text(
+                '笔记',
+                style: theme.textTheme.bodyMedium?.copyWith(
+                  fontSize: 13,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: Text(
+                  summary,
+                  style: theme.textTheme.labelSmall?.copyWith(fontSize: 11),
+                ),
+              ),
+              Icon(
+                Icons.chevron_right,
+                size: 18,
+                color: scheme.onSurfaceVariant,
+              ),
+            ],
+          ),
+        ),
       ),
     );
   }

@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../../core/note_text.dart';
 import '../../../core/theme.dart';
 import '../../../data/database.dart';
 import 'task_editor_sheet.dart';
@@ -45,7 +46,13 @@ class TaskTile extends StatelessWidget {
     final theme = Theme.of(context);
     final done = task.done;
     // 备注预览：把换行和连续空白折成空格，列表里只占一行。
-    final note = task.notes.replaceAll(_whitespace, ' ').trim();
+    final remark = task.notes.replaceAll(_whitespace, ' ').trim();
+    // 有 Markdown 笔记时：备注优先占第二行；备注是空的就拿笔记开头顶着，
+    // 否则写过几百字笔记的任务在列表上和空任务长得一模一样。
+    final hasNoteDoc = (task.noteMarkdown ?? '').trim().isNotEmpty;
+    final note = remark.isNotEmpty
+        ? remark
+        : (hasNoteDoc ? plainNotePreview(task.noteMarkdown!) : '');
     // 标题下面是否还有第二行（备注、重复标记或截止日期）。只有一行时标题要
     // 单独上下居中，两行时按整块内容居中。
     final hasDetail =
@@ -231,6 +238,20 @@ class TaskTile extends StatelessWidget {
                                         const SizedBox(width: 6),
                                       Icon(
                                         Icons.repeat,
+                                        size: 12,
+                                        color: detailColor,
+                                      ),
+                                    ],
+                                    // 有笔记的小标记。备注已经在第二行占着，
+                                    // 再压一行文字就太满，用一个图标表示「这条
+                                    // 还写过笔记」就够了。
+                                    if (hasNoteDoc) ...[
+                                      if (note.isNotEmpty ||
+                                          metaText != null ||
+                                          task.recurrence.isNotEmpty)
+                                        const SizedBox(width: 6),
+                                      Icon(
+                                        Icons.description_outlined,
                                         size: 12,
                                         color: detailColor,
                                       ),

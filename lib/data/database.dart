@@ -16,6 +16,17 @@ class Tasks extends Table {
 
   TextColumn get notes => text().withDefault(const Constant(''))();
 
+  /// Markdown 笔记，和 [notes]（纯文本备注）是**两份独立的内容**。
+  ///
+  /// 备注是弹层里那个两行小框，随时能写、不解析任何语法；笔记是另一份
+  /// 可以写长、带格式和图片的文档，点「写笔记」才进独立页面编辑。
+  /// 有笔记不会影响备注，反之亦然。
+  ///
+  /// null 和空串都表示「还没写笔记」。用可空而不是默认空串有两个原因：
+  /// 语义更准（没写过 vs 写过又删空），而且 drift 生成的数据类里可空列
+  /// 不用在每处 `Task(...)` 构造时都填，现有调用点一个都不用改。
+  TextColumn get noteMarkdown => text().nullable()();
+
   /// 截止日期，只保留到「天」，null 表示收件箱（暂不安排时间）。
   DateTimeColumn get dueAt => dateTime().nullable()();
 
@@ -77,7 +88,41 @@ class FocusSessions extends Table {
   Set<Column<Object>> get primaryKey => {id};
 }
 
-@DriftDatabase(tables: [Tasks, FocusSessions])
+/// 笔记里引用的图片附件。
+///
+/// 图片实体存在应用私有目录的 `attachments/` 下，笔记正文里只写
+/// `![](attachments/<id>.jpg)` 这样的相对路径。这张表不参与渲染（渲染直接
+/// 认文件），它的作用是：
+/// * 按任务反查附件，回收「笔记里已经不再引用」的孤儿文件；
+/// * 统计占用体积（设置页展示、清理入口）。
+///
+/// 删任务时附件**不**跟着物理删除：任务还是软删除，能恢复，恢复后笔记里的
+/// 图片得还在。真正的清理走「保存笔记时做差集」这条路径。
+class Attachments extends Table {
+  /// uuid，同时也是磁盘上的文件名主干。
+  TextColumn get id => text()();
+
+  /// 归属任务。
+  TextColumn get taskId => text()();
+
+  /// `attachments/` 下的文件名（含扩展名）。
+  TextColumn get fileName => text()();
+
+  /// 压缩后的字节数，用于统计总占用。
+  IntColumn get byteSize => integer()();
+
+  /// 图片的宽高。渲染时先按这个比例占位，图加载完再换上去，
+  /// 避免图片一出现就把下面的内容顶开。
+  IntColumn get width => integer().nullable()();
+  IntColumn get height => integer().nullable()();
+
+  DateTimeColumn get createdAt => dateTime()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
+@DriftDatabase(tables: [Tasks, FocusSessions, Attachments])
 class AppDatabase extends _$AppDatabase {
   /// 数据库文件交给 drift_flutter 管理：Android/iOS/Windows/macOS/Linux
   /// 都会落到各平台标准的应用数据目录里。
@@ -90,16 +135,18 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 4;
+  int get schemaVersion => 5;
 
   /// 迁移历史：
   /// * v1 → v2：新增专注记录表
   /// * v2 → v3：任务表新增 `recurrence`（重复规则）
   /// * v3 → v4：任务表新增 `priority_rank`（同优先级组内的手动顺序）
+  /// * v4 → v5：任务表新增 `note_markdown`（Markdown 笔记），新增附件表
   ///
   /// 一律用 createTable / addColumn，保证老用户升级时不会丢已有任务。
   /// `priority_rank` 是可空列，老数据留空即可——留空就是「组内还没拖过」，
   /// 排序仍然按截止日期走，不需要回填。
+  /// `note_markdown` 同样可空：留空就是「还没写笔记」，不需要回填。
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async => m.createAll(),
@@ -112,6 +159,10 @@ class AppDatabase extends _$AppDatabase {
           }
           if (from < 4) {
             await m.addColumn(tasks, tasks.priorityRank);
+          }
+          if (from < 5) {
+            await m.addColumn(tasks, tasks.noteMarkdown);
+            await m.createTable(attachments);
           }
         },
       );

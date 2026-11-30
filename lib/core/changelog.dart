@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.15.9';
+const String kAppVersion = '0.16.0';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 29;
+const int kAppBuild = 30;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,34 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.16.0',
+    date: '2026-11-30',
+    title: '每条待办都能写笔记了',
+    summary: '备注还是那个简单的小框，不够写的时候可以点「写笔记」进独立页面，能写格式、能插图。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '点开待办，备注下面多了一行「写笔记」：进去可以写长笔记，标题、粗体、列表、勾选清单、表格都支持',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '笔记里能插图：选一张照片会自动压小再存进来，点图片能全屏放大看',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '笔记页打开先是「看」的样子，点右上角铅笔才进入编辑；改动会自动保存，不用手动点',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '写过笔记的待办，卡片右下角会有个小文档图标，列表里一眼能看出来；备注还是显示备注，两者互不影响',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '备份会带上笔记正文（图片本体暂时不在备份里，换机时需要单独拷 attachments 目录）',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.15.9',
     date: '2026-11-30',

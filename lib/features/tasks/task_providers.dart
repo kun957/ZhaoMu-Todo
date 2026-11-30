@@ -1,9 +1,12 @@
+import 'dart:io';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/bulk_move.dart';
 import '../../core/day.dart';
 import '../../data/backup_service.dart';
 import '../../data/database.dart';
+import '../../data/note_attachments.dart';
 import '../../data/public_backup_exporter.dart';
 import '../../data/task_repository.dart';
 
@@ -63,6 +66,21 @@ final visibleMonthProvider = StateProvider<DateTime>(
 /// 某一天的任务流。
 final dayTasksProvider = StreamProvider.family<List<Task>, DateTime>(
   (ref, day) => ref.watch(taskRepositoryProvider).watchDay(day),
+);
+
+/// 单条任务流。
+///
+/// 笔记页读它拿最新的标题；弹层里的「笔记」入口读它拿最新的笔记摘要，
+/// 这样在笔记页里存完内容，退回来弹层上的「N 张图」就已经是新的了。
+final taskByIdProvider = StreamProvider.family<Task?, String>(
+  (ref, id) => ref.watch(taskRepositoryProvider).watchById(id),
+);
+
+/// 笔记图片目录（应用私有目录下的 `attachments/`）。
+///
+/// 全局只创建一次，渲染器和插入图片都从这里拿路径。
+final attachmentsDirProvider = FutureProvider<Directory>(
+  (ref) => NoteAttachments.root(),
 );
 
 /// 批量移动面板里「选中的若干天」对应的任务流。

@@ -368,6 +368,7 @@ class BackupService {
         'id': t.id,
         'title': t.title,
         'notes': t.notes,
+        'noteMarkdown': t.noteMarkdown,
         'dueAt': t.dueAt?.toIso8601String(),
         'priority': t.priority,
         'done': t.done,
@@ -434,6 +435,8 @@ class BackupService {
     final title = _stringIn(row['title']).trim();
     final createdAt = _dateIn(row['createdAt'], fallback: now) ?? now;
     final id = _stringIn(row['id']);
+    // 老备份里没有这个字段；空串也归一成 null，语义是「没有笔记」。
+    final noteMarkdown = _stringIn(row['noteMarkdown']).trim();
     return Task(
       id: id.isEmpty
           ? 'imported-${createdAt.microsecondsSinceEpoch}-${title.hashCode}'
@@ -444,6 +447,7 @@ class BackupService {
           ? '(无标题)'
           : (title.length > 300 ? title.substring(0, 300) : title),
       notes: _stringIn(row['notes']),
+      noteMarkdown: noteMarkdown.isEmpty ? null : noteMarkdown,
       dueAt: _dateIn(row['dueAt']),
       priority: _intIn(row['priority'], 1).clamp(0, 2),
       done: _boolIn(row['done'], false),
