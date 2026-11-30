@@ -81,7 +81,20 @@ class FocusSessions extends Table {
 class AppDatabase extends _$AppDatabase {
   /// 数据库文件交给 drift_flutter 管理：Android/iOS/Windows/macOS/Linux
   /// 都会落到各平台标准的应用数据目录里。
-  AppDatabase() : super(driftDatabase(name: 'qingdan'));
+  ///
+  /// Web 上 drift 走 sqlite3 的 WebAssembly 实现（OPFS / IndexedDB 落盘），
+  /// 需要 `web/sqlite3.wasm` 与 `web/drift_worker.js` 两个静态文件配对；
+  /// 两者缺失时数据库打不开，首页会显示「数据读取失败」。
+  AppDatabase()
+      : super(
+          driftDatabase(
+            name: 'qingdan',
+            web: DriftWebOptions(
+              sqlite3Wasm: Uri.parse('sqlite3.wasm'),
+              driftWorker: Uri.parse('drift_worker.js'),
+            ),
+          ),
+        );
 
   /// 测试用：接一个内存数据库（`NativeDatabase.memory()`），不碰磁盘。
   AppDatabase.forTesting(super.e);

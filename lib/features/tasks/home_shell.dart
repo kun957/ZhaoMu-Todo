@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -131,6 +132,8 @@ class _HomeShellState extends ConsumerState<HomeShell>
   /// 只在本地库为空时触发，避免正常使用中被反复打扰。
   Future<void> _offerAutoRestore() async {
     if (!mounted) return;
+    // Web 没有 SAF，也没有「卸载」这个概念，备份目录这套流程不适用。
+    if (kIsWeb) return;
     final prefs = ref.read(sharedPreferencesProvider);
     if (prefs.getBool(_autoRestoreOfferedKey) == true) return;
 
@@ -385,7 +388,8 @@ class _HomeShellState extends ConsumerState<HomeShell>
     // 未授权备份目录时，首页顶部常驻一条提醒。
     // 点一下就能授权，省得「重装后才发现备份没生效」。
     final folderAccess = ref.watch(folderAccessProvider);
-    final showBackupHint = index == 0 && folderAccess.value == false;
+    final showBackupHint =
+        !kIsWeb && index == 0 && folderAccess.value == false;
 
     final pages = IndexedStack(index: index, children: _pages);
     final body = Column(

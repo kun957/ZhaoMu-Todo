@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.15.8';
+const String kAppVersion = '0.15.9';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 28;
+const int kAppBuild = 29;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,22 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.15.9',
+    date: '2026-11-30',
+    title: '网页版能用了',
+    summary: '在浏览器里打开就能记任务，数据存在浏览器本地，刷新或关掉再打开都还在。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '网页版可以直接使用：建任务、勾完成、看日历和统计都正常，数据存在浏览器本地，刷新页面不会丢',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '网页版不再弹「把备份目录授权给本 App」，首页也不再常驻「备份目录未授权」提示条——浏览器里没有这个目录，界面回到干净的列表',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.15.8',
     date: '2026-11-24',
