@@ -19,7 +19,7 @@
 </div>
 
 <p align="center">
-  <a href="https://github.com/kun957/ZhaoMu-Todo/raw/main/docs/video/chaomu-promo-720p.mp4"><img src="docs/video/chaomu-promo-preview.gif" width="640" alt="朝暮Todo 演示：开场、首页、笔记、收尾"></a>
+  <a href="https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.0/chaomu-promo-720p.mp4"><img src="docs/video/chaomu-promo-preview.gif" width="640" alt="朝暮Todo 演示：开场、首页、笔记、收尾"></a>
 </p>
 
 <p align="center">
