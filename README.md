@@ -18,12 +18,17 @@
 </div>
 
 <p align="center">
-  <a href="https://github.com/kun957/ZhaoMu-Todo/raw/main/docs/video/chaomu-promo-720p.mp4"><img src="docs/video/chaomu-promo-preview.gif" width="720" alt="朝暮Todo 演示：开场、首页、笔记、收尾"></a>
+  <a href="https://github.com/kun957/ZhaoMu-Todo/raw/main/docs/video/chaomu-promo-720p.mp4"><img src="docs/video/chaomu-promo-preview.gif" width="640" alt="朝暮Todo 演示：开场、首页、笔记、收尾"></a>
 </p>
 
 <p align="center">
-  <sub>18 秒速览 · <a href="https://github.com/kun957/ZhaoMu-Todo/raw/main/docs/video/chaomu-promo-720p.mp4">下载完整 64 秒视频</a>（720p / 3.4 MB）· GitHub 的 README 不支持内嵌播放器，这里用动图代替</sub>
+  <sub>完整 61 秒演示（GIF，无声，7.4 MB）· <a href="https://github.com/kun957/ZhaoMu-Todo/raw/main/docs/video/chaomu-promo-720p.mp4">下载 720p 带声音版</a>（4.7 MB）· GitHub 的 README 不支持内嵌播放器，只能用动图</sub>
 </p>
+
+## 下载
+
+- **Android 安装包**：[朝暮Todo.apk](https://github.com/kun957/ZhaoMu-Todo/releases/latest) — arm64 单架构，约 38 MB，可直接覆盖安装旧版本
+- **完整演示视频**：[chaomu-promo-720p.mp4](https://github.com/kun957/ZhaoMu-Todo/raw/main/docs/video/chaomu-promo-720p.mp4) — 61 秒 / 720p / 带声音 / 4.7 MB
 
 ## 这是什么
 

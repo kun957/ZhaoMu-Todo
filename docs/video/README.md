@@ -6,8 +6,13 @@
 
 | 文件 | 用途 | 规格 | 大小 |
 |---|---|---|---|
-| `chaomu-promo-preview.gif` | README 里自动播放的速览 | 720×406 / 10 fps / 18 秒 / 128 色 | 约 3.9 MB |
-| `chaomu-promo-720p.mp4` | 完整演示，文字链指向 `/raw/` 下载 | 1280×720 / H.264 CRF 27 / AAC 96k / 64 秒 | 约 3.4 MB |
+| `chaomu-promo-preview.gif` | README 里自动播放的完整演示（无声） | 640×360 / 8 fps / 61 秒 / 96 色 | 约 7.4 MB |
+| `chaomu-promo-720p.mp4` | 720p 带声音版，文字链指向 `/raw/` 下载 | 1280×720 / H.264 CRF 22 / AAC 96k / 61 秒 | 约 4.7 MB |
+| `chaomu-promo-poster.jpg` | 封面图（Release 页 / 外链预览用） | 1280×720 JPEG | 约 30 KB |
+
+> **首帧就是封面**：源片开场是从黑场淡入的，直接放到浏览器里只会看到一片暗色。
+> 所以压片时在前面拼了一张 1.5 秒的标题卡（logo + 「朝暮Todo」+ 「把今天，做完成」），
+> 再转 720p / GIF，浏览器里点开第一眼就是这张封面。
 
 > **为什么不用 `<video>`（实测结论）**
 >
@@ -35,20 +40,45 @@
 $ff  = "promo-video\node_modules\@remotion\compositor-win32-x64-msvc\ffmpeg.exe"
 $src = "promo-video\out\chaomu-promo.mp4"
 
-# 720p 完整版
-& $ff -y -i $src -vf "scale=1280:-2:flags=lanczos" `
-  -c:v libx264 -profile:v high -preset slow -crf 27 -pix_fmt yuv420p -g 60 `
-  -movflags +faststart -c:a aac -b:a 96k -ac 2 `
-  "todo\docs\video\chaomu-promo-720p.mp4"
+# 1) 抠一张标题卡当封面（源片 3.8s 处 logo、标题、副标题都在位）
+& $ff -y -ss 3.8 -i $src -frames:v 1 "todo\docs\video\cover.png"
 
-# 20 秒速览 GIF：开场 0–3.9s + 首页 4.7–9.7s + 笔记 47.4–52.6s + 结尾 58.3–63.9s
-& $ff -y -ss 0 -t 3.9 -i $src -ss 4.7 -t 5.0 -i $src -ss 47.4 -t 5.2 -i $src -ss 58.3 -t 5.6 -i $src `
-  -filter_complex "[0:v][1:v][2:v][3:v]concat=n=4:v=1:a=0,scale=720:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=128:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" `
-  -r 10 -loop 0 "todo\docs\video\chaomu-promo-preview.gif"
+# 2) 封面卡 1.5 秒（静音）
+& $ff -y -loop 1 -framerate 30 -t 1.5 -i "todo\docs\video\cover.png" `
+  -f lavfi -t 1.5 -i "anullsrc=r=48000:cl=stereo" `
+  -c:v libx264 -profile:v high -preset slow -crf 18 -pix_fmt yuv420p -r 30 `
+  -c:a aac -b:a 128k -ar 48000 -ac 2 cover.mp4
+
+# 3) 正片从 4.55s 起（首页已完全淡入），1080p 母版
+& $ff -y -ss 4.55 -i $src -c:v libx264 -profile:v high -preset slow -crf 18 `
+  -pix_fmt yuv420p -g 60 -r 30 -c:a aac -b:a 128k -ar 48000 -ac 2 body.mp4
+
+# 4) 用 concat 滤镜拼（不要用 concat 分离器 + -c copy：时间戳会乱，GIF 会烂）
+& $ff -y -i cover.mp4 -i body.mp4 `
+  -filter_complex "[0:v][1:v]concat=n=2:v=1:a=0[v];[0:a][1:a]concat=n=2:v=0:a=1[a]" `
+  -map "[v]" -map "[a]" -c:v libx264 -preset slow -crf 18 -pix_fmt yuv420p -r 30 `
+  -c:a aac -b:a 128k -movflags +faststart master.mp4
+
+# 5) 720p 下载版
+& $ff -y -i master.mp4 -vf "scale=1280:720" -c:v libx264 -profile:v high `
+  -preset slow -crf 22 -pix_fmt yuv420p -g 60 -c:a aac -b:a 96k -ac 2 `
+  -movflags +faststart "todo\docs\video\chaomu-promo-720p.mp4"
+
+# 6) 完整 GIF（8 fps + 96 色 + 有序抖动）
+& $ff -y -i master.mp4 -filter_complex "scale=640:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" `
+  -r 8 -loop 0 "todo\docs\video\chaomu-promo-preview.gif"
+
+# 7) 封面图
+& $ff -y -ss 0.5 -i master.mp4 -frames:v 1 -vf "scale=1280:720" -q:v 2 "todo\docs\video\chaomu-promo-poster.jpg"
 ```
 
-两个文件都控制在 5 MB 以内：GIF 交给 GitHub 直接内嵌播放，MP4 只做下载 / 新窗口播放，
-所以 GIF 用 10 fps + 抖动量化换体积，画面里的文字仍然能看清。
+两个坑记一下：
+
+- **母版必须用 concat 滤镜拼。** 早先用 `-f concat` 分离器 + `-c copy` 拼出来的 mp4
+  时间戳带 0.021s 偏移、连接处不连续，同一套 GIF 参数会压出 41 MB 的花屏，
+  换成 concat 滤镜后同样的参数只有 7.4 MB。
+- **GIF 从 1080p 母版压，别从 720p 压。** 720p 那版暗部噪点被抖动放大，
+  同样会爆到 40 MB。
 
 ## 截图
 
