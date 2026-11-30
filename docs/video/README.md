@@ -6,15 +6,25 @@
 
 | 文件 | 用途 | 规格 | 大小 |
 |---|---|---|---|
-| `chaomu-promo-preview.gif` | README 里自动播放的速览 | 720×406 / 10 fps / 20 秒 / 128 色 | 约 4.1 MB |
-| `chaomu-promo-720p.mp4` | 完整演示，点文字链打开 | 1280×720 / H.264 CRF 27 / AAC 96k / 64 秒 | 约 3.4 MB |
+| `chaomu-promo-preview.gif` | README 里自动播放的速览 | 720×406 / 10 fps / 18 秒 / 128 色 | 约 3.9 MB |
+| `chaomu-promo-720p.mp4` | 完整演示，文字链指向 `/raw/` 下载 | 1280×720 / H.264 CRF 27 / AAC 96k / 64 秒 | 约 3.4 MB |
 
-> GitHub 的 Markdown 会过滤 `<video>` 标签，README 里没法直接挂视频播放器。
-> 所以这里放一段压过的 GIF 做「嵌入式预览」，完整版用链接指向 MP4。
-> 如果以后想换成真正的播放器，把 MP4 拖进一个 GitHub issue 的评论框，
-> 拿到 `https://github.com/user-attachments/assets/...` 的地址后，用
-> `<video src="..." controls>` 嵌进 README 即可（`user-attachments` 的地址
-> 不会被过滤）。
+> **为什么不用 `<video>`（实测结论）**
+>
+> - GitHub 的 Markdown 过滤器会把 `<video>` 整个删掉：用 `POST /markdown`
+>   分别喂裸 `user-attachments` 链接、`<video src=...>`、`<video>` 包在
+>   `<p>` 里，返回的 HTML 里 `<video>` 一个都不剩（变成空 `<p></p>`）。
+>   issue / PR 评论里上传的视频能被渲染成播放器，那是「附件」的渲染路径，
+>   README 借不到。
+> - 仓库里的 MP4 走 `raw.githubusercontent.com` 时，响应头是
+>   `Content-Type: application/octet-stream` + `X-Content-Type-Options: nosniff`，
+>   就算标签留得住，浏览器也会拒播。
+> - GitHub 的 blob 页面不预览 3 MB 级的二进制，会显示
+>   「we can't show files that this big right now」——这是 GitHub 的预览限制，
+>   不是文件坏了；所以 README 里的链接一律写 `/raw/main/...`，点了直接下载。
+>
+> 结论：README 能做到的「内嵌视频」只有动图。这里用 18 秒 GIF 自动循环，
+> 完整版交给下载链接。
 
 ## 重新压片
 

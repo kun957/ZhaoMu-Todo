@@ -18,11 +18,11 @@
 </div>
 
 <p align="center">
-  <a href="docs/video/chaomu-promo-720p.mp4"><img src="docs/video/chaomu-promo-preview.gif" width="720" alt="朝暮Todo 演示：开场、首页、笔记、收尾"></a>
+  <a href="https://github.com/kun957/ZhaoMu-Todo/raw/main/docs/video/chaomu-promo-720p.mp4"><img src="docs/video/chaomu-promo-preview.gif" width="720" alt="朝暮Todo 演示：开场、首页、笔记、收尾"></a>
 </p>
 
 <p align="center">
-  <sub>18 秒速览（点图看完整 64 秒视频：<a href="docs/video/chaomu-promo-720p.mp4">chaomu-promo-720p.mp4</a>，720p / 3.4 MB）</sub>
+  <sub>18 秒速览 · <a href="https://github.com/kun957/ZhaoMu-Todo/raw/main/docs/video/chaomu-promo-720p.mp4">下载完整 64 秒视频</a>（720p / 3.4 MB）· GitHub 的 README 不支持内嵌播放器，这里用动图代替</sub>
 </p>
 
 ## 这是什么
