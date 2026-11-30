@@ -1,126 +1,86 @@
 <div align="center">
 
-<img src="assets/icon/app_icon_512.png" width="112" alt="朝暮Todo">
+<img src="assets/icon/app_icon_512.png" width="104" alt="朝暮Todo">
 
-# 朝暮Todo
+<h1>朝暮Todo</h1>
 
-**本地优先、离线可用的跨平台待办与专注应用**
+<p><strong>本地优先、离线可用的跨平台待办与专注应用</strong><br>
+手机随手记，电脑上看板。一套 Flutter 代码，数据存在自己的设备里。</p>
 
-手机随手记，电脑上看板。一套 Flutter 代码，数据存在自己的设备里。
-
-![Flutter](https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white)
-![Dart](https://img.shields.io/badge/Dart-3.6+-0175C2?logo=dart&logoColor=white)
-![Platform](https://img.shields.io/badge/Android%20%7C%20Windows-verified-2E7D6B)
-![Version](https://img.shields.io/badge/version-0.15.8-2E7D6B)
-![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg)
+<p>
+  <img src="https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white" alt="Flutter">
+  <img src="https://img.shields.io/badge/Dart-3.6+-0175C2?logo=dart&logoColor=white" alt="Dart">
+  <img src="https://img.shields.io/badge/Android%20%7C%20Windows-verified-2E7D6B" alt="Platform">
+  <img src="https://img.shields.io/badge/version-0.16.0-2E7D6B" alt="Version">
+  <img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL-3.0">
+</p>
 
 </div>
 
----
+<p align="center">
+  <a href="docs/video/chaomu-promo-720p.mp4"><img src="docs/video/chaomu-promo-preview.gif" width="720" alt="朝暮Todo 演示：开场、首页、笔记、收尾"></a>
+</p>
+
+<p align="center">
+  <sub>18 秒速览（点图看完整 64 秒视频：<a href="docs/video/chaomu-promo-720p.mp4">chaomu-promo-720p.mp4</a>，720p / 3.4 MB）</sub>
+</p>
 
 ## 这是什么
 
-朝暮Todo 是一款参考「Todo清单」形态的待办应用：日期条管今天的事，月视图管这个月的事，番茄钟管专注，统计管回顾。
+朝暮Todo 是一款参考「Todo清单」形态的待办应用：日期条管今天的事，月视图管这个月的事，番茄钟管专注，统计管回顾，每一条待办里还能写一整页 Markdown 笔记。
 
 和云同步类待办最大的不同是**它不联网**：没有账号、没有服务器，所有数据都在本机 SQLite 里，release 包甚至没有申请 `INTERNET` 权限。想换设备时导出一个 `.json` 文件搬过去即可。
 
 当前处于 **MVP 单机阶段**，功能完整可用，云同步尚未实现。
 
-## 界面一览
+## 界面
 
-> 以下都是真机截图：手机端是 Android（Pixel 8，1080×2400），桌面端是 Windows。
+> 真机截图：手机端是 Android（Pixel 8，1080×2400），桌面端是 Windows。
 
-### 待办
+<p align="center">
+  <img src="docs/screenshots/android-home.png" width="236">
+  <img src="docs/screenshots/android-quick-add.png" width="236">
+  <img src="docs/screenshots/android-note-sheet.png" width="236">
+</p>
 
-<table>
-  <tr>
-    <td align="center" width="38%"><img src="docs/screenshots/android-home.png" width="300"></td>
-    <td align="center" width="38%"><img src="docs/screenshots/android-quick-add.png" width="300"></td>
-    <td valign="top">
-      <p><b>首页</b>：顶部是一周日期条和本周已完成曲线，下面是当天的任务卡片。勾完一条会先下沉再淡出，按住可撤销恢复。</p>
-      <p><b>新建面板</b>：标题、备注、日期、重复、优先级一次填完，不用先建一条再点进去补。打开面板不会自动弹输入法。</p>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <sub><b>首页</b>　一周日期条与当天任务　·　<b>新建</b>　标题、备注、日期一次填完　·　<b>笔记入口</b>　备注下面的「笔记」</sub>
+</p>
 
-### 日历
+<p align="center">
+  <img src="docs/screenshots/android-note-view.png" width="236">
+  <img src="docs/screenshots/android-note-edit.png" width="236">
+  <img src="docs/screenshots/android-calendar.png" width="236">
+</p>
 
-<table>
-  <tr>
-    <td width="300"><img src="docs/screenshots/android-calendar.png" width="280"></td>
-    <td valign="top">
-      <p>每个格子是「日期 + 农历 + 任务摘要」：初一显示月份名、闰月标「闰」，节气当天用主色强调，放假标「休」、调休上班标「班」（内置 2025–2026 年国务院安排）。</p>
-      <p>左右滑动翻月，点某一天直接跳回首页那天。手机日历里的日程会以只读色条叠加在格子里。</p>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <sub><b>笔记 · 阅读</b>　Markdown 渲染成可读的一页　·　<b>笔记 · 编辑</b>　源码模式加工具栏　·　<b>日历</b>　农历、节气、节假日</sub>
+</p>
 
-### 专注
+<p align="center">
+  <img src="docs/screenshots/android-focus.png" width="236">
+  <img src="docs/screenshots/android-stats.png" width="236">
+  <img src="docs/screenshots/android-data-view.png" width="236">
+</p>
 
-<table>
-  <tr>
-    <td width="300"><img src="docs/screenshots/android-focus.png" width="280"></td>
-    <td valign="top">
-      <p>番茄工作法：25 分钟专注 / 5 分钟休息，圆环进度、暂停继续、跳过。时长可以按需改，也能轻触选一条待办，把这一轮专注记到它头上。</p>
-      <p>开始专注时就把结束时刻预定进系统闹钟，切后台、锁屏也会响。底部是今天的番茄个数和累计专注分钟。</p>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <sub><b>专注</b>　番茄钟与到点提醒　·　<b>统计</b>　按周回顾　·　<b>数据视图</b>　写周报月报的清单</sub>
+</p>
 
-### 统计
+<p align="center">
+  <img src="docs/screenshots/android-catch-up.png" width="236">
+  <img src="docs/screenshots/android-dark.png" width="236">
+</p>
 
-<table>
-  <tr>
-    <td width="300"><img src="docs/screenshots/android-stats.png" width="280"></td>
-    <td valign="top">
-      <p>按周回顾：本周完成数、日均完成、有完成的天数，以及七根柱子按天分布。左右箭头翻周，「回到本周」一键跳回。</p>
-      <p>数据全部从本地库聚合，不联网。</p>
-    </td>
-  </tr>
-</table>
+<p align="center">
+  <sub><b>跨天遗留提醒</b>　昨天没做完的一键移到今天　·　<b>深色模式</b>　跟随系统</sub>
+</p>
 
-### 数据视图：写周报、月报时最顺手的一页
+<p align="center">
+  <img src="docs/screenshots/windows-home.png" width="820"><br>
+  <sub><b>桌面端（Windows）</b>　宽度 ≥ 900 自动切成「左侧导航栏 + 右侧内容」，和手机端是同一套页面代码</sub>
+</p>
 
-<table>
-  <tr>
-    <td width="300"><img src="docs/screenshots/android-data-view.png" width="280"></td>
-    <td valign="top">
-      <p>按日期范围（今天 / 本周 / 本月 / 全部 / 自选）把待办和专注记录渲染成一份可读清单：先是一张汇总表（未完成、已完成、收集箱、逾期、番茄数、专注时长），再按日期分组列出每一条任务。</p>
-      <p>写周报、月报时直接从这里复制，或者导出 Markdown 存成 <code>.md</code>；也可以切到「原文」看纯 Markdown 源码。</p>
-    </td>
-  </tr>
-</table>
-
-### 跨天遗留提醒
-
-<table>
-  <tr>
-    <td width="300"><img src="docs/screenshots/android-catch-up.png" width="280"></td>
-    <td valign="top">
-      <p>新的一天第一次打开首页，会问一句「昨天有 N 条待办尚未完成」：可以一键全部移到今天，也可以逐条勾选。每天只问一次，设置里能关掉。</p>
-    </td>
-  </tr>
-</table>
-
-### 深色模式
-
-<table>
-  <tr>
-    <td width="300"><img src="docs/screenshots/android-dark.png" width="280"></td>
-    <td valign="top">
-      <p>跟随系统深浅色。配色不是简单反色：卡片仍靠色差分层次，品牌墨绿在深色下提亮到可读的档位，已完成条目整块降饱和度。</p>
-    </td>
-  </tr>
-</table>
-
-### 桌面端（Windows）
-
-<table>
-  <tr>
-    <td align="center"><img src="docs/screenshots/windows-home.png" width="900"><br>
-    <sub>窗口宽度 ≥ 900 时自动切成「左侧导航栏 + 右侧内容」，和手机端是同一套页面代码；另外还有托盘、关闭收进托盘、<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> 全局呼出和开机自启</sub></td>
-  </tr>
-</table>
 
 ## 功能
 
@@ -136,6 +96,17 @@
 - **优先级**：卡片左侧竖线按档位着色；已完成的任务是软删除，可恢复
 - **批量移动**：多选日期（可跨月，支持整月 / 本周 / 有待办），按未完成 / 已完成筛选后一次性挪到指定日期
 - **跨天遗留提醒**：新的一天第一次打开首页会问「昨天有 N 条待办尚未完成」，可一键全移或逐条勾选，每天只问一次
+
+### 笔记
+
+备注是一条纯文本小框，写不下的时候点「笔记」进独立页面。笔记就是一份 Markdown 文档：
+
+- **入口**：点开待办，备注下面多一行「笔记」，旁边标着图片数和待勾数；写过笔记的卡片右下角带一个小文档图标，列表里一眼能看出来
+- **Markdown**：标题、粗体 / 斜体 / 删除线、有序 / 无序列表、勾选清单、表格、引用、代码块、链接、图片都认，渲染按 App 自己的字号和行高层次来
+- **先读后改**：进去默认是阅读态，点右上角铅笔才进编辑态；编辑时停手 900ms 自动存一次，返回时再补一次，不用手动点保存
+- **插图**：选一张照片自动压到长边 1600px、JPEG 质量 85 再落盘，存在私有目录 `attachments/` 下，点图片全屏看大图
+- **列表预览**：卡片上只显示笔记开头一小段纯文本（图片折成 `[图片]`），不打开也知道写了什么
+- **迁移**：导出的 `.json` 带笔记正文；图片不在里面，换机时要把 `attachments/` 一起拷过去
 
 ### 日程与日历
 
@@ -173,7 +144,7 @@
 
 | 平台 | 状态 | 说明 |
 |---|---|---|
-| **Android** | ✅ 已验证 | 只出 arm64 单架构包，约 36 MB；minSdk 24 / targetSdk 36 |
+| **Android** | ✅ 已验证 | 只出 arm64 单架构包，约 38 MB；minSdk 24 / targetSdk 36 |
 | **Windows** | ✅ 已验证 | 需要 Visual Studio「使用 C++ 的桌面开发」；托盘与全局快捷键可用 |
 | **iOS / macOS** | 🌱 骨架就绪 | 工程目录已生成，需在 Mac + Xcode 上构建，尚未验证 |
 | **Linux** | 🌱 骨架就绪 | 工程目录已生成，需在 Linux 上构建，尚未验证 |
@@ -187,6 +158,7 @@
 | UI | Flutter 3.50 + Material 3 | `material_ui` 独立包（3.47 起 Material 从 SDK 拆出） |
 | 状态 | flutter_riverpod 2.x | `StreamProvider` 直接订阅数据库流 |
 | 数据 | drift + sqlite3 | 类型安全 SQL，编译期检查；后台 isolate 连接 |
+| 笔记 | markdown + image | GFM 解析交给 `markdown`，渲染自己写；插图解码 / 压缩在 isolate 里做 |
 | 通知 | flutter_local_notifications + timezone | 番茄钟到点提醒 |
 | 桌面 | tray_manager / window_manager / hotkey_manager / launch_at_startup | 托盘、关窗拦截、全局快捷键、自启 |
 | 日历 | device_calendar | 只读系统日历（含两个 Android 端缺陷的本地修补） |
@@ -215,7 +187,7 @@ $env:FLUTTER_STORAGE_BASE_URL="https://storage.flutter-io.cn"
 ### 构建
 
 ```bash
-flutter build apk --release       # Android，arm64 单架构，约 36 MB
+flutter build apk --release       # Android，arm64 单架构，约 38 MB
 flutter build windows --release   # Windows
 ```
 
@@ -226,14 +198,14 @@ powershell -ExecutionPolicy Bypass -File tool/build_apk.ps1
 ```
 
 > Android 只出 arm64 单架构：`android/app/build.gradle.kts` 的 `packaging.jniLibs.excludes`
-> 在打包阶段排掉 `armeabi-v7a` / `x86` / `x86_64`，包体从 79 MB 降到 36 MB。
+> 在打包阶段排掉 `armeabi-v7a` / `x86` / `x86_64`，包体从 79 MB 降到 38 MB。
 > 代价是 x86_64 模拟器装不上，只能装 arm64 真机。
 
 ### 验证
 
 ```bash
 flutter analyze   # No issues found
-flutter test      # 279 个用例
+flutter test      # 全部通过
 ```
 
 改了 `lib/data/database.dart` 的表结构要重新生成 drift 代码（并加 `schemaVersion` 迁移）：
@@ -252,6 +224,7 @@ lib/
 │   ├── changelog.dart            版本号、更新日志数据与已读状态
 │   ├── catch_up.dart             跨天遗留提醒的规则与偏好
 │   ├── day.dart                  自然日工具（今天/明天/逾期判定）
+│   ├── note_text.dart            Markdown 压成列表预览用的纯文本
 │   ├── recurrence_rule.dart      重复规则解析与下次日期（纯函数）
 │   ├── task_sort.dart            三种排序方式与拖动后的 rank 写回
 │   ├── bulk_move.dart            批量移动的选日 / 筛选规则
@@ -264,6 +237,7 @@ lib/
 │   ├── database.dart             drift 表定义（含同步预留字段）
 │   ├── task_repository.dart      任务读写收口
 │   ├── focus_repository.dart     专注记录写入与今日汇总
+│   ├── note_attachments.dart     笔记插图落盘、压缩与回收
 │   ├── backup_service.dart       导出 / 导入单个 .json
 │   ├── backup_history.dart       备份记录
 │   ├── auto_backup.dart          数据一改就自动写公共目录
@@ -271,14 +245,14 @@ lib/
 │   ├── device_calendar_service.dart 系统日历只读读取
 │   └── markdown_renderer.dart    数据视图的 Markdown 渲染（纯函数）
 └── features/
-    ├── tasks/                    首页、收件箱、全部待办、日期条、任务卡片与面板
+    ├── tasks/                    首页、收件箱、全部待办、日期条、任务卡片、面板与笔记页
     ├── calendar/                 月视图、当日安排、日程详情
     ├── focus/                    番茄钟界面、纯逻辑状态机、控制器
     ├── stats/                    按周的完成统计
     └── settings/                 设置、数据视图、更新日志
 ```
 
-测试分两类：`test/` 下是行为测试（重复规则、番茄钟状态机、排序、热力图交互等），`test/preview/` 是离屏渲染脚本，把页面画成 PNG 存进 `goldens/`，README 里的截图就来自这里。
+测试分两类：`test/` 下是行为测试（重复规则、番茄钟状态机、排序、热力图、笔记渲染与自动保存等），`test/preview/` 是离屏渲染脚本，把页面画成 PNG 存进 `goldens/`。README 顶部的动图由 Remotion 拍的宣传片压出来，压片命令见 [`docs/video/README.md`](docs/video/README.md)。
 
 ## 数据存在哪
 
@@ -287,6 +261,8 @@ lib/
 | Android | `/data/data/cn.lighttodo.todo/app_flutter/qingdan.sqlite` |
 | iOS | 沙盒内 `Documents/qingdan.sqlite` |
 | Windows / macOS / Linux | 用户「文档」目录下的 `qingdan.sqlite` |
+
+笔记插图的原始文件存在应用私有目录的 `attachments/` 下（Android 是 `.../app_flutter/attachments/`），文件名是 uuid，正文里只写相对路径。
 
 **卸载 App 会连数据库一起删掉**，所以数据安全靠两层：
 
@@ -308,8 +284,10 @@ App 里「设置 → 更新日志」读的是 `lib/core/changelog.dart` 的 `kCh
 - [x] 重复任务、批量移动、拖拽排序、跨天遗留提醒
 - [x] 农历、节气、法定节假日、系统日历只读叠加
 - [x] 自动备份与 `.json` 迁移
+- [x] 每条待办的 Markdown 笔记（格式、插图、自动保存）
 - [ ] 账号 + 云同步：`updated_at` 与墓碑字段已预留，按「推送本地变更 → 拉取增量 → 字段级 LWW 合并」实现
 - [ ] 归档与回收站
+- [ ] 笔记插图进备份（现在只备份正文）
 - [ ] iOS / macOS / Linux 实际构建验证
 
 ## 许可
