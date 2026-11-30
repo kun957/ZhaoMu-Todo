@@ -6,25 +6,47 @@ import '../../../core/recurrence_rule.dart';
 import '../../../data/database.dart';
 import '../task_providers.dart';
 
-/// 任务编辑面板：底部弹层与对话框共用同一套内容。
+/// 任务编辑 / 新建面板：底部弹层与对话框共用同一套内容。
+///
+/// [task] 为 null 时是「新建」模式：各字段从默认值开始，底部是「取消 / 添加」；
+/// 传了 [task] 就是编辑已有任务，底部是「删除 / 保存」。
+///
+/// 两种模式打开时都不自动聚焦标题：面板弹出来就顶起输入法会挡住下面的
+/// 日期、重复、优先级，用户点了输入框才弹。
 class TaskEditorPanel extends ConsumerStatefulWidget {
-  const TaskEditorPanel({super.key, required this.task});
+  const TaskEditorPanel({
+    super.key,
+    this.task,
+    this.initialDueAt,
+    this.titleHint = '要做什么？',
+  });
 
-  final Task task;
+  /// 要编辑的任务；null 表示新建。
+  final Task? task;
+
+  /// 新建时新任务默认落在哪一天；null 表示收件箱。
+  final DateTime? initialDueAt;
+
+  /// 标题输入框的占位文案。
+  final String titleHint;
 
   @override
   ConsumerState<TaskEditorPanel> createState() => _TaskEditorPanelState();
 }
 
 class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
+  late final Task? _task = widget.task;
   late final TextEditingController _title =
-      TextEditingController(text: widget.task.title);
+      TextEditingController(text: _task?.title ?? '');
   late final TextEditingController _notes =
-      TextEditingController(text: widget.task.notes);
-  late DateTime? _dueAt = widget.task.dueAt;
-  late int _priority = widget.task.priority;
-  late String _recurrence = widget.task.recurrence;
+      TextEditingController(text: _task?.notes ?? '');
+  final FocusNode _titleFocus = FocusNode();
+  late DateTime? _dueAt = _task?.dueAt ?? widget.initialDueAt;
+  late int _priority = _task?.priority ?? 1;
+  late String _recurrence = _task?.recurrence ?? '';
   bool _saving = false;
+
+  bool get _creating => _task == null;
 
   /// 重复规则的候选值：每周/每月跟着当前日期走，不另开选择器。
   static List<({String label, String value})> _recurrenceOptions(
@@ -42,31 +64,49 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
   void dispose() {
     _title.dispose();
     _notes.dispose();
+    _titleFocus.dispose();
     super.dispose();
   }
 
   Future<void> _save() async {
-    if (_title.text.trim().isEmpty) return;
+    final text = _title.text.trim();
+    if (text.isEmpty || _saving) return;
     setState(() => _saving = true);
-    await ref.read(taskRepositoryProvider).updateDetails(
-          widget.task,
-          title: _title.text,
-          notes: _notes.text,
-          dueAt: _dueAt,
-          priority: _priority,
-          recurrence: _recurrence,
-        );
+    final repo = ref.read(taskRepositoryProvider);
+    final task = _task;
+    if (task == null) {
+      await repo.create(
+        title: text,
+        notes: _notes.text,
+        dueAt: _dueAt,
+        priority: _priority,
+        recurrence: _recurrence,
+      );
+    } else {
+      await repo.updateDetails(
+        task,
+        title: text,
+        notes: _notes.text,
+        dueAt: _dueAt,
+        priority: _priority,
+        recurrence: _recurrence,
+      );
+    }
     if (!mounted) return;
     Navigator.of(context).pop();
   }
 
   Future<void> _delete() async {
-    await ref.read(taskRepositoryProvider).softDelete(widget.task.id);
+    final task = _task;
+    if (task == null) return;
+    await ref.read(taskRepositoryProvider).softDelete(task.id);
     if (!mounted) return;
     Navigator.of(context).pop();
   }
 
   Future<void> _pickDate() async {
+    // 日期选择器是居中对话框，键盘还挂着会把可点区域压得很小。
+    _titleFocus.unfocus();
     final today = ref.read(todayProvider);
     final picked = await showDatePicker(
       context: context,
@@ -84,6 +124,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
     final theme = Theme.of(context);
     final today = ref.watch(todayProvider);
     final tomorrow = addDays(today, 1);
+    final recurrence = RecurrenceRule.parse(_recurrence);
 
     return Padding(
       padding: const EdgeInsets.fromLTRB(20, 8, 20, 20),
@@ -93,9 +134,10 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
         children: [
           TextField(
             controller: _title,
-            autofocus: true,
+            focusNode: _titleFocus,
             textInputAction: TextInputAction.done,
-            decoration: const InputDecoration(hintText: '要做什么？'),
+            onSubmitted: (_) => _save(),
+            decoration: InputDecoration(hintText: widget.titleHint),
             style: theme.textTheme.titleMedium,
           ),
           const SizedBox(height: 12),
@@ -141,9 +183,9 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
             children: [
               Text('重复', style: theme.textTheme.labelMedium),
               const SizedBox(width: 8),
-              if (RecurrenceRule.parse(_recurrence).isRepeating)
+              if (recurrence.isRepeating)
                 Text(
-                  RecurrenceRule.parse(_recurrence).label,
+                  recurrence.label,
                   style: theme.textTheme.labelSmall?.copyWith(
                     color: theme.colorScheme.primary,
                   ),
@@ -158,7 +200,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
               for (final option in _recurrenceOptions(_dueAt ?? today))
                 ChoiceChip(
                   label: Text(option.label),
-                  selected: RecurrenceRule.parse(_recurrence).type ==
+                  selected: recurrence.type ==
                       RecurrenceRule.parse(option.value).type,
                   onSelected: (_) => setState(() => _recurrence = option.value),
                 ),
@@ -181,18 +223,31 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
           const SizedBox(height: 22),
           Row(
             children: [
-              TextButton.icon(
-                onPressed: _delete,
-                icon: const Icon(Icons.delete_outline, size: 18),
-                label: const Text('删除'),
-                style: TextButton.styleFrom(
-                  foregroundColor: theme.colorScheme.error,
+              if (_creating)
+                TextButton(
+                  onPressed: () => Navigator.of(context).pop(),
+                  child: const Text('取消'),
+                )
+              else
+                TextButton.icon(
+                  onPressed: _delete,
+                  icon: const Icon(Icons.delete_outline, size: 18),
+                  label: const Text('删除'),
+                  style: TextButton.styleFrom(
+                    foregroundColor: theme.colorScheme.error,
+                  ),
                 ),
-              ),
               const Spacer(),
-              FilledButton(
-                onPressed: _saving ? null : _save,
-                child: const Text('保存'),
+              ListenableBuilder(
+                listenable: _title,
+                builder: (context, _) {
+                  // 标题空着没什么可存的，按钮直接灰掉，省得点了没反应。
+                  final canSave = !_saving && _title.text.trim().isNotEmpty;
+                  return FilledButton(
+                    onPressed: canSave ? _save : null,
+                    child: Text(_creating ? '添加' : '保存'),
+                  );
+                },
               ),
             ],
           ),

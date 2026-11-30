@@ -2,7 +2,7 @@
 //
 //   flutter test test/preview/quick_add_preview.dart --update-goldens
 //
-// 图出在 test/preview/goldens/ 下，用来肉眼检查右下角 FAB 与快速添加面板。
+// 图出在 test/preview/goldens/ 下，用来肉眼检查右下角 FAB 与新建任务面板。
 import 'dart:io';
 
 import 'package:drift/native.dart';
@@ -11,8 +11,10 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:todo/core/day.dart';
 import 'package:todo/core/theme.dart';
+import 'package:todo/core/theme_controller.dart';
 import 'package:todo/data/database.dart';
 import 'package:todo/features/tasks/day_page.dart';
 import 'package:todo/features/tasks/inbox_page.dart';
@@ -22,12 +24,17 @@ import 'package:todo/features/tasks/workload_providers.dart';
 
 final DateTime _today = DateTime(2026, 11, 18);
 
-Future<void> _loadMiSans() async {
-  final loader = FontLoader('MiSans');
+/// 首页会读排序、主题等偏好，这里给一份空的假数据。
+late SharedPreferences _prefs;
+
+/// 主题用的字体是 NotoSansSC（见 core/theme.dart 的 kAppFontFamily），
+/// 出图前得按这个名字注册，否则中文全是方块。
+Future<void> _loadAppFont() async {
+  final loader = FontLoader('NotoSansSC');
   for (final path in [
-    'assets/fonts/MiSans-Regular.otf',
-    'assets/fonts/MiSans-Medium.otf',
-    'assets/fonts/MiSans-Semibold.otf',
+    'assets/fonts/NotoSansSC-Regular.ttf',
+    'assets/fonts/NotoSansSC-Medium.ttf',
+    'assets/fonts/NotoSansSC-SemiBold.ttf',
   ]) {
     final bytes = await File(path).readAsBytes();
     loader.addFont(
@@ -130,7 +137,9 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   setUpAll(() async {
-    await _loadMiSans();
+    SharedPreferences.setMockInitialValues({});
+    _prefs = await SharedPreferences.getInstance();
+    await _loadAppFont();
     await _loadMaterialIcons();
   });
 
@@ -169,6 +178,7 @@ void main() {
     final container = ProviderContainer(
       overrides: [
         databaseProvider.overrideWith((ref) => db),
+        sharedPreferencesProvider.overrideWithValue(_prefs),
         todayProvider.overrideWith((ref) => _today),
         dayTasksProvider.overrideWith(
           (ref, day) => Stream<List<Task>>.value(
@@ -262,7 +272,7 @@ void main() {
     await captureGolden(tester, 'add_fab_inbox');
   });
 
-  testWidgets('preview: 快速添加面板', (tester) async {
+  testWidgets('preview: 新建任务面板', (tester) async {
     await pumpPage(
       tester,
       makeContainer(tasks: _todayTasks(), inbox: false),
@@ -270,14 +280,13 @@ void main() {
       dark: false,
     );
     await tester.tap(find.byType(AddTaskFab));
-    // 面板有入场动画；输入框 autofocus 后光标闪烁会让 pumpAndSettle 等不到头，
-    // 这里手动推两帧到动画结束。
+    // 面板有入场动画；新建面板不自动聚焦，推两帧到动画结束即可。
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
     await captureGolden(tester, 'quick_add_sheet');
   });
 
-  testWidgets('preview: 快速添加面板（键盘弹起）', (tester) async {
+  testWidgets('preview: 新建任务面板（键盘弹起）', (tester) async {
     await pumpPage(
       tester,
       makeContainer(tasks: _todayTasks(), inbox: false),

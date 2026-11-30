@@ -1,10 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/task_sort.dart';
 import '../../../core/theme.dart';
 import '../../../data/database.dart';
-import '../../../data/task_repository.dart';
 import '../task_providers.dart';
 import 'task_tile.dart';
 
@@ -16,13 +17,19 @@ import 'task_tile.dart';
 /// 列表顺序由 [sortMode] 决定，**拖动范围也跟着排序方式走**：
 /// * 时间：按截止日期排，不可拖。同一天里的先后本来就是「谁先加进来」，
 ///   想自己排顺序请切「自定义」；
-/// * 紧急程度：按 高 / 中 / 低 分组，**只能在同一组内拖**（组与组之间有
-///   标题隔开，拖出去会弹回），结果存在 `priorityRank` 里；
+/// * 紧急程度：按 高 / 中 / 低 分组，**只能在同一组内拖**（组与组之间
+///   有标题隔开，拖出去会弹回），结果存在 `priorityRank` 里；
 /// * 自定义：整列随便拖，结果存在 `sortOrder` 里。
 ///
 /// 两种手动顺序分开存，所以「紧急程度里拖」不会弄乱「自定义」，
 /// 反过来也不会。
-class TaskListView extends ConsumerWidget {
+///
+/// 勾选一条待办不是「啪一下消失」，而是分两拍（见 [_TaskListViewState._complete]）：
+/// 先原地变成已完成的样子（勾选框弹一下、标题划掉变灰）停约 0.3 秒，
+/// 再整条往下沉、淡出、把高度收掉；动画播完才真正写库，
+/// 所以它落到「已完成」区时还能再淡入一次。写库提前（像最初那样）的话，
+/// 数据流会在点击后的下一帧就把这条抽走，动画根本来不及播。
+class TaskListView extends ConsumerStatefulWidget {
   const TaskListView({
     super.key,
     required this.tasks,
@@ -47,13 +54,149 @@ class TaskListView extends ConsumerWidget {
   final String allDoneText;
 
   @override
-  Widget build(BuildContext context, WidgetRef ref) {
+  ConsumerState<TaskListView> createState() => _TaskListViewState();
+}
+
+class _TaskListViewState extends ConsumerState<TaskListView>
+    with TickerProviderStateMixin {
+  /// 勾上之后的停顿 + 下沉动画的总时长。
+  ///
+  /// 前 55% 停在「已完成」的样子上（≈0.29 秒），让人看清自己勾中的是哪条；
+  /// 后面 0.55→0.75 淡出下沉、0.62→1 把高度收掉。再短就来不及看，
+  /// 再长会觉得点了没反应。
+  static const Duration _completionDuration = Duration(milliseconds: 520);
+
+  /// 正在播「勾上 → 沉下去」动画的条目：id → 原始（未完成）任务 + 控制器。
+  final Map<String, _Transition> _completions = {};
+
+  /// 正在播「取消勾选 → 浮回上面」动画的条目：id → 原始（已完成）任务 + 控制器。
+  ///
+  /// 和 [_completions] 分开存：两边的方向、渲染样子、清理时机都不一样，
+  /// 同一条任务也不可能同时处于「正在完成」和「正在恢复」。
+  final Map<String, _Transition> _restorations = {};
+
+  /// 刚由用户勾掉的条目 id。它们出现在「已完成」区时补一段淡入；
+  /// 只认自己勾的——页面打开时本来就已完成的那批不动，免得一进来满屏在动。
+  final Set<String> _justCompleted = {};
+
+  /// 刚由用户恢复的条目 id。它们回到「未完成」区时补一段淡入。
+  final Set<String> _justRestored = {};
+
+  /// 本轮构建里真正露过面的「刚恢复」条目。
+  ///
+  /// 未完成区的条目是 [SliverList] 懒构建的，只能在 itemBuilder（由
+  /// [_pendingTile] 负责）里收集；build 末尾再拿它去收敛 [_justRestored]。
+  final List<String> _renderedJustRestored = [];
+
+  @override
+  void dispose() {
+    for (final transition in [
+      ..._completions.values,
+      ..._restorations.values
+    ]) {
+      transition.controller.dispose();
+    }
+    _completions.clear();
+    _restorations.clear();
+    super.dispose();
+  }
+
+  /// 勾选一条待办：先播动画，动画结束再写库。
+  ///
+  /// 这里刻意不用控制器「播完」的回调去写库：那 0.5 秒里如果页面被切走、
+  /// 列表被销毁，控制器会被回收、回调不会执行，用户那一下点击就丢了。
+  /// `Future.delayed` 不依赖 widget 活着，点击一定生效。
+  void _complete(Task task) {
+    if (_completions.containsKey(task.id)) return;
+    final repository = ref.read(taskRepositoryProvider);
+    final controller = AnimationController(
+      vsync: this,
+      duration: _completionDuration,
+    );
+    _completions[task.id] = _Transition(task: task, controller: controller);
+    _justCompleted.add(task.id);
+    // 先让这一条换上「已完成」的渲染，再开始播。
+    setState(() {});
+    unawaited(controller.forward());
+    unawaited(
+      Future<void>.delayed(
+        _completionDuration,
+        () => repository.toggle(task),
+      ),
+    );
+  }
+
+  /// 取消勾选：把一条已完成的待办放回未完成区。
+  ///
+  /// 和 [_complete] 正好相反，所以动画也反着来：先原地变回没做完的样子
+  /// （勾选框空掉、划线撤掉、颜色回来），再向上浮走、淡出、收掉高度，
+  /// 动画结束才写库；它随后会以淡入的方式回到上面的未完成区。
+  ///
+  /// 不做「从列表底部一路飞回顶部」的位移动画：那得跨过中间所有任务，
+  /// 顶部还可能不在视口里，看着比现在更乱。
+  void _restore(Task task) {
+    if (_restorations.containsKey(task.id)) return;
+    final repository = ref.read(taskRepositoryProvider);
+    final controller = AnimationController(
+      vsync: this,
+      duration: _completionDuration,
+    );
+    _restorations[task.id] = _Transition(task: task, controller: controller);
+    _justRestored.add(task.id);
+    setState(() {});
+    unawaited(controller.forward());
+    unawaited(
+      Future<void>.delayed(
+        _completionDuration,
+        // 写库之后还要等数据流把这条推回未完成区，入场淡入也才播得完；
+        // 提前撤掉「刚恢复」标记会让那段入场动画被结构替换掐断。
+        () async {
+          await repository.toggle(task);
+          await Future<void>.delayed(const Duration(milliseconds: 400));
+          if (!mounted) return;
+          setState(() => _justRestored.remove(task.id));
+        },
+      ),
+    );
+  }
+
+  void _delete(Task task) {
+    unawaited(ref.read(taskRepositoryProvider).softDelete(task.id));
+  }
+
+  /// 数据库的流把状态推回来之后，回收对应的动画控制器。
+  ///
+  /// 不在这里 setState：条目已经离开原来那一段了，
+  /// 下次构建自然少它，没必要再触发一轮重建。
+  void _pruneTransitions() {
+    if (_completions.isEmpty && _restorations.isEmpty) return;
+    final byId = {for (final task in widget.tasks) task.id: task};
+    // 查不到的也算结束（切了日期、在别处被删）：控制器不必留着。
+    final finished = <String>[
+      for (final entry in _completions.entries)
+        if (byId[entry.key]?.done ?? true) entry.key,
+      for (final entry in _restorations.entries)
+        if (!(byId[entry.key]?.done ?? false)) entry.key,
+    ];
+    if (finished.isEmpty) return;
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      for (final id in finished) {
+        _completions.remove(id)?.controller.dispose();
+        _restorations.remove(id)?.controller.dispose();
+      }
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final tasks = widget.tasks;
     if (tasks.isEmpty) {
-      return EmptyTasks(title: emptyTitle, hint: emptyHint);
+      return EmptyTasks(title: widget.emptyTitle, hint: widget.emptyHint);
     }
 
     // 先整体排一次序，再按完成状态拆成两段：未完成在前，已完成沉底。
-    final sorted = sortedTasks(tasks, sortMode);
+    final sorted = sortedTasks(tasks, widget.sortMode);
     final pending = <Task>[
       for (final task in sorted)
         if (!task.done) task,
@@ -63,95 +206,154 @@ class TaskListView extends ConsumerWidget {
         if (task.done) task,
     ];
     // 时间排序没有可拖的「组」：同日先后由加入时间决定。
-    final canReorder = allowReorder && sortMode != TaskSortMode.dueDate;
-
-    final repository = ref.read(taskRepositoryProvider);
+    final canReorder =
+        widget.allowReorder && widget.sortMode != TaskSortMode.dueDate;
     final wide = MediaQuery.sizeOf(context).width >= 900;
 
-    // 已完成里可能有刚勾掉的那条，会跨过「未完成」区域掉到后面：
-    // 用 AnimatedList 做一次插入动画，让人知道它去哪儿了，而不是凭空消失。
-    return CustomScrollView(
-      slivers: [
-        if (pending.isEmpty)
-          SliverToBoxAdapter(
-            child: Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
-              child: Text(allDoneText),
-            ),
-          )
-        else if (sortMode == TaskSortMode.priority)
-          ..._prioritySlivers(pending, repository, canReorder, wide)
-        else
-          SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            sliver: canReorder
-                ? SliverReorderableList(
-                    itemCount: pending.length,
-                    onReorderItem: (oldIndex, newIndex) {
-                      final ids = pending.map((t) => t.id).toList();
-                      final moved = ids.removeAt(oldIndex);
-                      ids.insert(newIndex, moved);
-                      repository.reorder(ids);
-                    },
-                    itemBuilder: (context, index) {
-                      final task = pending[index];
-                      return ReorderableDelayedDragStartListener(
-                        key: ValueKey(task.id),
-                        index: index,
-                        child: TaskTile(
-                          task: task,
-                          showDragHandle: wide,
-                          dragIndex: index,
-                          onToggle: () => repository.toggle(task),
-                          onTap: () => openTaskEditor(context, task),
-                          onDelete: () => repository.softDelete(task.id),
-                        ),
-                      );
-                    },
-                  )
-                : SliverList.builder(
-                    itemCount: pending.length,
-                    itemBuilder: (context, index) => TaskTile(
-                      key: ValueKey(pending[index].id),
-                      task: pending[index],
-                      onToggle: () => repository.toggle(pending[index]),
-                      onTap: () => openTaskEditor(context, pending[index]),
-                      onDelete: () => repository.softDelete(pending[index].id),
-                    ),
-                  ),
+    _pruneTransitions();
+
+    // 本轮真正露过面的「刚完成 / 刚恢复」条目：等这一帧画完就把它们从集合里
+    // 划掉，下次重建时入场动画收到 animate: false，但 key 没变、State 还在，
+    // 正在播的入场动画不会被掐断。
+    final renderedJustCompleted = <String>[];
+    _renderedJustRestored.clear();
+
+    final slivers = <Widget>[
+      if (pending.isEmpty)
+        SliverToBoxAdapter(
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 24),
+            child: Text(widget.allDoneText),
           ),
-        if (done.isNotEmpty) ...[
-          // 紧急程度下上面是 高 / 中 / 低 三个分组，已完成的再直接堆在后面
-          // 会像是「低优先级」组里的一部分，所以单独标一条分隔。
-          if (sortMode == TaskSortMode.priority && pending.isNotEmpty)
-            const SliverToBoxAdapter(child: _DoneHeader()),
-          SliverPadding(
-            padding: const EdgeInsets.symmetric(horizontal: 16),
-            sliver: SliverAnimatedList(
-              key: ValueKey('done_${done.map((t) => t.id).join('|')}'),
-              initialItemCount: done.length,
-              itemBuilder: (context, index, animation) {
-                final task = done[index];
-                return SizeTransition(
-                  sizeFactor: animation,
-                  child: FadeTransition(
-                    opacity: animation,
-                    child: TaskTile(
-                      key: ValueKey('done_${task.id}'),
-                      task: task,
-                      onToggle: () => repository.toggle(task),
-                      onTap: () => openTaskEditor(context, task),
-                      onDelete: () => repository.softDelete(task.id),
-                    ),
+        )
+      else if (widget.sortMode == TaskSortMode.priority)
+        ..._prioritySlivers(pending, canReorder, wide)
+      else
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: canReorder
+              ? SliverReorderableList(
+                  itemCount: pending.length,
+                  onReorderItem: (oldIndex, newIndex) {
+                    final ids = pending.map((t) => t.id).toList();
+                    final moved = ids.removeAt(oldIndex);
+                    ids.insert(newIndex, moved);
+                    unawaited(ref.read(taskRepositoryProvider).reorder(ids));
+                  },
+                  itemBuilder: (context, index) => _pendingTile(
+                    pending[index],
+                    index: index,
+                    draggable: true,
+                    wide: wide,
                   ),
+                )
+              : SliverList.builder(
+                  itemCount: pending.length,
+                  itemBuilder: (context, index) => _pendingTile(
+                    pending[index],
+                    index: index,
+                    draggable: false,
+                    wide: false,
+                  ),
+                ),
+        ),
+      if (done.isNotEmpty) ...[
+        // 紧急程度下上面是 高 / 中 / 低 三个分组，已完成的再直接堆在后面
+        // 会像是「低优先级」组里的一部分，所以单独标一条分隔。
+        if (widget.sortMode == TaskSortMode.priority && pending.isNotEmpty)
+          const SliverToBoxAdapter(child: _DoneHeader()),
+        SliverPadding(
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverList.builder(
+            itemCount: done.length,
+            itemBuilder: (context, index) {
+              final task = done[index];
+              final restoring = _restorations[task.id];
+              if (restoring != null) {
+                // 正在变回未完成：先原地换回没做完的样子，再向上浮走。
+                return _TransitionTaskTile(
+                  key: ValueKey('done_${task.id}'),
+                  transition: restoring,
+                  reversing: true,
                 );
-              },
-            ),
+              }
+              final fresh = _justCompleted.contains(task.id);
+              if (fresh) renderedJustCompleted.add(task.id);
+              return _FadeSlideIn(
+                // key 只用任务 id：收敛「刚完成」标记时结构不变，
+                // 入场动画的 State 才不会被重建掐断。
+                key: ValueKey('done_${task.id}'),
+                animate: fresh,
+                child: TaskTile(
+                  task: task,
+                  onToggle: () => _restore(task),
+                  onTap: () => openTaskEditor(context, task),
+                  onDelete: () => _delete(task),
+                ),
+              );
+            },
           ),
-        ],
-        // 底部留出 FAB 的高度：滚到最底时最后一条不会被圆形按钮压住。
-        const SliverToBoxAdapter(child: SizedBox(height: 96)),
+        ),
       ],
+      // 底部留出 FAB 的高度：滚到最底时最后一条不会被圆形按钮压住。
+      const SliverToBoxAdapter(child: SizedBox(height: 96)),
+    ];
+
+    if (_justCompleted.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || renderedJustCompleted.isEmpty) return;
+        setState(() => _justCompleted.removeAll(renderedJustCompleted));
+      });
+    }
+    if (_justRestored.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || _renderedJustRestored.isEmpty) return;
+        setState(() => _justRestored.removeAll(_renderedJustRestored));
+      });
+    }
+
+    return CustomScrollView(slivers: slivers);
+  }
+
+  /// 未完成区的一条。正在播完成动画的那条换成 [_TransitionTaskTile]，
+  /// 并且**不再挂拖拽监听**——那 0.5 秒里它的高度一直在变，
+  /// 拖起来位置会飘。
+  Widget _pendingTile(
+    Task task, {
+    required int index,
+    required bool draggable,
+    required bool wide,
+  }) {
+    final completion = _completions[task.id];
+    if (completion != null) {
+      return _TransitionTaskTile(
+        key: ValueKey(task.id),
+        transition: completion,
+      );
+    }
+
+    final fresh = _justRestored.contains(task.id);
+    if (fresh) _renderedJustRestored.add(task.id);
+
+    // 每条都套一层 _FadeSlideIn：从「已完成」区放回来的时候靠它淡入。
+    // 结构固定不变，收敛「刚恢复」标记时才不会把入场动画重建掐断。
+    final tile = _FadeSlideIn(
+      key: draggable ? null : ValueKey(task.id),
+      animate: fresh,
+      child: TaskTile(
+        task: task,
+        showDragHandle: draggable && wide,
+        dragIndex: draggable ? index : null,
+        onToggle: () => _complete(task),
+        onTap: () => openTaskEditor(context, task),
+        onDelete: () => _delete(task),
+      ),
+    );
+    if (!draggable) return tile;
+    return ReorderableDelayedDragStartListener(
+      key: ValueKey(task.id),
+      index: index,
+      child: tile,
     );
   }
 
@@ -161,7 +363,6 @@ class TaskListView extends ConsumerWidget {
   /// 只认识自己那一段，跨组拖会被弹回原处，不需要自己写越界判断。
   List<Widget> _prioritySlivers(
     List<Task> pending,
-    TaskRepository repository,
     bool canReorder,
     bool wide,
   ) {
@@ -196,35 +397,27 @@ class TaskListView extends ConsumerWidget {
                     final ids = [for (final task in items) task.id];
                     final moved = ids.removeAt(oldIndex);
                     ids.insert(newIndex, moved);
-                    repository.reorderPriorityGroup(
-                      priority: level,
-                      orderedIds: ids,
+                    unawaited(
+                      ref.read(taskRepositoryProvider).reorderPriorityGroup(
+                            priority: level,
+                            orderedIds: ids,
+                          ),
                     );
                   },
-                  itemBuilder: (context, index) {
-                    final task = items[index];
-                    return ReorderableDelayedDragStartListener(
-                      key: ValueKey(task.id),
-                      index: index,
-                      child: TaskTile(
-                        task: task,
-                        showDragHandle: wide,
-                        dragIndex: index,
-                        onToggle: () => repository.toggle(task),
-                        onTap: () => openTaskEditor(context, task),
-                        onDelete: () => repository.softDelete(task.id),
-                      ),
-                    );
-                  },
+                  itemBuilder: (context, index) => _pendingTile(
+                    items[index],
+                    index: index,
+                    draggable: true,
+                    wide: wide,
+                  ),
                 )
               : SliverList.builder(
                   itemCount: items.length,
-                  itemBuilder: (context, index) => TaskTile(
-                    key: ValueKey(items[index].id),
-                    task: items[index],
-                    onToggle: () => repository.toggle(items[index]),
-                    onTap: () => openTaskEditor(context, items[index]),
-                    onDelete: () => repository.softDelete(items[index].id),
+                  itemBuilder: (context, index) => _pendingTile(
+                    items[index],
+                    index: index,
+                    draggable: false,
+                    wide: false,
                   ),
                 ),
         ),
@@ -232,6 +425,145 @@ class TaskListView extends ConsumerWidget {
     }
     return slivers;
   }
+}
+
+/// 一条正在过渡的待办：完成时「勾上 → 沉下去」，恢复时「取消勾选 → 向上浮走」。
+///
+/// 两个方向共用同一条时间轴（[_TaskListViewState._completionDuration] 为总长 520ms）：
+/// * 0 → 0.55（≈0.29 秒）：原地停在新的样子上（完成时勾上、划掉、变灰；
+///   恢复时勾掉、划线撤掉、颜色回来），让人看清自己点中了哪条；
+/// * 0.55 → 0.75：淡出，同时沿 [reversing] 给的方向挪 18dp，
+/// * 0.62 → 1：高度收掉，把位置让给相邻那条。
+///
+/// 淡出比收高度早一步，是为了不让人看见「卡片缩到一半、文字被切掉半截」：
+/// 等高度明显变小时内容已经看不见了，剩下的只是空间平滑地合上。
+class _TransitionTaskTile extends StatelessWidget {
+  const _TransitionTaskTile({
+    super.key,
+    required this.transition,
+    this.reversing = false,
+  });
+
+  final _Transition transition;
+
+  /// true 表示正在从「已完成」变回「未完成」：渲染成未完成的样子，并且向上浮走。
+  final bool reversing;
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: transition.controller,
+      builder: (context, _) {
+        final t = transition.controller.value;
+        final fade = Curves.easeOut.transform(
+          ((t - 0.55) / 0.20).clamp(0.0, 1.0),
+        );
+        final shrink = Curves.easeInOutCubic.transform(
+          ((t - 0.62) / 0.38).clamp(0.0, 1.0),
+        );
+        // 顶边固定、底边向上收：这条「走掉」时，上面那条不会被一起拽动。
+        //
+        // 用 Align(heightFactor) + ClipRect（也就是 SizeTransition 内部
+        // 做的事），免得为了一个立刻可算出来的比例再造一个 Animation。
+        return ClipRect(
+          child: Align(
+            alignment: Alignment.topCenter,
+            heightFactor: 1 - shrink,
+            child: Opacity(
+              opacity: 1 - fade,
+              child: Transform.translate(
+                // 完成往下沉、恢复往上浮：方向跟它要去的地方一致。
+                offset: Offset(0, (reversing ? -1 : 1) * 18 * fade),
+                child: TaskTile(
+                  // 直接借用目标状态的渲染（已完成 / 未完成）；列表数据要等
+                  // 动画播完才改，所以这里拿 task 的副本，不动原对象。
+                  task: transition.task.copyWith(done: !reversing),
+                  // 正在消失的条目不再响应点击：勾选框留作显示，点开编辑也没意义。
+                  onToggle: () {},
+                  onTap: () {},
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+/// 入场：淡入，并从上方一点落到位置上。
+///
+/// 两处会用到：用户勾掉的条目落进「已完成」区、用户恢复的条目回到
+/// 「未完成」区。页面打开时本来就在列表里的条目不播（[animate] 为 false，
+/// 直接停在终点），免得一进页面满屏都在动。
+class _FadeSlideIn extends StatefulWidget {
+  const _FadeSlideIn({
+    super.key,
+    required this.animate,
+    required this.child,
+  });
+
+  final bool animate;
+  final Widget child;
+
+  @override
+  State<_FadeSlideIn> createState() => _FadeSlideInState();
+}
+
+class _FadeSlideInState extends State<_FadeSlideIn>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _controller = AnimationController(
+    vsync: this,
+    duration: const Duration(milliseconds: 260),
+    // 不播的条目直接停在终点，省得整列都在 0 上等。
+    value: widget.animate ? 0 : 1,
+  );
+
+  late final Animation<double> _curve = CurvedAnimation(
+    parent: _controller,
+    curve: Curves.easeOutCubic,
+  );
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.animate) unawaited(_controller.forward());
+  }
+
+  @override
+  void dispose() {
+    _controller.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AnimatedBuilder(
+      animation: _curve,
+      builder: (context, child) {
+        final v = _curve.value;
+        return Opacity(
+          opacity: v,
+          child: Transform.translate(
+            offset: Offset(0, -8 * (1 - v)),
+            child: child,
+          ),
+        );
+      },
+      child: widget.child,
+    );
+  }
+}
+
+/// 参与过渡动画的一条记录：操作前的任务 + 驱动动画的控制器。
+///
+/// 完成方向记的是勾选之前的任务（done == false），恢复方向记的是取消勾选
+/// 之前的任务（done == true）；两边都用这份原始状态写库。
+class _Transition {
+  _Transition({required this.task, required this.controller});
+
+  final Task task;
+  final AnimationController controller;
 }
 
 /// 「已完成」分隔：只在紧急程度分组下面出现，色带用灰色，

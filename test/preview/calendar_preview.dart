@@ -1,0 +1,207 @@
+// 本地出图用，不参与 `flutter test`（文件名不以 _test.dart 结尾）。
+//
+//   flutter test test/preview/calendar_preview.dart --update-goldens
+//
+// 图出在 test/preview/goldens/ 下，用来肉眼检查月视图里的日程条、
+// 跨天「续」、以及点开的详情 / 当天安排两张弹层。
+import 'dart:io';
+
+import 'package:flutter/services.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:todo/core/theme.dart';
+import 'package:todo/data/database.dart';
+import 'package:todo/data/device_calendar_service.dart';
+import 'package:todo/features/calendar/calendar_page.dart';
+import 'package:todo/features/calendar/calendar_providers.dart';
+import 'package:todo/features/tasks/task_providers.dart';
+
+final DateTime _today = DateTime(2026, 11, 17);
+
+/// 加载 App 真实的字体（Noto Sans SC 三字重）和 Material 图标字体。
+///
+/// 测试环境默认只有 Ahem（全是方块），不加载就出不了能看的预览图。
+Future<void> _loadAppFont() async {
+  final loader = FontLoader(kAppFontFamily);
+  for (final path in [
+    'assets/fonts/NotoSansSC-Regular.ttf',
+    'assets/fonts/NotoSansSC-Medium.ttf',
+    'assets/fonts/NotoSansSC-SemiBold.ttf',
+  ]) {
+    final bytes = await File(path).readAsBytes();
+    loader.addFont(
+      Future.value(ByteData.view(Uint8List.fromList(bytes).buffer)),
+    );
+  }
+  await loader.load();
+
+  final flutterRoot = Platform.environment['FLUTTER_ROOT'];
+  if (flutterRoot == null) return;
+  final icons = File(
+    '$flutterRoot/bin/cache/artifacts/material_fonts/materialicons-regular.otf',
+  );
+  if (!icons.existsSync()) return;
+  final iconLoader = FontLoader('MaterialIcons');
+  final bytes = await icons.readAsBytes();
+  iconLoader.addFont(
+    Future.value(ByteData.view(Uint8List.fromList(bytes).buffer)),
+  );
+  await iconLoader.load();
+}
+
+Task _task(String id, String title, {DateTime? due, String notes = ''}) {
+  return Task(
+    id: id,
+    title: title,
+    notes: notes,
+    dueAt: due,
+    priority: 1,
+    done: false,
+    deleted: false,
+    sortOrder: 0,
+    createdAt: _today,
+    updatedAt: _today,
+    recurrence: '',
+  );
+}
+
+/// 11 月里铺几天的安排：跨天、全天、带地点备注的都来一条。
+List<Task> _seedTasks() => [
+      _task('t1', '整理评审问题清单', due: DateTime(2026, 11, 17)),
+      _task('t2', '回王正胜的日志问题', due: DateTime(2026, 11, 17), notes: '带复现步骤'),
+      _task('t3', '写周报', due: DateTime(2026, 11, 19)),
+    ];
+
+List<DeviceEvent> _seedEvents() => [
+      // 当天最早的一条：格子里应该显示它
+      DeviceEvent(
+        id: 'e-review',
+        title: '产品评审',
+        start: DateTime(2026, 11, 17, 9, 30),
+        end: DateTime(2026, 11, 17, 10, 30),
+        allDay: false,
+        calendarName: '工作日历',
+        location: '3 楼会议室',
+        notes: '带上上一版的埋点数据，重点对一下日活口径。',
+      ),
+      DeviceEvent(
+        id: 'e-onsite',
+        title: '出差杭州',
+        start: DateTime(2026, 11, 20),
+        end: DateTime(2026, 11, 22),
+        allDay: true,
+        calendarName: '手机',
+      ),
+      // 跨夜：16 号显示开始时间，17 号显示「续」
+      DeviceEvent(
+        id: 'e-overnight',
+        title: '通宵上线',
+        start: DateTime(2026, 11, 16, 22),
+        end: DateTime(2026, 11, 17, 2),
+        allDay: false,
+        calendarName: '工作日历',
+      ),
+      DeviceEvent(
+        id: 'e-standup',
+        title: '团队站会',
+        start: DateTime(2026, 11, 17, 10),
+        end: DateTime(2026, 11, 17, 10, 20),
+        allDay: false,
+        calendarName: '工作日历',
+      ),
+      DeviceEvent(
+        id: 'e-client',
+        title: '客户拜访',
+        start: DateTime(2026, 11, 19, 14),
+        end: DateTime(2026, 11, 19, 15),
+        allDay: false,
+        calendarName: '工作日历',
+        location: '客户现场',
+      ),
+    ];
+
+void main() {
+  setUpAll(() async {
+    await _loadAppFont();
+  });
+
+  Widget wrap(ProviderContainer container, {required bool dark}) {
+    return UncontrolledProviderScope(
+      container: container,
+      child: MaterialApp(
+        debugShowCheckedModeBanner: false,
+        theme: AppTheme.light(),
+        darkTheme: AppTheme.dark(),
+        themeMode: dark ? ThemeMode.dark : ThemeMode.light,
+        localizationsDelegates: GlobalMaterialLocalizations.delegates,
+        supportedLocales: const [Locale('zh', 'CN')],
+        locale: const Locale('zh', 'CN'),
+        home: const CalendarPage(),
+      ),
+    );
+  }
+
+  ProviderContainer makeContainer() {
+    final tasks = _seedTasks();
+    final events = _seedEvents();
+    return ProviderContainer(
+      overrides: [
+        todayProvider.overrideWith((ref) => _today),
+        monthTasksProvider.overrideWith((ref, month) => Stream.value(tasks)),
+        monthDeviceEventsProvider.overrideWith(
+          (ref, month) => Future.value(
+            DeviceEventsResult(events: events, calendarCount: 2),
+          ),
+        ),
+      ],
+    );
+  }
+
+  Future<void> pumpPreview(WidgetTester tester, ProviderContainer container,
+      {required bool dark}) async {
+    // 真机比例：393x852dp
+    tester.view.physicalSize = const Size(393 * 3, 852 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+    await tester.pumpWidget(wrap(container, dark: dark));
+    await tester.pumpAndSettle();
+  }
+
+  Future<void> captureGolden(WidgetTester tester, String name) async {
+    await expectLater(
+      find.byType(MaterialApp),
+      matchesGoldenFile('goldens/$name.png'),
+    );
+  }
+
+  testWidgets('preview: 月视图', (tester) async {
+    final container = makeContainer();
+    addTearDown(container.dispose);
+    await pumpPreview(tester, container, dark: false);
+    await captureGolden(tester, 'calendar_events_month');
+  });
+
+  testWidgets('preview: 日程详情', (tester) async {
+    final container = makeContainer();
+    addTearDown(container.dispose);
+    await pumpPreview(tester, container, dark: false);
+
+    await tester.tap(find.text('产品评审'));
+    await tester.pumpAndSettle();
+    await captureGolden(tester, 'calendar_event_detail');
+  });
+
+  testWidgets('preview: 当天安排', (tester) async {
+    final container = makeContainer();
+    addTearDown(container.dispose);
+    await pumpPreview(tester, container, dark: false);
+
+    // 11/17 有 2 条待办 + 3 条日程，格子里只放得下「待办 + 最早一条日程」，
+    // 剩下 2 条折成「+2」
+    await tester.tap(find.text('+2'));
+    await tester.pumpAndSettle();
+    await captureGolden(tester, 'calendar_day_agenda');
+  });
+}

@@ -135,14 +135,32 @@ class TaskTile extends StatelessWidget {
                         style: IconButton.styleFrom(
                           tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                         ),
-                        icon: Icon(
-                          done
-                              ? Icons.check_circle
-                              : Icons.radio_button_unchecked,
-                          color: done
-                              ? theme.colorScheme.onSurfaceVariant
-                                  .withValues(alpha: 0.55)
-                              : theme.colorScheme.outline,
+                        // 勾选状态用 AnimatedSwitcher 过渡：空心圆换成实心勾时
+                        // 轻轻「弹」一下（放大淡入 + 缩小淡出），点完立刻有反馈。
+                        // 首页勾掉一条时，条目本身还会播一段下沉动画（见
+                        // TaskListView），先有这一下，才知道自己点中了。
+                        icon: AnimatedSwitcher(
+                          duration: const Duration(milliseconds: 180),
+                          switchInCurve: Curves.easeOutBack,
+                          switchOutCurve: Curves.easeIn,
+                          transitionBuilder: (child, animation) =>
+                              ScaleTransition(
+                            scale: animation,
+                            child: FadeTransition(
+                              opacity: animation,
+                              child: child,
+                            ),
+                          ),
+                          child: Icon(
+                            done
+                                ? Icons.check_circle
+                                : Icons.radio_button_unchecked,
+                            key: ValueKey<bool>(done),
+                            color: done
+                                ? theme.colorScheme.onSurfaceVariant
+                                    .withValues(alpha: 0.55)
+                                : theme.colorScheme.outline,
+                          ),
                         ),
                       ),
                       Expanded(
@@ -480,8 +498,12 @@ class EmptyTasks extends StatelessWidget {
 }
 
 /// 打开任务编辑面板：窄屏用底部弹层，宽屏用对话框。
+///
+/// 和新建面板（[showQuickAddSheet]）一样，打开时不自动聚焦标题：
+/// 输入法不会自己顶上来，点一下标题才开始打字。
 Future<void> openTaskEditor(BuildContext context, Task task) async {
   final wide = MediaQuery.sizeOf(context).width >= 900;
+  final panel = TaskEditorPanel(task: task);
   if (wide) {
     await showDialog<void>(
       context: context,
@@ -489,7 +511,7 @@ Future<void> openTaskEditor(BuildContext context, Task task) async {
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(20)),
         child: ConstrainedBox(
           constraints: const BoxConstraints(maxWidth: 460),
-          child: TaskEditorPanel(task: task),
+          child: panel,
         ),
       ),
     );
@@ -499,11 +521,11 @@ Future<void> openTaskEditor(BuildContext context, Task task) async {
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (_) => Padding(
+    builder: (sheetContext) => Padding(
       padding: EdgeInsets.only(
-        bottom: MediaQuery.viewInsetsOf(context).bottom,
+        bottom: MediaQuery.viewInsetsOf(sheetContext).bottom,
       ),
-      child: TaskEditorPanel(task: task),
+      child: SingleChildScrollView(child: panel),
     ),
   );
 }

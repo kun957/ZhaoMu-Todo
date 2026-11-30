@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.15.3';
+const String kAppVersion = '0.15.8';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 23;
+const int kAppBuild = 28;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,98 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.15.8',
+    date: '2026-11-24',
+    title: '日程点得开了',
+    summary: '从系统日历读进来的日程不再只是格子里的一行小字：点一下能看到完整时间、所属日历、地点和备注；跨夜的日程在第二天也能看到。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '点日历格子里的系统日程会弹出详情：完整起止时间、所属日历、地点、备注都能看到；只读，不会改到系统日历',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '跨天日程（比如 22:00 到次日 02:00）现在开始日和次日都会显示，次日标「续」，以前只在开始那天出现',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '格子里被折叠的「+N」点得开了：弹出当天的完整安排，被折叠的待办和日程都在里面，点其中一条日程还能继续看详情',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '本月概览里的「系统日程 N 条」不再把一条跨天日程重复计算',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.15.7',
+    date: '2026-11-24',
+    title: '编辑时也不再自己弹键盘',
+    summary: '点开已有待办时输入法不再自己冒出来，点一下输入框才开始打字。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '点开一条已有待办查看或修改时，不再自动弹出输入法：可以先看备注、改日期、调优先级和重复，想改标题时点一下输入框才弹',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '新建和编辑面板现在一致：都是点了输入框才弹输入法，面板不会被键盘挡住半屏',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.15.6',
+    date: '2026-11-23',
+    title: '新建时一次填完',
+    summary: '右下角「+」弹出的面板改成完整表单，备注、重复、优先级当场就能填；也不再有输入法自己弹出来。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '新建面板里直接能写备注、选日期、选重复和优先级，填好点「添加」一次建完，不用先建一条再点进去补',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '面板打开时不再自动弹出输入法：点一下标题输入框才弹，想先选日期或优先级也不会被键盘挡住',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '标题还空着时「添加」按钮是灰的，不会点了没反应；想快一点的话，打完标题直接回车也能添加',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.15.5',
+    date: '2026-11-22',
+    title: '恢复也不再瞬间跳走',
+    summary: '把已完成的待办放回未完成时，先变回没做完的样子，再向上浮走。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '把已完成的待办取消勾选时，不再一点就瞬间跳回上面的列表：先原地变回没做完的样子（勾选框空掉、划线撤掉、颜色回来）停一下，再往上浮、淡出，把位置让出来',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '浮走之后回到未完成区时会淡入，能看清它回到了上面',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.15.4',
+    date: '2026-11-22',
+    title: '勾完不再凭空消失',
+    summary: '勾掉一条待办时，先看见它被勾上，再看着它沉到列表底部。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '在首页、收件箱勾掉一条待办，不再一按下就瞬间消失：先原地显示成已完成的样子（勾选、划掉、变灰）停一下，再往下沉、淡出，把位置让给下面那条',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '沉下去之后落到底部的「已完成」区时会淡入，能看清它去哪儿了',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.15.3',
     date: '2026-11-21',

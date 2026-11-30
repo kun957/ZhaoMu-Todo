@@ -12,6 +12,7 @@ import '../../data/database.dart';
 import '../../data/device_calendar_service.dart';
 import '../tasks/bulk_move_page.dart';
 import '../tasks/task_providers.dart';
+import 'calendar_event_sheet.dart';
 import 'calendar_providers.dart';
 
 /// 日程概览：一个月一张网格，左右滑动翻月。
@@ -228,11 +229,13 @@ class _MonthPage extends ConsumerWidget {
       byDay.putIfAbsent(startOfDay(due), () => <Task>[]).add(task);
     }
 
+    // 跨天日程在它覆盖的每一天都放一份：22:00 → 次日 02:00 的会，
+    // 不能只在开始那天闪一下，第二天也得看得到。
     final eventsByDay = <DateTime, List<DeviceEvent>>{};
     for (final event in deviceEvents) {
-      eventsByDay
-          .putIfAbsent(startOfDay(event.start), () => <DeviceEvent>[])
-          .add(event);
+      for (final day in event.coveringDays) {
+        eventsByDay.putIfAbsent(day, () => <DeviceEvent>[]).add(event);
+      }
     }
 
     final days = monthGrid(month);
@@ -657,13 +660,14 @@ class _MonthStats {
       }
     }
 
-    // 日历日程：只统计本月
-    var eventCount = 0;
+    // 日历日程：只统计本月。跨天日程在两天各有一份，
+    // 按 id 去重，否则一条两天的事件会被算成两条
+    final eventIds = <String>{};
     final eventDaySet = <DateTime>{};
     for (final entry in eventsByDay.entries) {
       if (!inMonth(entry.key)) continue;
       if (entry.value.isEmpty) continue;
-      eventCount += entry.value.length;
+      eventIds.addAll(entry.value.map((event) => event.id));
       eventDaySet.add(entry.key);
     }
 
@@ -671,7 +675,7 @@ class _MonthStats {
       activeDays: activeDays,
       busiestDay: busiestDay,
       busiestCount: busiestCount,
-      eventCount: eventCount,
+      eventCount: eventIds.length,
       eventDays: eventDaySet.length,
       remainingAfterToday: remainingAfterToday,
       upcomingDay: upcomingDay,
@@ -970,6 +974,19 @@ class _DayCell extends StatelessWidget {
   final bool isSelected;
   final VoidCallback onTap;
 
+  /// 点「+N」：弹出当天完整安排；在里面点某条日程，再接着弹它的详情。
+  Future<void> _openAgenda(BuildContext context) async {
+    final picked = await showDayAgenda(
+      context,
+      day: day,
+      tasks: tasks,
+      events: events,
+    );
+    if (picked != null && context.mounted) {
+      await showDeviceEventDetail(context, picked);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
@@ -1006,18 +1023,22 @@ class _DayCell extends StatelessWidget {
     }
 
     // 高度不够时逐条减少标题，直到「标题 + 日程 + +N」都放得下
+    var hiddenCount = 0;
     while (visibleCount > 0) {
-      final hiddenNow =
-          tasks.length - visibleCount + (showEvent ? 0 : events.length);
-      final need =
-          visibleCount * 15 + (showEvent ? 15 : 0) + (hiddenNow > 0 ? 9 : 0);
+      // 日程也参与「+N」：只显示了一条时，其余的必须让人知道还有多少，
+      // 否则同一天 3 条日程只会露出 1 条，剩下 2 条不声不响地消失
+      hiddenCount =
+          tasks.length - visibleCount + (events.length - (showEvent ? 1 : 0));
+      final need = visibleCount * 15 +
+          (showEvent ? 15 : 0) +
+          (hiddenCount > 0 ? 9 : 0);
       if (need <= bodyHeight) break;
       visibleCount -= 1;
     }
 
     final visibleTasks = tasks.take(visibleCount).toList();
-    final hiddenCount =
-        tasks.length - visibleCount + (showEvent ? 0 : events.length);
+    hiddenCount =
+        tasks.length - visibleCount + (events.length - (showEvent ? 1 : 0));
     final hasMore = hiddenCount > 0;
 
     // 法定节假日：放假日角标「休」（红），调休上班日角标「班」（灰蓝）
@@ -1157,20 +1178,34 @@ class _DayCell extends StatelessWidget {
                                     bottom: 2, left: 1, right: 1),
                                 child: _TaskLine(task: task),
                               ),
-                            if (showEvent) _EventLine(event: events.first),
+                            if (showEvent)
+                              _EventLine(
+                                event: events.first,
+                                day: day,
+                                onTap: () => showDeviceEventDetail(
+                                  context,
+                                  events.first,
+                                ),
+                              ),
                             if (hasMore)
-                              SizedBox(
-                                height: 9,
-                                child: Align(
-                                  alignment: Alignment.centerLeft,
-                                  child: Text(
-                                    '+$hiddenCount',
-                                    style: TextStyle(
-                                      fontSize: 8,
-                                      height: 1,
-                                      fontWeight: FontWeight.w600,
-                                      color: scheme.onSurfaceVariant
-                                          .withValues(alpha: 0.8),
+                              // 「+N」以前点了没反应，被折叠的内容等于不存在；
+                              // 现在点开是当天完整安排（待办 + 日程都在里面）
+                              GestureDetector(
+                                behavior: HitTestBehavior.opaque,
+                                onTap: () => _openAgenda(context),
+                                child: SizedBox(
+                                  height: 9,
+                                  child: Align(
+                                    alignment: Alignment.centerLeft,
+                                    child: Text(
+                                      '+$hiddenCount',
+                                      style: TextStyle(
+                                        fontSize: 8,
+                                        height: 1,
+                                        fontWeight: FontWeight.w600,
+                                        color: scheme.onSurfaceVariant
+                                            .withValues(alpha: 0.8),
+                                      ),
                                     ),
                                   ),
                                 ),
@@ -1254,42 +1289,78 @@ class _EventDot extends StatelessWidget {
 }
 
 /// 格子里的系统日程：白底 + 左侧色条，和待办条区分开。
+///
+/// 点一下弹详情。跨天日程在延续的那一天不再重复开始时间，标「续」，
+/// 免得 22:00 的会第二天还写着 22:00。
 class _EventLine extends StatelessWidget {
-  const _EventLine({required this.event});
+  const _EventLine({
+    required this.event,
+    required this.day,
+    required this.onTap,
+  });
 
   final DeviceEvent event;
+
+  /// 这一格对应的日期，用来判断是不是跨天日程的第二天。
+  final DateTime day;
+
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final time = event.allDay
-        ? '全天'
-        : '${event.start.hour.toString().padLeft(2, '0')}:'
-            '${event.start.minute.toString().padLeft(2, '0')}';
-    return Container(
-      height: 13,
-      margin: const EdgeInsets.only(bottom: 2, left: 1, right: 1),
-      padding: const EdgeInsets.only(left: 3, right: 3),
-      decoration: BoxDecoration(
-        color: scheme.tertiary.withValues(alpha: 0.10),
-        border: Border(
-          left: BorderSide(
-            color: scheme.tertiary.withValues(alpha: 0.75),
-            width: 2,
+    final isContinuation = !isSameDay(event.start, day);
+    final clock =
+        '${event.start.hour.toString().padLeft(2, '0')}:'
+        '${event.start.minute.toString().padLeft(2, '0')}';
+    // 格子只有约 50dp：时间放进来就把标题挤没了，所以只留标题，
+    // 时间/全天的完整信息放 tooltip（桌面悬停、手机长按）和详情弹层。
+    // 「续」是语义标记必须留；「全天」不加前缀——它太占地方，
+    // 会让标题只剩省略号，改用更粗的字重区分，详细信息看 tooltip。
+    final label = isContinuation ? '续 ${event.title}' : event.title;
+    final tooltip = event.allDay
+        ? '全天 · ${event.title}'
+        : isContinuation
+            ? '续 · $clock 开始 · ${event.title}'
+            : '$clock · ${event.title}';
+    return Material(
+      color: Colors.transparent,
+      child: InkWell(
+        onTap: onTap,
+        borderRadius: BorderRadius.circular(3),
+        child: Container(
+          height: 13,
+          margin: const EdgeInsets.only(bottom: 2, left: 1, right: 1),
+          // 右边只留 2dp：选中格子的 1.2dp 描边会再吃掉一点宽度，
+          // 4 个汉字的标题正好卡在边界上
+          padding: const EdgeInsets.only(left: 3, right: 2),
+          decoration: BoxDecoration(
+            color: scheme.tertiary.withValues(alpha: 0.10),
+            border: Border(
+              left: BorderSide(
+                color: scheme.tertiary.withValues(alpha: 0.75),
+                width: 2,
+              ),
+            ),
+            borderRadius:
+                const BorderRadius.horizontal(right: Radius.circular(3)),
           ),
-        ),
-        borderRadius: const BorderRadius.horizontal(right: Radius.circular(3)),
-      ),
-      alignment: Alignment.centerLeft,
-      child: Text(
-        '$time ${event.title}',
-        maxLines: 1,
-        overflow: TextOverflow.ellipsis,
-        style: TextStyle(
-          fontSize: 9,
-          height: 1.0,
-          fontWeight: FontWeight.w500,
-          color: scheme.onSurfaceVariant,
+          alignment: Alignment.centerLeft,
+          child: Tooltip(
+            message: tooltip,
+            waitDuration: const Duration(milliseconds: 400),
+            child: Text(
+              label,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                fontSize: 9,
+                height: 1.0,
+                fontWeight: event.allDay ? FontWeight.w600 : FontWeight.w500,
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
         ),
       ),
     );
