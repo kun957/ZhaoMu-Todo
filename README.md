@@ -12,7 +12,7 @@
 ![Dart](https://img.shields.io/badge/Dart-3.6+-0175C2?logo=dart&logoColor=white)
 ![Platform](https://img.shields.io/badge/Android%20%7C%20Windows%20%7C%20Web-verified-2E7D6B)
 ![Version](https://img.shields.io/badge/version-0.15.8-2E7D6B)
-![License](https://img.shields.io/badge/license-not%20set-lightgrey)
+![License: GPL-3.0](https://img.shields.io/badge/License-GPLv3-blue.svg)
 
 </div>
 
@@ -247,4 +247,14 @@ App 里「设置 → 更新日志」读的是 `lib/core/changelog.dart` 的 `kCh
 
 ## 许可
 
-项目尚未选择开源许可证。字体 Noto Sans SC 遵循 SIL Open Font License 1.1，可随应用分发。
+本项目以 **GNU General Public License v3.0** 发布，完整条款见 [LICENSE](LICENSE)。
+
+简单说：你可以自由地使用、修改、分发这份代码，甚至商用；但如果**分发修改后的版本（包括编译好的 App）**，就必须同样以 GPL-3.0 开放源代码，并保留原作者的版权声明。
+
+第三方资源单独授权，不受本项目许可证影响：
+
+| 资源 | 许可证 |
+|---|---|
+| 字体 Noto Sans SC | SIL Open Font License 1.1 |
+| Flutter / drift / riverpod 等依赖 | 各自原许可证（BSD-3 / MIT / Apache-2.0），均与 GPL-3.0 兼容 |
+| `third_party/` 下的修补副本 | 沿用上游许可证（MIT / BSD-3） |
