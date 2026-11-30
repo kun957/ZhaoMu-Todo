@@ -26,30 +26,99 @@
 
 当前处于 **MVP 单机阶段**，功能完整可用，云同步尚未实现。
 
-## 界面预览
+## 界面一览
+
+> 以下都是真机截图：手机端是 Android（Pixel 8，1080×2400），桌面端是 Windows。
+
+### 待办
 
 <table>
   <tr>
-    <td align="center" width="25%"><img src="docs/screenshots/home.png" width="240"><br><sub><b>首页</b>：日期条 + 一周曲线 + 工作量热力图</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/calendar.png" width="240"><br><sub><b>日程概览</b>：农历、节气、节假日与系统日程</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/focus.png" width="240"><br><sub><b>专注</b>：番茄钟与今日专注统计</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/stats.png" width="240"><br><sub><b>统计</b>：按周查看完成情况</sub></td>
+    <td align="center" width="38%"><img src="docs/screenshots/android-home.png" width="300"></td>
+    <td align="center" width="38%"><img src="docs/screenshots/android-quick-add.png" width="300"></td>
+    <td valign="top">
+      <p><b>首页</b>：顶部是一周日期条和本周已完成曲线，下面是当天的任务卡片。勾完一条会先下沉再淡出，按住可撤销恢复。</p>
+      <p><b>新建面板</b>：标题、备注、日期、重复、优先级一次填完，不用先建一条再点进去补。打开面板不会自动弹输入法。</p>
+    </td>
   </tr>
 </table>
 
-<table>
-  <tr>
-    <td align="center" width="25%"><img src="docs/screenshots/quick-add.png" width="240"><br><sub><b>新建</b>：标题、备注、日期、重复、优先级一次填完</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/calendar-detail.png" width="240"><br><sub><b>日程详情</b>：系统日历只读，可看时间地点备注</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/catch-up.png" width="240"><br><sub><b>跨天提醒</b>：昨天没做完的一键挪到今天</sub></td>
-    <td align="center" width="25%"><img src="docs/screenshots/data-view.png" width="240"><br><sub><b>数据视图</b>：按日期导出 Markdown 清单</sub></td>
-  </tr>
-</table>
+### 日历
 
 <table>
   <tr>
-    <td align="center" width="50%"><img src="docs/screenshots/home-dark.png" width="240"><br><sub><b>深色模式</b></sub></td>
-    <td align="center" width="50%"><img src="docs/screenshots/wide.png" width="520"><br><sub><b>宽屏布局</b>：宽度 ≥ 900 时自动切换，桌面端与手机同一套页面代码</sub></td>
+    <td width="300"><img src="docs/screenshots/android-calendar.png" width="280"></td>
+    <td valign="top">
+      <p>每个格子是「日期 + 农历 + 任务摘要」：初一显示月份名、闰月标「闰」，节气当天用主色强调，放假标「休」、调休上班标「班」（内置 2025–2026 年国务院安排）。</p>
+      <p>左右滑动翻月，点某一天直接跳回首页那天。手机日历里的日程会以只读色条叠加在格子里。</p>
+    </td>
+  </tr>
+</table>
+
+### 专注
+
+<table>
+  <tr>
+    <td width="300"><img src="docs/screenshots/android-focus.png" width="280"></td>
+    <td valign="top">
+      <p>番茄工作法：25 分钟专注 / 5 分钟休息，圆环进度、暂停继续、跳过。时长可以按需改，也能轻触选一条待办，把这一轮专注记到它头上。</p>
+      <p>开始专注时就把结束时刻预定进系统闹钟，切后台、锁屏也会响。底部是今天的番茄个数和累计专注分钟。</p>
+    </td>
+  </tr>
+</table>
+
+### 统计
+
+<table>
+  <tr>
+    <td width="300"><img src="docs/screenshots/android-stats.png" width="280"></td>
+    <td valign="top">
+      <p>按周回顾：本周完成数、日均完成、有完成的天数，以及七根柱子按天分布。左右箭头翻周，「回到本周」一键跳回。</p>
+      <p>数据全部从本地库聚合，不联网。</p>
+    </td>
+  </tr>
+</table>
+
+### 数据视图：写周报、月报时最顺手的一页
+
+<table>
+  <tr>
+    <td width="300"><img src="docs/screenshots/android-data-view.png" width="280"></td>
+    <td valign="top">
+      <p>按日期范围（今天 / 本周 / 本月 / 全部 / 自选）把待办和专注记录渲染成一份可读清单：先是一张汇总表（未完成、已完成、收集箱、逾期、番茄数、专注时长），再按日期分组列出每一条任务。</p>
+      <p>写周报、月报时直接从这里复制，或者导出 Markdown 存成 <code>.md</code>；也可以切到「原文」看纯 Markdown 源码。</p>
+    </td>
+  </tr>
+</table>
+
+### 跨天遗留提醒
+
+<table>
+  <tr>
+    <td width="300"><img src="docs/screenshots/android-catch-up.png" width="280"></td>
+    <td valign="top">
+      <p>新的一天第一次打开首页，会问一句「昨天有 N 条待办尚未完成」：可以一键全部移到今天，也可以逐条勾选。每天只问一次，设置里能关掉。</p>
+    </td>
+  </tr>
+</table>
+
+### 深色模式
+
+<table>
+  <tr>
+    <td width="300"><img src="docs/screenshots/android-dark.png" width="280"></td>
+    <td valign="top">
+      <p>跟随系统深浅色。配色不是简单反色：卡片仍靠色差分层次，品牌墨绿在深色下提亮到可读的档位，已完成条目整块降饱和度。</p>
+    </td>
+  </tr>
+</table>
+
+### 桌面端（Windows）
+
+<table>
+  <tr>
+    <td align="center"><img src="docs/screenshots/windows-home.png" width="900"><br>
+    <sub>窗口宽度 ≥ 900 时自动切成「左侧导航栏 + 右侧内容」，和手机端是同一套页面代码；另外还有托盘、关闭收进托盘、<kbd>Ctrl</kbd>+<kbd>Shift</kbd>+<kbd>Space</kbd> 全局呼出和开机自启</sub></td>
   </tr>
 </table>
 
