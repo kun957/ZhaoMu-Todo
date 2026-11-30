@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.16.0';
+const String kAppVersion = '0.16.2';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 30;
+const int kAppBuild = 32;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -70,6 +70,46 @@ class ChangelogEntry {
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
   ChangelogEntry(
+    version: '0.16.2',
+    date: '2026-11-30',
+    title: '笔记插图能直接拍照了',
+    summary: '以前只能从相册里挑图，现在点「插入图片」会先问一句：拍照，还是从相册选。桌面端还是原来的文件选择框。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '手机端笔记里点「插入图片」，会弹出「拍照 / 从相册选择」两个选项，不用先去相机拍好再回来挑',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '拍完的照片照样自动压小再存进笔记，点开还能全屏放大',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '拍照途中切走 App、系统把应用回收了，回来时刚拍的那张会自动补进笔记，不会白拍',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.1',
+    date: '2026-11-30',
+    title: '笔记图片跟着备份走了',
+    summary: '之前备份只带笔记正文，卸载或换机后笔记里的图片会变成「图片缺失」。现在图片会自动存到「文档/朝暮Todo/attachments」，恢复时一起回来。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '修正笔记图片不在备份里的问题：卸载重装或换到新手机后，笔记里的图会全部丢失',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '笔记图片会自动备份到「文档/朝暮Todo/attachments」，恢复笔记时图片一起回来；恢复完成的提示里会写清楚恢复了几张',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '手动备份只要拷贝整个「文档/朝暮Todo」目录；只拷了 .json 的话，导入时会提示还有几张图片没在备份目录里找到',
+      ),
+    ],
+  ),
+  ChangelogEntry(
     version: '0.16.0',
     date: '2026-11-30',
     title: '每条待办都能写笔记了',
@@ -93,7 +133,7 @@ const List<ChangelogEntry> kChangelog = [
       ),
       ChangeItem(
         ChangeKind.improve,
-        '备份会带上笔记正文（图片本体暂时不在备份里，换机时需要单独拷 attachments 目录）',
+        '备份会带上笔记正文',
       ),
     ],
   ),

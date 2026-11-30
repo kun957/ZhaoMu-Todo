@@ -1,4 +1,4 @@
-package cn.lighttodo.todo
+﻿package cn.lighttodo.todo
 
 import android.annotation.TargetApi
 import android.app.Activity
@@ -50,6 +50,19 @@ class MainActivity : FlutterActivity() {
 
                     "readFromDocuments" ->
                         result.success(readFromDocuments(call.argument<String>("name")))
+
+                    // 笔记图片旁挂在「朝暮Todo/attachments」下：
+                    // 手动备份拷整个目录、卸载重装后恢复图片都靠这组方法。
+                    "listAttachments" -> result.success(listAttachments())
+
+                    "writeAttachments" ->
+                        writeAttachments(call.argument<Map<*, *>>("files"), result)
+
+                    "deleteAttachments" ->
+                        deleteAttachments(call.argument<List<*>>("names"), result)
+
+                    "readAttachment" ->
+                        result.success(readAttachment(call.argument<String>("name")))
 
                     // 目录授权：让用户把「文档」（或其中的「朝暮Todo」）交给 App 管。
                     "pickBackupFolder" -> pickBackupFolder(result)
@@ -373,7 +386,12 @@ class MainActivity : FlutterActivity() {
 
     // --------------------------------------------------------- tree 读写
 
-    private class TreeEntry(val name: String, val uri: Uri, val isDir: Boolean)
+    private class TreeEntry(
+        val name: String,
+        val uri: Uri,
+        val isDir: Boolean,
+        val size: Long = 0,
+    )
 
     /**
      * 定位到备份目录：如果用户授权的是「文档」，就在里面找/建「朝暮Todo」；
@@ -411,6 +429,7 @@ class MainActivity : FlutterActivity() {
                     DocumentsContract.Document.COLUMN_DOCUMENT_ID,
                     DocumentsContract.Document.COLUMN_DISPLAY_NAME,
                     DocumentsContract.Document.COLUMN_MIME_TYPE,
+                    DocumentsContract.Document.COLUMN_SIZE,
                 ),
                 null,
                 null,
@@ -423,6 +442,7 @@ class MainActivity : FlutterActivity() {
                             name = cursor.getString(1).orEmpty(),
                             uri = DocumentsContract.buildDocumentUriUsingTree(dirUri, docId),
                             isDir = cursor.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR,
+                            size = cursor.getLong(3),
                         ),
                     )
                 }
@@ -557,15 +577,294 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    // ------------------------------------------------------------ 笔记图片
+    //
+    // 图片不塞进 JSON（一张压缩后的照片 200~400KB，几十张就能把备份撑到
+    // 几十 MB，而自动备份每次改动都写一遍）。它们旁挂在同一个「朝暮Todo」
+    // 目录下的 `attachments/` 里：手动备份拷整个目录、恢复时按文件名读回。
+    // 三条通道和文字备份保持一致的优先级：tree → MediaStore → legacy。
+
+    /** 图片子目录在 MediaStore 里的相对路径。 */
+    private fun attachmentsRelativeDir(): String =
+        "${Environment.DIRECTORY_DOCUMENTS}/$FOLDER/$ATTACHMENT_DIR"
+
+    /**
+     * 取（必要时创建）已授权目录下的 `attachments/`。
+     *
+     * 没有目录授权时返回 null，调用方回退到 MediaStore。
+     */
+    private fun attachmentTreeDir(create: Boolean): Uri? {
+        val base = backupDirUri() ?: return null
+        listChildren(base).firstOrNull { it.isDir && it.name == ATTACHMENT_DIR }
+            ?.let { return it.uri }
+        if (!create) return null
+        return runCatching {
+            DocumentsContract.createDocument(
+                contentResolver,
+                base,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                ATTACHMENT_DIR,
+            )
+        }.getOrNull()
+    }
+
+    private fun listAttachments(): List<Map<String, Any>> = try {
+        val treeDir = attachmentTreeDir(create = false)
+        when {
+            treeDir != null -> listAttachmentTree(treeDir)
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> listAttachmentMediaStore()
+            else -> listAttachmentLegacy()
+        }
+    } catch (e: Exception) {
+        emptyList()
+    }
+
+    private fun listAttachmentTree(dir: Uri): List<Map<String, Any>> =
+        listChildren(dir)
+            .filter { !it.isDir && it.name.endsWith(".jpg", ignoreCase = true) }
+            .map { mapOf<String, Any>("name" to it.name, "size" to it.size) }
+
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun listAttachmentMediaStore(): List<Map<String, Any>> {
+        val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val out = mutableListOf<Map<String, Any>>()
+        try {
+            contentResolver.query(
+                collection,
+                arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE),
+                "${MediaStore.MediaColumns.RELATIVE_PATH}=?",
+                arrayOf("${attachmentsRelativeDir()}/"),
+                null,
+            )?.use { cursor ->
+                while (cursor.moveToNext()) {
+                    val name = cursor.getString(0) ?: continue
+                    if (!name.endsWith(".jpg", ignoreCase = true)) continue
+                    out.add(mapOf<String, Any>("name" to name, "size" to cursor.getLong(1)))
+                }
+            }
+        } catch (e: Exception) {
+            android.util.Log.d("PublicStorage", "listAttachmentMediaStore failed: ${e.message}")
+        }
+        return out
+    }
+
+    @Suppress("DEPRECATION")
+    private fun listAttachmentLegacy(): List<Map<String, Any>> {
+        val dir = legacyAttachmentDir()
+        val files = dir.listFiles() ?: return emptyList()
+        return files
+            .filter { it.isFile && it.name.endsWith(".jpg", ignoreCase = true) }
+            .map { mapOf<String, Any>("name" to it.name, "size" to it.length()) }
+    }
+
+    private fun writeAttachments(raw: Map<*, *>?, result: MethodChannel.Result) {
+        if (raw == null || raw.isEmpty()) {
+            result.success(0)
+            return
+        }
+        val files = LinkedHashMap<String, ByteArray>()
+        for ((key, value) in raw) {
+            val name = key?.toString()?.trim().orEmpty()
+            if (name.isEmpty()) continue
+            files[name] = (value as? ByteArray) ?: continue
+        }
+        if (files.isEmpty()) {
+            result.success(0)
+            return
+        }
+        try {
+            val treeDir = attachmentTreeDir(create = true)
+            val written = when {
+                treeDir != null -> writeAttachmentsViaTree(treeDir, files)
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                    writeAttachmentsViaMediaStore(files)
+                else -> writeAttachmentsLegacy(files)
+            }
+            result.success(written)
+        } catch (e: Exception) {
+            result.error("attachment_write_failed", e.message ?: "写入笔记图片失败", null)
+        }
+    }
+
+    private fun writeAttachmentsViaTree(dir: Uri, files: Map<String, ByteArray>): Int {
+        var written = 0
+        for ((name, bytes) in files) {
+            val existing = listChildren(dir).firstOrNull { !it.isDir && it.name == name }
+            if (existing != null) {
+                contentResolver.openOutputStream(existing.uri, "wt")?.use {
+                    it.write(bytes)
+                    it.flush()
+                } ?: throw IOException("无法写入 $name")
+            } else {
+                val created = DocumentsContract.createDocument(
+                    contentResolver,
+                    dir,
+                    mimeTypeOf(name),
+                    name,
+                ) ?: throw IOException("无法在目录里创建 $name")
+                contentResolver.openOutputStream(created, "wt")?.use {
+                    it.write(bytes)
+                    it.flush()
+                } ?: throw IOException("无法写入 $name")
+            }
+            written++
+        }
+        return written
+    }
+
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun writeAttachmentsViaMediaStore(files: Map<String, ByteArray>): Int {
+        val relativeDir = attachmentsRelativeDir()
+        val resolver = contentResolver
+        val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        var written = 0
+        for ((name, bytes) in files) {
+            val existing = findExistingUri(resolver, collection, relativeDir, name)
+            if (existing != null) {
+                if (overwriteExisting(resolver, existing, bytes)) {
+                    written++
+                    continue
+                }
+                runCatching { resolver.delete(existing, null, null) }
+            }
+            insertNewFile(resolver, collection, relativeDir, name, bytes)
+            written++
+        }
+        return written
+    }
+
+    @Suppress("DEPRECATION")
+    private fun writeAttachmentsLegacy(files: Map<String, ByteArray>): Int {
+        val dir = legacyAttachmentDir()
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw IOException("无法创建目录 ${dir.absolutePath}")
+        }
+        for ((name, bytes) in files) {
+            File(dir, name).writeBytes(bytes)
+        }
+        return files.size
+    }
+
+    private fun deleteAttachments(rawNames: List<*>?, result: MethodChannel.Result) {
+        val names = (rawNames ?: emptyList<Any?>())
+            .mapNotNull { it?.toString()?.trim()?.takeIf { name -> name.isNotEmpty() } }
+        if (names.isEmpty()) {
+            result.success(0)
+            return
+        }
+        try {
+            val treeDir = attachmentTreeDir(create = false)
+            val deleted = when {
+                treeDir != null -> deleteAttachmentViaTree(treeDir, names)
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                    deleteAttachmentViaMediaStore(names)
+                else -> deleteAttachmentLegacy(names)
+            }
+            result.success(deleted)
+        } catch (e: Exception) {
+            result.error("attachment_delete_failed", e.message ?: "清理笔记图片失败", null)
+        }
+    }
+
+    private fun deleteAttachmentViaTree(dir: Uri, names: List<String>): Int {
+        var deleted = 0
+        val wanted = names.toSet()
+        for (entry in listChildren(dir)) {
+            if (entry.isDir || !wanted.contains(entry.name)) continue
+            val ok = runCatching {
+                DocumentsContract.deleteDocument(contentResolver, entry.uri)
+            }.getOrDefault(false)
+            if (ok) deleted++
+        }
+        return deleted
+    }
+
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun deleteAttachmentViaMediaStore(names: List<String>): Int {
+        val relativeDir = attachmentsRelativeDir()
+        val resolver = contentResolver
+        val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        var deleted = 0
+        for (name in names) {
+            val uri = findExistingUri(resolver, collection, relativeDir, name) ?: continue
+            val rows = runCatching { resolver.delete(uri, null, null) }.getOrDefault(0)
+            if (rows > 0) deleted++
+        }
+        return deleted
+    }
+
+    @Suppress("DEPRECATION")
+    private fun deleteAttachmentLegacy(names: List<String>): Int {
+        val dir = legacyAttachmentDir()
+        var deleted = 0
+        for (name in names) {
+            if (File(dir, name).delete()) deleted++
+        }
+        return deleted
+    }
+
+    private fun readAttachment(name: String?): ByteArray? {
+        if (name.isNullOrBlank()) return null
+        return try {
+            val treeDir = attachmentTreeDir(create = false)
+            when {
+                treeDir != null -> readAttachmentViaTree(treeDir, name)
+                Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
+                    readAttachmentViaMediaStore(name)
+                else -> readAttachmentLegacy(name)
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    private fun readAttachmentViaTree(dir: Uri, name: String): ByteArray? {
+        val entry = listChildren(dir).firstOrNull { !it.isDir && it.name == name }
+            ?: return null
+        return contentResolver.openInputStream(entry.uri)?.use { it.readBytes() }
+    }
+
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun readAttachmentViaMediaStore(name: String): ByteArray? {
+        val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+        val uri = findExistingUri(
+            contentResolver,
+            collection,
+            attachmentsRelativeDir(),
+            name,
+        ) ?: return null
+        return contentResolver.openInputStream(uri)?.use { it.readBytes() }
+    }
+
+    @Suppress("DEPRECATION")
+    private fun readAttachmentLegacy(name: String): ByteArray? {
+        val file = File(legacyAttachmentDir(), name)
+        if (!file.exists()) return null
+        return file.readBytes()
+    }
+
+    @Suppress("DEPRECATION")
+    private fun legacyAttachmentDir(): File = File(
+        File(
+            Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
+            FOLDER,
+        ),
+        ATTACHMENT_DIR,
+    )
+
     private fun mimeTypeOf(name: String): String = when {
         name.endsWith(".json", ignoreCase = true) -> "application/json"
         name.endsWith(".md", ignoreCase = true) -> "text/markdown"
+        name.endsWith(".jpg", ignoreCase = true) -> "image/jpeg"
         else -> "application/octet-stream"
     }
 
     companion object {
         private const val CHANNEL = "cn.lighttodo.todo/public_storage"
         private const val FOLDER = "朝暮Todo"
+
+        /** 笔记图片在「朝暮Todo」下的子目录名。 */
+        private const val ATTACHMENT_DIR = "attachments"
         private const val REQUEST_PICK_FOLDER = 4001
 
         private const val PREFS_NAME = "public_storage"

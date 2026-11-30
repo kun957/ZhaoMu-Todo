@@ -6,6 +6,8 @@ import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 
 import 'database.dart';
+import 'note_attachment_backup.dart';
+import 'note_attachments.dart';
 import 'public_backup_exporter.dart';
 
 /// 备份文件的格式版本。
@@ -99,6 +101,8 @@ class ExportResult {
     required this.sessionCount,
     this.publicExport,
     this.publicExportError,
+    this.attachmentCount = 0,
+    this.attachmentError,
   });
 
   /// 精确还原用的 JSON 文件。
@@ -118,6 +122,13 @@ class ExportResult {
   /// 界面应提示用户改用「另存为」把文件存到手机外。
   final String? publicExportError;
 
+  /// 公共目录里已经跟着备份的笔记图片数量。
+  final int attachmentCount;
+
+  /// 图片同步失败的原因。失败不影响 JSON 备份，但要告诉用户
+  /// 「这次只有文字进去了」。
+  final String? attachmentError;
+
   /// 是否已经有一份在应用私有目录之外了。
   bool get savedOutsideApp => publicExport != null && !publicExport!.isEmpty;
 }
@@ -129,6 +140,8 @@ class ImportResult {
     required this.sessionCount,
     required this.skipped,
     required this.overwritten,
+    this.attachmentCount = 0,
+    this.expectedAttachmentCount = 0,
   });
 
   final int taskCount;
@@ -137,6 +150,15 @@ class ImportResult {
 
   /// true = 用备份里的数据覆盖了现有数据。
   final bool overwritten;
+
+  /// 从公共目录一起恢复回来的笔记图片数量。
+  final int attachmentCount;
+
+  /// 备份的笔记里一共引用了多少张图片。
+  ///
+  /// 比 [attachmentCount] 大，说明有图没在备份目录找到 —— 界面要提醒用户
+  /// 把 attachments 目录一起放回去，否则笔记里会显示「图片缺失」。
+  final int expectedAttachmentCount;
 }
 
 /// 数据备份与恢复。
@@ -152,9 +174,11 @@ class BackupService {
     this._db, {
     PublicBackupExporter? publicExporter,
     Future<Directory> Function()? documentsDirectory,
+    Future<Directory> Function()? attachmentsDirectory,
   })  : _publicExporter = publicExporter ?? const PublicBackupExporter(),
         _documentsDirectory =
-            documentsDirectory ?? getApplicationDocumentsDirectory;
+            documentsDirectory ?? getApplicationDocumentsDirectory,
+        _attachmentsDirectory = attachmentsDirectory ?? NoteAttachments.root;
 
   final AppDatabase _db;
 
@@ -163,6 +187,9 @@ class BackupService {
 
   /// 应用私有文档目录；测试里可以注入临时目录，避免碰真实文件系统。
   final Future<Directory> Function() _documentsDirectory;
+
+  /// 笔记图片在应用私有目录下的 `attachments/`。
+  final Future<Directory> Function() _attachmentsDirectory;
 
   /// 备份文件名：`qingdan-backup-20261117-150312.json`
   static String suggestedFileName(DateTime now) =>
@@ -223,6 +250,8 @@ class BackupService {
 
     PublicExportResult? publicExport;
     String? publicExportError;
+    var attachmentCount = 0;
+    String? attachmentError;
     if (alsoPublic && !kIsWeb) {
       try {
         publicExport = await _publicExporter.save(<String, String>{
@@ -230,6 +259,24 @@ class BackupService {
         });
       } catch (error) {
         publicExportError = error.toString();
+      }
+
+      // 图片旁挂在同一个目录下，JSON 写成功后再增量同步。
+      // 失败只记录，不影响文字备份 —— 用户至少拿得到正文。
+      if (publicExport != null) {
+        try {
+          final keep = await referencedAttachments();
+          final sync = await NoteAttachmentBackup(_publicExporter).syncOut(
+            await _attachmentsDirectory(),
+            keep: keep,
+            // 空库导出（或即将恢复的空库）绝不能删公共目录里的图
+            pruneRemote: await _hasBusinessData(),
+          );
+          attachmentCount = sync.total;
+          attachmentError = sync.error;
+        } catch (error) {
+          attachmentError = '$error';
+        }
       }
     }
 
@@ -243,7 +290,31 @@ class BackupService {
       sessionCount: payload.focusSessions.length,
       publicExport: publicExport,
       publicExportError: publicExportError,
+      attachmentCount: attachmentCount,
+      attachmentError: attachmentError,
     );
+  }
+
+  /// 库里有没有真实数据。
+  ///
+  /// 只看任务：图片都挂在任务上，没有任务就没有需要保留的图片。
+  Future<bool> _hasBusinessData() async {
+    final query = _db.select(_db.tasks)..limit(1);
+    final rows = await query.get();
+    return rows.isNotEmpty;
+  }
+
+  /// 笔记正文里引用着的所有图片文件名。
+  ///
+  /// 同步公共目录时用它决定该留哪些：正文还引用着的图，哪怕本地暂时没有，
+  /// 也不能从备份目录删掉 —— 否则一次不完整的恢复就会把唯一副本清掉。
+  Future<Set<String>> referencedAttachments() async {
+    final tasks = await _db.select(_db.tasks).get();
+    return <String>{
+      for (final task in tasks)
+        if (task.noteMarkdown != null && task.noteMarkdown!.isNotEmpty)
+          ...NoteAttachments.referencedFiles(task.noteMarkdown!),
+    };
   }
 
   /// 校验用户选中的文件能不能用来恢复数据。
@@ -350,12 +421,87 @@ class BackupService {
       });
     });
 
+    // 文字数据落库之后，再把旁挂的图片从公共目录读回来。
+    // 单独一步、失败只当 0：图片没恢复不该让整次导入报错。
+    final restore = await _restoreAttachments();
+
     return ImportResult(
       taskCount: taskCount,
       sessionCount: sessionCount,
       skipped: skipped,
       overwritten: overwrite,
+      attachmentCount: restore.restored,
+      expectedAttachmentCount: restore.expected,
     );
+  }
+
+  /// 从公共目录把笔记图片读回私有目录，并重建附件表。
+  ///
+  /// 备份 JSON 里只有 `![](attachments/xxx.jpg)` 这样的相对路径，图片本体
+  /// 在公共目录的 `attachments/` 下。恢复时按「笔记里还引用着哪些图」筛一遍，
+  /// 既能把图带回来，也不会把早已删掉的残图重新拷进来。
+  ///
+  /// 附件表不参与渲染（渲染直接认文件），但「N 张图」、体积统计、孤儿清理
+  /// 都靠它，所以恢复后要按正文引用重建一遍。
+  Future<({int restored, int expected})> _restoreAttachments() async {
+    try {
+      final dir = await _attachmentsDirectory();
+      final tasks = await _db.select(_db.tasks).get();
+      if (tasks.isEmpty) return (restored: 0, expected: 0);
+
+      final referenced = <String>{
+        for (final task in tasks)
+          if (task.noteMarkdown != null && task.noteMarkdown!.isNotEmpty)
+            ...NoteAttachments.referencedFiles(task.noteMarkdown!),
+      };
+      if (referenced.isEmpty) return (restored: 0, expected: 0);
+
+      final restored = await NoteAttachmentBackup(_publicExporter).restoreInto(
+        dir,
+        only: referenced,
+      );
+      if (restored.files.isEmpty) {
+        return (restored: 0, expected: referenced.length);
+      }
+
+      final seen = <String>{};
+      final rows = <AttachmentsCompanion>[];
+      for (final task in tasks) {
+        final text = task.noteMarkdown;
+        if (text == null || text.isEmpty) continue;
+        for (final name in NoteAttachments.referencedFiles(text)) {
+          final size = restored.files[name];
+          if (size == null || !seen.add(name)) continue;
+          rows.add(
+            AttachmentsCompanion.insert(
+              id: _attachmentId(name),
+              taskId: task.id,
+              fileName: name,
+              byteSize: size,
+              createdAt: DateTime.now(),
+            ),
+          );
+        }
+      }
+      if (rows.isNotEmpty) {
+        await _db.batch(
+          (batch) => batch.insertAll(
+            _db.attachments,
+            rows,
+            mode: InsertMode.insertOrReplace,
+          ),
+        );
+      }
+      return (restored: rows.length, expected: referenced.length);
+    } catch (_) {
+      return (restored: 0, expected: 0);
+    }
+  }
+
+  /// 附件 id 就是文件名去掉扩展名（插入图片时就是这么生成的）。
+  static String _attachmentId(String fileName) {
+    final dot = fileName.lastIndexOf('.');
+    return dot > 0 ? fileName.substring(0, dot) : fileName;
   }
 
   // ---- 行 <-> JSON ----

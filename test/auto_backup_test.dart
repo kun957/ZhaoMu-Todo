@@ -5,6 +5,8 @@
 // 2. 关掉开关后不再写；
 // 3. 写失败只记录错误，不把异常抛给界面。
 import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -51,6 +53,7 @@ void main() {
   late AppDatabase db;
   late _FakeExporter exporter;
   late AutoBackupController controller;
+  late Directory attachDir;
 
   AutoBackupController build({
     bool fail = false,
@@ -61,18 +64,21 @@ void main() {
       db: db,
       backup: BackupService(db),
       exporter: exporter,
+      attachmentsDirectory: () async => attachDir,
       debounce: const Duration(milliseconds: 40),
       minInterval: minInterval,
     );
   }
 
-  setUp(() {
+  setUp(() async {
     db = openMemoryDatabase();
+    attachDir = await Directory.systemTemp.createTemp('qingdan_auto_attach_');
   });
 
   tearDown(() async {
     controller.dispose();
     await db.close();
+    if (await attachDir.exists()) await attachDir.delete(recursive: true);
   });
 
   test('新增任务后会写一份固定文件名的 JSON', () async {
@@ -117,7 +123,7 @@ void main() {
   test('关掉开关后不再写盘', () async {
     controller = build()..start();
     await db.into(db.tasks).insert(makeTask(id: 'pre', title: '先写一次'));
-    await waitFor(() => exporter.saveCount > 0);
+    await waitFor(() => exporter.saveCount > 0 && !controller.state.saving);
 
     await controller.setEnabled(false);
     final before = exporter.saveCount;
@@ -159,7 +165,7 @@ void main() {
     controller = build(minInterval: const Duration(minutes: 5))..start();
 
     await db.into(db.tasks).insert(makeTask(id: 'f1', title: '第一次'));
-    await waitFor(() => exporter.saveCount > 0);
+    await waitFor(() => exporter.saveCount > 0 && !controller.state.saving);
 
     await db.into(db.tasks).insert(makeTask(id: 'f2', title: '紧跟着加的'));
     await controller.flushNow();
@@ -179,6 +185,19 @@ void main() {
     expect(controller.state.lastError, contains('磁盘满了'));
     expect(controller.state.saving, isFalse);
   });
+
+  test('图片随自动备份一起同步到公共目录', () async {
+    controller = build()..start();
+
+    await db.into(db.tasks).insert(makeTask(id: 'img', title: '带图的任务'));
+    await File('${attachDir.path}${Platform.pathSeparator}note-1.jpg')
+        .writeAsBytes(<int>[9, 8, 7, 6]);
+
+    await controller.flushNow();
+
+    await waitFor(() => exporter.attachments.containsKey('note-1.jpg'));
+    expect(exporter.attachments['note-1.jpg'], <int>[9, 8, 7, 6]);
+  });
 }
 
 /// 只记账的假 exporter。
@@ -187,6 +206,7 @@ class _FakeExporter extends PublicBackupExporter {
 
   final bool fail;
   final Map<String, String> files = <String, String>{};
+  final Map<String, Uint8List> attachments = <String, Uint8List>{};
   int saveCount = 0;
 
   @override
@@ -201,4 +221,29 @@ class _FakeExporter extends PublicBackupExporter {
       files: files.keys.toList(),
     );
   }
+
+  @override
+  Future<Map<String, int>> listAttachments() async => <String, int>{
+        for (final entry in attachments.entries) entry.key: entry.value.length,
+      };
+
+  @override
+  Future<void> writeAttachments(Map<String, Uint8List> files) async {
+    attachments.addAll(files);
+  }
+
+  @override
+  Future<void> deleteAttachments(Iterable<String> names) async {
+    for (final name in names) {
+      attachments.remove(name);
+    }
+  }
+
+  @override
+  Future<Map<String, Uint8List>> readAttachments(
+    Iterable<String> names,
+  ) async => <String, Uint8List>{
+        for (final name in names)
+          if (attachments[name] != null) name: attachments[name]!,
+      };
 }

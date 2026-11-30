@@ -6,6 +6,10 @@
 	<true/>
 	<key>NSCalendarsUsageDescription</key>
 	<string>读取你手机上的日程，在「日程概览」里和待办一起显示（只读，不会修改系统日历）</string>
+	<key>NSCameraUsageDescription</key>
+	<string>给笔记插图时拍一张照片，照片只存在本机</string>
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>从相册选一张照片插进笔记，照片只存在本机</string>
 	<key>CFBundleDevelopmentRegion</key>
 	<string>$(DEVELOPMENT_LANGUAGE)</string>
 	<key>CFBundleDisplayName</key>

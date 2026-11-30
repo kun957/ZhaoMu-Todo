@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/day.dart';
@@ -47,6 +48,9 @@ class TaskNotePage extends ConsumerStatefulWidget {
   ConsumerState<TaskNotePage> createState() => _TaskNotePageState();
 }
 
+/// 插图时的来源：手机上是拍照或相册，桌面端直接选文件。
+enum _ImageOrigin { camera, gallery, file }
+
 class _TaskNotePageState extends ConsumerState<TaskNotePage> {
   late final MarkdownHighlightingController _controller =
       MarkdownHighlightingController(text: widget.initialMarkdown);
@@ -76,6 +80,7 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
     super.initState();
     _controller.addListener(_onChanged);
     _loadAttachmentsDir();
+    _recoverLostImage();
   }
 
   @override
@@ -148,37 +153,19 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
     }
   }
 
+  /// 点「插入图片」：手机先问拍照还是从相册选，桌面端直接开文件选择器。
   Future<void> _insertImage() async {
     if (_busy) return;
     setState(() => _busy = true);
     try {
-      final picked = await FilePicker.pickFiles(
-        dialogTitle: '插入图片',
-        type: FileType.image,
-        allowMultiple: false,
-        withData: false,
-      );
-      final path = picked?.files.single.path;
+      final origin = Platform.isAndroid || Platform.isIOS
+          ? await _askImageOrigin()
+          : _ImageOrigin.file;
+      if (origin == null) return;
+
+      final path = await _pickImagePath(origin);
       if (path == null) return;
-
-      final dir = await ref.read(attachmentsDirProvider.future);
-      final saved = await NoteAttachments.save(dir, File(path));
-
-      await ref.read(taskRepositoryProvider).addAttachment(
-            id: saved.id,
-            taskId: widget.taskId,
-            fileName: saved.fileName,
-            byteSize: saved.byteSize,
-            width: saved.width,
-            height: saved.height,
-          );
-
-      MarkdownEditing.insert(
-        _controller,
-        '\n![图片](attachments/${saved.fileName})\n',
-      );
-      if (mounted) setState(() => _attachmentsDir = dir);
-      _queueSave();
+      await _insertFromPath(path);
     } on Exception catch (error) {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(
@@ -187,6 +174,91 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
       }
     } finally {
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 拍照 / 相册二选一。取消返回 null。
+  Future<_ImageOrigin?> _askImageOrigin() {
+    return showModalBottomSheet<_ImageOrigin>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_camera_outlined),
+              title: const Text('拍照'),
+              subtitle: const Text('打开相机拍一张，直接插进笔记'),
+              onTap: () => Navigator.of(sheetContext).pop(_ImageOrigin.camera),
+            ),
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined),
+              title: const Text('从相册选择'),
+              subtitle: const Text('选一张已经存在的照片'),
+              onTap: () =>
+                  Navigator.of(sheetContext).pop(_ImageOrigin.gallery),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 按来源拿原始文件路径。用户在系统界面里取消时返回 null。
+  Future<String?> _pickImagePath(_ImageOrigin origin) async {
+    if (origin == _ImageOrigin.file) {
+      final picked = await FilePicker.pickFiles(
+        dialogTitle: '插入图片',
+        type: FileType.image,
+        allowMultiple: false,
+        withData: false,
+      );
+      return picked?.files.single.path;
+    }
+    final picked = await ImagePicker().pickImage(
+      source: origin == _ImageOrigin.camera
+          ? ImageSource.camera
+          : ImageSource.gallery,
+    );
+    return picked?.path;
+  }
+
+  /// 压缩、落盘、登记附件，再把 Markdown 引用插到光标处。
+  Future<void> _insertFromPath(String path) async {
+    if (!mounted) return;
+    final dir = await ref.read(attachmentsDirProvider.future);
+    final saved = await NoteAttachments.save(dir, File(path));
+    if (!mounted) return;
+
+    await ref.read(taskRepositoryProvider).addAttachment(
+          id: saved.id,
+          taskId: widget.taskId,
+          fileName: saved.fileName,
+          byteSize: saved.byteSize,
+          width: saved.width,
+          height: saved.height,
+        );
+
+    MarkdownEditing.insert(
+      _controller,
+      '\n![图片](attachments/${saved.fileName})\n',
+    );
+    if (mounted) setState(() => _attachmentsDir = dir);
+    _queueSave();
+  }
+
+  /// Android 拍照时系统可能因为内存紧张把 App 杀掉。回到前台后
+  /// image_picker 会把照片留在这里，不取回来用户就白拍一张。
+  Future<void> _recoverLostImage() async {
+    if (!Platform.isAndroid) return;
+    try {
+      final lost = await ImagePicker().retrieveLostData();
+      final file = lost.file;
+      if (lost.isEmpty || file == null) return;
+      await _insertFromPath(file.path);
+    } catch (_) {
+      // 取不回来就算了，不能影响正常写笔记
     }
   }
 

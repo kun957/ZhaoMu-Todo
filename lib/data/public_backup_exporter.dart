@@ -191,6 +191,178 @@ class PublicBackupExporter {
     }
   }
 
+  // ------------------------------------------------------------ 笔记图片
+  //
+  // 图片不塞进 JSON：一张压缩后的照片 200~400KB，几十张就会把备份撑到几十 MB，
+  // 而自动备份是每次改动都写一遍。这里改成旁挂在同一个「朝暮Todo」目录下的
+  // `attachments/` 里 —— 手动备份时把整个目录拷走，图片自然跟着走；恢复时
+  // 再按文件名从那里读回来。JSON 的格式、私有目录的结构都不用变。
+
+  /// 公共备份目录里存笔记图片的子目录名。
+  static const String attachmentsFolderName = 'attachments';
+
+  /// 公共目录里已备份的图片：文件名 → 字节数。
+  ///
+  /// 目录不存在、平台不支持（网页版）、通道缺失时都返回空表 ——
+  /// 图片同步是尽力而为，不能因此让文字备份失败。
+  Future<Map<String, int>> listAttachments() async {
+    if (kIsWeb) return const <String, int>{};
+    if (Platform.isAndroid) {
+      try {
+        final raw = await _channel.invokeMethod<List<Object?>>(
+          'listAttachments',
+        );
+        final out = <String, int>{};
+        for (final row in raw ?? const <Object?>[]) {
+          if (row is! Map) continue;
+          final name = '${row['name'] ?? ''}'.trim();
+          if (name.isEmpty) continue;
+          out[name] = int.tryParse('${row['size'] ?? 0}') ?? 0;
+        }
+        return out;
+      } on MissingPluginException {
+        return const <String, int>{};
+      } on PlatformException {
+        return const <String, int>{};
+      }
+    }
+    final dir = await _attachmentsDirectory(create: false);
+    if (dir == null) return const <String, int>{};
+    final out = <String, int>{};
+    await for (final entity in dir.list()) {
+      if (entity is File) {
+        out[_baseName(entity.path)] = await entity.length();
+      }
+    }
+    return out;
+  }
+
+  /// 把图片写进公共目录的 `attachments/`，同名覆盖。
+  ///
+  /// Android 上按 4MB 分批过通道，避免一次传太多字节把内存顶起来。
+  Future<void> writeAttachments(Map<String, Uint8List> files) async {
+    final safe = <String, Uint8List>{};
+    for (final entry in files.entries) {
+      final name = _safeName(entry.key);
+      if (name.isEmpty) continue;
+      safe[name] = entry.value;
+    }
+    if (safe.isEmpty) return;
+
+    if (Platform.isAndroid) {
+      var batch = <String, Uint8List>{};
+      var bytes = 0;
+      Future<void> flush() async {
+        if (batch.isEmpty) return;
+        await _channel.invokeMethod<void>(
+          'writeAttachments',
+          <String, dynamic>{'files': batch},
+        );
+        batch = <String, Uint8List>{};
+        bytes = 0;
+      }
+
+      for (final entry in safe.entries) {
+        batch[entry.key] = entry.value;
+        bytes += entry.value.length;
+        if (bytes >= 4 * 1024 * 1024) await flush();
+      }
+      await flush();
+      return;
+    }
+
+    final dir = (await _attachmentsDirectory(create: true))!;
+    final separator = Platform.pathSeparator;
+    for (final entry in safe.entries) {
+      final file = File('${dir.path}$separator${entry.key}');
+      await file.writeAsBytes(entry.value, flush: true);
+    }
+  }
+
+  /// 删除公共目录里的若干图片。
+  Future<void> deleteAttachments(Iterable<String> names) async {
+    final safe = <String>[];
+    for (final name in names) {
+      final cleaned = _safeName(name);
+      if (cleaned.isNotEmpty) safe.add(cleaned);
+    }
+    if (safe.isEmpty) return;
+
+    if (Platform.isAndroid) {
+      await _channel.invokeMethod<void>(
+        'deleteAttachments',
+        <String, dynamic>{'names': safe},
+      );
+      return;
+    }
+
+    final dir = await _attachmentsDirectory(create: false);
+    if (dir == null) return;
+    final separator = Platform.pathSeparator;
+    for (final name in safe) {
+      try {
+        final file = File('${dir.path}$separator$name');
+        if (await file.exists()) await file.delete();
+      } on FileSystemException {
+        // 删不掉就留着，下次同步再试；不能因此打断恢复流程。
+      }
+    }
+  }
+
+  /// 读回公共目录里的图片，只返回真实存在的。
+  ///
+  /// 一张一张读：恢复时没必要把几十 MB 一次性读进内存。
+  Future<Map<String, Uint8List>> readAttachments(Iterable<String> names) async {
+    final out = <String, Uint8List>{};
+    final android = Platform.isAndroid;
+    // 桌面/iOS 只需定位一次目录，别在循环里反复 stat。
+    final dir = android ? null : await _attachmentsDirectory(create: false);
+    for (final raw in names) {
+      final name = _safeName(raw);
+      if (name.isEmpty) continue;
+      try {
+        if (android) {
+          final bytes = await _channel.invokeMethod<Uint8List>(
+            'readAttachment',
+            <String, dynamic>{'name': name},
+          );
+          if (bytes != null && bytes.isNotEmpty) out[name] = bytes;
+          continue;
+        }
+        if (dir == null) return out;
+        final file = File('${dir.path}${Platform.pathSeparator}$name');
+        if (!await file.exists()) continue;
+        out[name] = await file.readAsBytes();
+      } on Exception {
+        // 单张读失败不影响其它图片
+        continue;
+      }
+    }
+    return out;
+  }
+
+  /// 公共目录下的 `attachments/`。桌面/iOS 直接建目录，Android 走平台通道。
+  Future<Directory?> _attachmentsDirectory({required bool create}) async {
+    final base =
+        await (_documentsDirectory ?? getApplicationDocumentsDirectory)();
+    final separator = Platform.pathSeparator;
+    final dir = Directory(
+      '${base.path}$separator$folderName$separator$attachmentsFolderName',
+    );
+    if (await dir.exists()) return dir;
+    if (!create) return null;
+    await dir.create(recursive: true);
+    return dir;
+  }
+
+  /// 文件名里不允许出现路径分隔符，避免写到目录外。
+  ///
+  /// 和 [save] 的处理保持一致：替换而不是拒绝，这样旧备份里的怪名字也能对上。
+  static String _safeName(String raw) =>
+      raw.replaceAll(RegExp(r'[/\\]'), '_').trim();
+
+  static String _baseName(String path) => path.split(Platform.pathSeparator).last;
+
   Future<PublicExportResult> _saveInDocuments(
     Map<String, String> files,
   ) async {

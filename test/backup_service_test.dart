@@ -5,6 +5,7 @@
 // 2. 「合并」不会把库里更新的数据冲掉，「覆盖」能把数据恢复到备份那一刻。
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
@@ -276,9 +277,13 @@ void main() {
 
   group('导出时自动写一份到公共目录', () {
     late Directory temp;
+    late Directory attachDir;
 
     setUp(() async {
       temp = await Directory.systemTemp.createTemp('qingdan_export_');
+      attachDir = await Directory(
+        '${temp.path}${Platform.pathSeparator}attachments',
+      ).create(recursive: true);
     });
 
     tearDown(() async {
@@ -291,6 +296,7 @@ void main() {
           db,
           publicExporter: exporter,
           documentsDirectory: () async => temp,
+          attachmentsDirectory: () async => attachDir,
         );
 
     test('只产出一个 .json，同时落到私有目录和公共目录', () async {
@@ -335,6 +341,59 @@ void main() {
       expect(exporter.files, isNull);
       expect(await result.file.exists(), isTrue);
     });
+
+    test('导出会把笔记图片一起同步到公共目录', () async {
+      await db.into(db.tasks).insert(makeTask(id: 't1', title: '带图的'));
+      await File('${attachDir.path}${Platform.pathSeparator}img-1.jpg')
+          .writeAsBytes(<int>[1, 2, 3, 4]);
+
+      final exporter = _FakeExporter();
+      final result = await serviceWith(exporter).exportToAppDirectory();
+
+      expect(result.attachmentCount, 1);
+      expect(result.attachmentError, isNull);
+      expect(exporter.attachments.keys, <String>['img-1.jpg']);
+    });
+
+    test('导入后把图片读回私有目录，并重建附件表', () async {
+      // 私有目录是空的（模拟卸载重装），图片只在公共备份目录里
+      final exporter = _FakeExporter();
+      exporter.attachments['img-9.jpg'] = Uint8List.fromList(<int>[7, 7, 7]);
+
+      final payload = BackupPayload(
+        exportedAt: DateTime(2026, 11, 17),
+        schemaVersion: db.schemaVersion,
+        tasks: [
+          {
+            'id': 't1',
+            'title': '带图的任务',
+            'noteMarkdown': '看看图\n\n![图片](attachments/img-9.jpg)\n',
+            'createdAt': '2026-11-17T10:00:00.000',
+            'updatedAt': '2026-11-17T10:00:00.000',
+          },
+        ],
+        focusSessions: const [],
+      );
+
+      final result = await serviceWith(exporter).importContent(
+        jsonEncode(payload.toJson()),
+        overwrite: true,
+      );
+
+      expect(result.attachmentCount, 1);
+      expect(
+        await File('${attachDir.path}${Platform.pathSeparator}img-9.jpg')
+            .readAsBytes(),
+        <int>[7, 7, 7],
+      );
+
+      // 恢复后的附件表要能被「N 张图」、体积统计、孤儿清理用起来
+      final rows = await db.select(db.attachments).get();
+      expect(rows, hasLength(1));
+      expect(rows.single.fileName, 'img-9.jpg');
+      expect(rows.single.taskId, 't1');
+      expect(rows.single.byteSize, 3);
+    });
   });
 }
 
@@ -344,6 +403,9 @@ class _FakeExporter extends PublicBackupExporter {
 
   final bool fail;
   Map<String, String>? files;
+
+  /// 内存里的「公共目录 attachments」。
+  final Map<String, Uint8List> attachments = <String, Uint8List>{};
 
   @override
   Future<PublicExportResult> save(Map<String, String> files) async {
@@ -356,4 +418,29 @@ class _FakeExporter extends PublicBackupExporter {
       files: files.keys.toList(),
     );
   }
+
+  @override
+  Future<Map<String, int>> listAttachments() async => <String, int>{
+        for (final entry in attachments.entries) entry.key: entry.value.length,
+      };
+
+  @override
+  Future<void> writeAttachments(Map<String, Uint8List> files) async {
+    attachments.addAll(files);
+  }
+
+  @override
+  Future<void> deleteAttachments(Iterable<String> names) async {
+    for (final name in names) {
+      attachments.remove(name);
+    }
+  }
+
+  @override
+  Future<Map<String, Uint8List>> readAttachments(
+    Iterable<String> names,
+  ) async => <String, Uint8List>{
+        for (final name in names)
+          if (attachments[name] != null) name: attachments[name]!,
+      };
 }

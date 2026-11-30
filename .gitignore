@@ -33,6 +33,9 @@ migrate_working_dir/
 /build/
 /coverage/
 
+# Windows 安装包产物（Inno Setup 输出，发布时上传到 Releases）
+/dist/
+
 # Symbolication related
 app.*.symbols
 

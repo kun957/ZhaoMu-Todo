@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white" alt="Flutter">
   <img src="https://img.shields.io/badge/Dart-3.6+-0175C2?logo=dart&logoColor=white" alt="Dart">
   <img src="https://img.shields.io/badge/Android%20%7C%20Windows-verified-2E7D6B" alt="Platform">
-  <img src="https://img.shields.io/badge/version-0.16.0-2E7D6B" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.16.2-2E7D6B" alt="Version">
   <img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL-3.0">
   <a href="https://github.com/kun957/ZhaoMu-Todo/releases/latest"><img src="https://img.shields.io/badge/Download-APK-2E7D6B?logo=android&logoColor=white" alt="下载 APK"></a>
 </p>
@@ -19,17 +19,14 @@
 </div>
 
 <p align="center">
-  <a href="https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.0/chaomu-promo-720p.mp4"><img src="docs/video/chaomu-promo-preview.gif" width="640" alt="朝暮Todo 演示：开场、首页、笔记、收尾"></a>
-</p>
-
-<p align="center">
-  <sub>完整 61 秒演示（GIF，无声，7.4 MB）· <a href="https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.0/chaomu-promo-720p.mp4">下载 720p 带声音版</a>（4.7 MB）· GitHub 的 README 不支持内嵌播放器，只能用动图</sub>
+  <a href="https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.2/chaomu-promo-720p.mp4"><img src="docs/video/chaomu-promo-preview.gif" width="640" alt="朝暮Todo 演示：开场、首页、笔记、收尾"></a>
 </p>
 
 ## 下载
 
-- **Android 安装包**：[chaomu-todo-0.16.0.apk](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.0/chaomu-todo-0.16.0.apk) — arm64 单架构，约 38 MB，可直接覆盖安装旧版本，装好后的应用名是「朝暮Todo」
-- **完整演示视频**：[chaomu-promo-720p.mp4](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.0/chaomu-promo-720p.mp4) — 61 秒 / 720p / 带声音 / 4.7 MB
+- **Android 安装包**：[chaomu-todo-0.16.2.apk](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.2/chaomu-todo-0.16.2.apk) — arm64 单架构，约 38 MB，可直接覆盖安装旧版本，装好后的应用名是「朝暮Todo」
+- **Windows 安装包**：[chaomu-todo-0.16.2-windows-setup.exe](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.2/chaomu-todo-0.16.2-windows-setup.exe) — 64 位安装程序，约 33 MB，装完带开始菜单和桌面快捷方式；数据库和备份都在「文档」目录，覆盖升级不会动数据
+- **完整演示视频**：[chaomu-promo-720p.mp4](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.2/chaomu-promo-720p.mp4) — 61 秒 / 720p / 带声音 / 4.7 MB
 - **历史版本**：[Releases](https://github.com/kun957/ZhaoMu-Todo/releases)
 
 ## 这是什么
@@ -152,7 +149,7 @@
 | 平台 | 状态 | 说明 |
 |---|---|---|
 | **Android** | ✅ 已验证 | 只出 arm64 单架构包，约 38 MB；minSdk 24 / targetSdk 36 |
-| **Windows** | ✅ 已验证 | 需要 Visual Studio「使用 C++ 的桌面开发」；托盘与全局快捷键可用 |
+| **Windows** | ✅ 已验证 | 需要 Visual Studio「使用 C++ 的桌面开发」；托盘与全局快捷键可用；安装包见 Releases |
 | **iOS / macOS** | 🌱 骨架就绪 | 工程目录已生成，需在 Mac + Xcode 上构建，尚未验证 |
 | **Linux** | 🌱 骨架就绪 | 工程目录已生成，需在 Linux 上构建，尚未验证 |
 
@@ -202,6 +199,13 @@ flutter build windows --release   # Windows
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tool/build_apk.ps1
+```
+
+Windows 安装包用同一套流程：先 `flutter build windows --release`，再用 Inno Setup
+打包成 `dist/chaomu-todo-<版本>-windows-setup.exe`（需要先装 Inno Setup 6）：
+
+```powershell
+powershell -ExecutionPolicy Bypass -File tool/build_windows_installer.ps1
 ```
 
 > Android 只出 arm64 单架构：`android/app/build.gradle.kts` 的 `packaging.jniLibs.excludes`

@@ -431,9 +431,15 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
       // 已经有一份落在卸载不会删的公共目录里，就不用每次再让人「另存为」；
       // 只有公共目录写失败时才退回手动保存，保证备份一定出得去。
       if (result.savedOutsideApp) {
+        final images = result.attachmentCount > 0
+            ? '、${result.attachmentCount} 张笔记图片'
+            : '';
+        final imageError = result.attachmentError != null
+            ? '（图片没同步上去：${result.attachmentError}）'
+            : '';
         _toast(
-          '已导出 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录，'
-          '并自动存到「${result.publicExport!.location}」',
+          '已导出 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录'
+          '$images，并自动存到「${result.publicExport!.location}」$imageError',
         );
         return;
       }
@@ -446,7 +452,10 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
       if (!mounted) return;
 
       if (saved != null) {
-        _toast('已导出 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录');
+        _toast(
+          '已导出 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录'
+          '${result.attachmentCount > 0 ? '；${result.attachmentCount} 张笔记图片在备份目录里' : ''}',
+        );
       } else {
         await _showExportPathDialog(result);
       }
@@ -506,8 +515,9 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
             ),
             const SizedBox(height: 12),
             Text(
-              '这是唯一的备份文件：既能读懂，也能原样恢复。'
-              '请把它复制到手机存储或电脑上保存。',
+              '备份是「朝暮Todo」目录里的这份 .json 加旁边的 attachments/'
+              '（笔记图片）。换机或重装时请把整个目录一起拷走，'
+              '只拷 .json 的话笔记图片会丢。',
               style: Theme.of(context).textTheme.bodySmall,
             ),
             const SizedBox(height: 8),
@@ -596,12 +606,23 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
     try {
       final result = await service.importContent(content, overwrite: overwrite);
       if (!mounted) return;
-      _toast(
-        result.overwritten
-            ? '已恢复 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录'
-            : '已合并 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录'
-                '${result.skipped > 0 ? '，跳过 ${result.skipped} 条较旧数据' : ''}',
-      );
+      final images = result.attachmentCount > 0
+          ? '、${result.attachmentCount} 张笔记图片'
+          : '';
+      var message = result.overwritten
+          ? '已恢复 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录$images'
+          : '已合并 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录$images'
+              '${result.skipped > 0 ? '，跳过 ${result.skipped} 条较旧数据' : ''}';
+
+      // 笔记里引用了图，但公共目录里没有对应文件：多半是只拷了 .json。
+      // 这时候要明确告诉用户去补 attachments 目录，否则笔记里是「图片缺失」。
+      final missing =
+          result.expectedAttachmentCount - result.attachmentCount;
+      if (missing > 0) {
+        message += '。还有 $missing 张笔记图片没在备份目录找到，'
+            '请把「文档/朝暮Todo/attachments」一起放回去再导入一次';
+      }
+      _toast(message);
     } catch (error) {
       _toast('导入失败：$error', error: true);
     } finally {
@@ -741,7 +762,7 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
             _folderGranted == null
                 ? '正在检查…'
                 : _folderGranted!
-                    ? '已授权，固定写入「文档/朝暮Todo」'
+                    ? '已授权，固定写入「文档/朝暮Todo」（含笔记图片）'
                     : '未授权，点此授权',
           ),
           trailing: _busy
@@ -757,14 +778,14 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
         ListTile(
           leading: const Icon(Icons.file_upload_outlined),
           title: const Text('导出到文件'),
-          subtitle: const Text('导出 .json 备份'),
+          subtitle: const Text('导出 .json；笔记图片在备份目录的 attachments 里'),
           onTap: _busy ? null : _export,
         ),
         const Divider(height: 1),
         ListTile(
           leading: const Icon(Icons.file_download_outlined),
           title: const Text('从文件导入'),
-          subtitle: const Text('选择要恢复的 .json 备份'),
+          subtitle: const Text('选择 .json 备份；图片从备份目录读回'),
           onTap: _busy ? null : _import,
         ),
       ],

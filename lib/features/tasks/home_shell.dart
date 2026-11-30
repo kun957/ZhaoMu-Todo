@@ -210,13 +210,18 @@ class _HomeShellState extends ConsumerState<HomeShell>
           .read(backupServiceProvider)
           .importContent(content, overwrite: true);
       if (!mounted) return;
+      final missingImages =
+          result.expectedAttachmentCount - result.attachmentCount;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
           SnackBar(
             content: Text(
               '已恢复 ${result.taskCount} 条任务、'
-              '${result.sessionCount} 条专注记录',
+              '${result.sessionCount} 条专注记录'
+              '${result.attachmentCount > 0 ? '、${result.attachmentCount} 张笔记图片' : ''}'
+              '${missingImages > 0 ? '；还有 $missingImages 张图片没读回来，'
+                  '到设置页授权备份目录后重新导入一次可补回' : ''}',
             ),
             behavior: SnackBarBehavior.floating,
           ),
@@ -315,7 +320,8 @@ class _HomeShellState extends ConsumerState<HomeShell>
           .importContent(content, overwrite: true);
       if (!mounted) return;
       _tellUser(
-        '已恢复 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录',
+        '已恢复 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录'
+        '${result.attachmentCount > 0 ? '、${result.attachmentCount} 张笔记图片' : ''}',
       );
     } on PublicExportException catch (error) {
       _tellUser(error.message);

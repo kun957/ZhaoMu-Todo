@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:drift/drift.dart' show TableUpdate;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
@@ -8,6 +9,8 @@ import '../core/theme_controller.dart';
 import '../features/tasks/task_providers.dart';
 import 'backup_service.dart';
 import 'database.dart';
+import 'note_attachment_backup.dart';
+import 'note_attachments.dart';
 import 'public_backup_exporter.dart';
 
 /// 自动备份的运行状态，设置页直接读它。
@@ -62,6 +65,7 @@ class AutoBackupController extends StateNotifier<AutoBackupState> {
     required AppDatabase db,
     required BackupService backup,
     required PublicBackupExporter exporter,
+    Future<Directory> Function()? attachmentsDirectory,
     SharedPreferences? prefs,
     DateTime Function()? now,
     this.debounce = const Duration(seconds: 2),
@@ -69,6 +73,8 @@ class AutoBackupController extends StateNotifier<AutoBackupState> {
   })  : _db = db,
         _backup = backup,
         _exporter = exporter,
+        _attachmentsDirectory =
+            attachmentsDirectory ?? NoteAttachments.root,
         _prefs = prefs,
         _now = now ?? DateTime.now,
         super(AutoBackupState(enabled: prefs?.getBool(_enabledKey) ?? true));
@@ -76,6 +82,9 @@ class AutoBackupController extends StateNotifier<AutoBackupState> {
   final AppDatabase _db;
   final BackupService _backup;
   final PublicBackupExporter _exporter;
+
+  /// 笔记图片在应用私有目录下的 `attachments/`。
+  final Future<Directory> Function() _attachmentsDirectory;
   final SharedPreferences? _prefs;
   final DateTime Function() _now;
 
@@ -92,6 +101,12 @@ class AutoBackupController extends StateNotifier<AutoBackupState> {
   DateTime? _lastWriteAt;
   bool _running = false;
   bool _suspended = false;
+
+  /// 上一轮还在写的时候又来了「必须立刻写」的请求。
+  ///
+  /// 用户切到桌面准备卸载时，这一轮可能已经过了 debounce、正在写盘；
+  /// 直接让 flushNow 落空就等于丢掉最后一次机会，所以记下来等它写完补一次。
+  bool _forcePending = false;
 
   /// 开始监听数据库变更；重复调用无副作用。
   ///
@@ -137,6 +152,11 @@ class AutoBackupController extends StateNotifier<AutoBackupState> {
   Future<void> flushNow() async {
     if (_suspended) return;
     _timer?.cancel();
+    if (_running) {
+      // 上一轮正在写：等它写完立刻再写一次，不能因为并发就放弃这次机会。
+      _forcePending = true;
+      return;
+    }
     await _flush(force: true);
   }
 
@@ -180,6 +200,20 @@ class AutoBackupController extends StateNotifier<AutoBackupState> {
       await _exporter.save(<String, String>{
         PublicBackupExporter.autoSaveFileName: content,
       });
+
+      // 图片旁挂在「文档/朝暮Todo/attachments」。JSON 落盘成功后再增量同步：
+      // 失败只影响图片，不能把「备份失败」甩到设置页吓用户。
+      // 空库时禁止删除远端图片 —— 那可能是上一份待恢复的备份。
+      try {
+        await NoteAttachmentBackup(_exporter).syncOut(
+          await _attachmentsDirectory(),
+          keep: await _backup.referencedAttachments(),
+          pruneRemote: await _hasBusinessData(),
+        );
+      } catch (_) {
+        // 图片同步是尽力而为，下次改动还会再试
+      }
+
       _lastWriteAt = _now();
       if (!mounted) return;
       state = state.copyWith(
@@ -192,7 +226,18 @@ class AutoBackupController extends StateNotifier<AutoBackupState> {
       state = state.copyWith(saving: false, lastError: '$error');
     } finally {
       _running = false;
+      if (_forcePending) {
+        _forcePending = false;
+        unawaited(_flush(force: true));
+      }
     }
+  }
+
+  /// 库里有没有真实数据。只看任务：图片都挂在任务上。
+  Future<bool> _hasBusinessData() async {
+    final query = _db.select(_db.tasks)..limit(1);
+    final rows = await query.get();
+    return rows.isNotEmpty;
   }
 
   @override
