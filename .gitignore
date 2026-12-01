@@ -63,3 +63,8 @@ build_apk.log
 # Python 工具（tool/gen_*.py）生成的缓存
 __pycache__/
 *.py[cod]
+
+# Cloudflare Worker（worker/ 目录）
+/worker/node_modules/
+/worker/.wrangler/
+/worker/.dev.vars
