@@ -3,6 +3,13 @@ import 'package:uuid/uuid.dart';
 
 const Uuid _uuid = Uuid();
 
+/// 内置的默认同步服务地址。
+///
+/// 自建部署时把这里改成你的域名（例如 `https://sync.example.com`），
+/// 普通用户点「创建新的同步空间」就不用知道服务地址。
+/// 留空表示必须手动填地址 —— 开发阶段就是这样。
+const String kDefaultSyncBaseUrl = '';
+
 /// 云同步的连接配置与进度。
 ///
 /// 分成「端点」和「进度」两组：端点只要用户填一次，进度每次同步都变。

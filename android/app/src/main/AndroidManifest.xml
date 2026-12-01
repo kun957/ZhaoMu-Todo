@@ -7,6 +7,8 @@
       导致 retrieveCalendars() 永远被拒（报 401 "not allowed to modify their calendar(s)"）。
       这是插件实现所限，本 App 代码里不会写入任何日历数据。
     -->
+    <!-- 扫码配对：只用来读二维码，不录像、不保存照片 -->
+    <uses-permission android:name="android.permission.CAMERA"/>
     <uses-permission android:name="android.permission.READ_CALENDAR"/>
     <uses-permission android:name="android.permission.WRITE_CALENDAR"/>
     <!-- 番茄钟到点提醒：通知、精确闹钟、震动、开机后恢复定时通知 -->

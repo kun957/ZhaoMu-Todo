@@ -83,6 +83,15 @@ class SyncService {
     return _clientFor(config).status();
   }
 
+  /// 生成一个一次性配对码，给另一台设备扫。
+  Future<PairTicket> createPairTicket() async {
+    final config = await _store.load();
+    if (!config.configured) {
+      throw const SyncApiException('还没有连接云同步');
+    }
+    return _clientFor(config).createPairTicket();
+  }
+
   /// 执行一次完整同步：先拉、再推。
   ///
   /// 先拉后推是刻意的：多数冲突其实是「另一台设备已经改过、本机还没看到」，

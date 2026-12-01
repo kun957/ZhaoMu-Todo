@@ -6,6 +6,10 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../data/sync_client.dart';
 import '../../data/sync_controller.dart';
+import '../../data/sync_pair.dart';
+import '../../data/sync_store.dart';
+import 'sync_pair_page.dart';
+import 'sync_scan_page.dart';
 
 /// 云同步设置页。
 ///
@@ -147,6 +151,82 @@ class _SyncPageState extends ConsumerState<SyncPage> {
     });
   }
 
+  /// 新用户：让服务端开一个空间，把返回的同步码直接存好。
+  ///
+  /// 地址优先用输入框里的，其次是内置默认地址。两边都没有就提示先填地址 ——
+  /// 这一步说明「普通用户不需要知道服务地址」的前提是开发者把常量填了。
+  Future<void> _createSpace() async {
+    if (_busy) return;
+    final typed = _urlController.text.trim();
+    final baseUrl = SyncStore.normalizeBaseUrl(
+      typed.isEmpty ? kDefaultSyncBaseUrl : typed,
+    );
+    if (baseUrl.isEmpty) {
+      setState(() => _testError = '请先填写服务地址');
+      return;
+    }
+
+    setState(() {
+      _busy = true;
+      _testError = null;
+      _serverStatus = null;
+    });
+    SyncClient? client;
+    try {
+      client = SyncClient(baseUrl: baseUrl, token: '');
+      final created = await client.createSpace(name: '我的待办');
+      _urlController.text = baseUrl;
+      _tokenController.text = created.token;
+      await _save();
+      if (!mounted) return;
+      await _test();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _testError = '$error');
+    } finally {
+      client?.close();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 第二台设备：扫另一台设备的二维码，用配对码换同步码。
+  Future<void> _scanToJoin() async {
+    if (_busy) return;
+    final payload = await Navigator.of(context).push<PairPayload>(
+      MaterialPageRoute<PairPayload>(builder: (_) => const SyncScanPage()),
+    );
+    if (payload == null || !mounted) return;
+
+    setState(() {
+      _busy = true;
+      _testError = null;
+      _serverStatus = null;
+    });
+    try {
+      final claimed = await SyncClient.claimPairCode(
+        baseUrl: payload.baseUrl,
+        code: payload.code,
+      );
+      _urlController.text = payload.baseUrl;
+      _tokenController.text = claimed.token;
+      await _save();
+      if (!mounted) return;
+      await _test();
+    } catch (error) {
+      if (!mounted) return;
+      setState(() => _testError = '$error');
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 已配置的设备：显示二维码给另一台设备扫。
+  void _showPairCode() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const SyncPairPage()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -160,6 +240,15 @@ class _SyncPageState extends ConsumerState<SyncPage> {
               padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
               children: [
                 _StatusCard(state: state),
+                if (!state.configured) ...[
+                  const SizedBox(height: 16),
+                  _OnboardingCard(
+                    canScan: !kIsWeb && (Platform.isAndroid || Platform.isIOS),
+                    busy: _busy,
+                    onCreate: _createSpace,
+                    onScan: _scanToJoin,
+                  ),
+                ],
                 const SizedBox(height: 16),
                 Card(
                   child: Padding(
@@ -232,6 +321,14 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                             ),
                           ],
                         ),
+                        if (state.configured) ...[
+                          const SizedBox(height: 8),
+                          OutlinedButton.icon(
+                            onPressed: _busy ? null : _showPairCode,
+                            icon: const Icon(Icons.qr_code_2),
+                            label: const Text('显示配对二维码'),
+                          ),
+                        ],
                         const SizedBox(height: 8),
                         if (_testError != null) ...[
                           const SizedBox(height: 8),
@@ -407,6 +504,93 @@ class _Notice extends StatelessWidget {
           ),
         ),
       ],
+    );
+  }
+}
+
+/// 未配置时的引导卡：新用户建空间、老用户扫码加入、或者直接手填。
+///
+/// 这一段是「普通用户能不能自己把云同步跑起来」的关键 —— 以前他们卡在
+/// 「同步码从哪来」，现在点一下按钮就有了。
+class _OnboardingCard extends StatelessWidget {
+  const _OnboardingCard({
+    required this.canScan,
+    required this.busy,
+    required this.onCreate,
+    required this.onScan,
+  });
+
+  /// 桌面端没有相机，扫码按钮直接不出现。
+  final bool canScan;
+  final bool busy;
+  final VoidCallback onCreate;
+  final VoidCallback onScan;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return Card(
+      child: Padding(
+        padding: const EdgeInsets.all(16),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text('第一次使用', style: theme.textTheme.titleSmall),
+            const SizedBox(height: 8),
+            Text(
+              '新用户点第一个按钮，会自动开通一个同步空间并填好同步码；'
+              '已经有一台设备在同步的，用第二个按钮把它接过来。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+                height: 1.6,
+              ),
+            ),
+            const SizedBox(height: 14),
+            SizedBox(
+              width: double.infinity,
+              child: FilledButton.icon(
+                onPressed: busy ? null : onCreate,
+                icon: const Icon(Icons.add_circle_outline),
+                label: const Text('创建新的同步空间'),
+              ),
+            ),
+            if (canScan) ...[
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton.icon(
+                  onPressed: busy ? null : onScan,
+                  icon: const Icon(Icons.qr_code_scanner),
+                  label: const Text('扫码加入已有的空间'),
+                ),
+              ),
+            ],
+            const SizedBox(height: 14),
+            Row(
+              children: [
+                const Expanded(child: Divider()),
+                Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 10),
+                  child: Text(
+                    '已有同步码',
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: theme.colorScheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+                const Expanded(child: Divider()),
+              ],
+            ),
+            const SizedBox(height: 6),
+            Text(
+              '在下面直接填服务地址和同步码。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.onSurfaceVariant,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

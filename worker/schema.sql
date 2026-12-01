@@ -45,3 +45,16 @@ CREATE TABLE IF NOT EXISTS devices (
   last_seen INTEGER NOT NULL DEFAULT 0,
   PRIMARY KEY (space_id, id)
 );
+
+-- 一次性配对码：电脑展示二维码，手机扫走换同步码。
+--
+-- 这里**故意存了同步码明文**：配对本质就是「把已经验证过的凭据交给另一台
+-- 设备」，而服务端只存哈希，没法反推。所以只能临时存一份，5 分钟有效、
+-- 用过即删。风险窗口很小，换来的是不用在多台设备之间手抄 64 位字符。
+CREATE TABLE IF NOT EXISTS pair_codes (
+  code       TEXT PRIMARY KEY,
+  space_id   TEXT NOT NULL,
+  token      TEXT NOT NULL,
+  expires_at INTEGER NOT NULL
+);
+

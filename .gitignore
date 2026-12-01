@@ -68,3 +68,6 @@ __pycache__/
 /worker/node_modules/
 /worker/.wrangler/
 /worker/.dev.vars
+
+# 本地部署配置：含真实域名、D1 id、发信地址，模板见 worker/wrangler.example.toml
+/worker/wrangler.toml

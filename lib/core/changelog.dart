@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.16.4';
+const String kAppVersion = '0.16.5';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 34;
+const int kAppBuild = 35;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,30 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.16.5',
+    date: '2026-12-01',
+    title: '云同步不用再手抄同步码了',
+    summary: '新用户点一下就能开通同步空间，换设备时用二维码扫一下，地址和同步码自动填好。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '「设置 → 云同步」新增「创建新的同步空间」：点一下自动开通并填好同步码，不用再手抄那串字符',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '新增「显示配对二维码」：另一台设备对着扫一下，就能加入同一份数据',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '手机端点「扫码加入已有的空间」，扫完自动填好服务地址和同步码',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '配对码 5 分钟内有效、只能用一次；二维码里不放同步码本身，截图外传也不会泄露长期凭据',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.16.4',
     date: '2026-12-01',

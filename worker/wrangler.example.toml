@@ -1,0 +1,35 @@
+# 这是模板。复制一份成 wrangler.toml 再填自己的值：
+#
+#   Copy-Item wrangler.example.toml wrangler.toml
+#
+# wrangler.toml 已在 .gitignore 里，真实的域名和 D1 id 不会进仓库。
+# 仓库里只保留这份不含任何真实信息的模板。
+
+name = "qingdan-sync"
+main = "src/index.ts"
+compatibility_date = "2025-01-01"
+
+# 自定义域名：zone 已托管到 Cloudflare 后，把 sync.example.com 换成你的子域名，
+# 再取消下面两行的注释。deploy 会自动建 DNS 记录并签证书。
+# （*.workers.dev 在国内被 DNS 污染，App 必须用自定义域名）
+#
+# [[routes]]
+# pattern = "sync.example.com"
+# custom_domain = true
+
+# D1 数据库绑定：
+#   npx wrangler d1 create qingdan-sync --location=apac
+# 把下面两行的名字和 id 换成输出里的值。
+[[d1_databases]]
+binding = "DB"
+database_name = "qingdan-sync"
+database_id = "REPLACE_WITH_YOUR_DATABASE_ID"
+
+# 每天凌晨 3 点压缩变更流（清掉所有设备都已拉过的部分）。
+[triggers]
+crons = ["0 3 * * *"]
+
+# 非敏感配置。API Key 不放这里，用 `wrangler secret put RESEND_API_KEY`。
+[vars]
+# Resend 里已验证的发信域名，换成你自己的。
+MAIL_FROM = "朝暮Todo <noreply@mail.example.com>"

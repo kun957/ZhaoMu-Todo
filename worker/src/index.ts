@@ -10,6 +10,8 @@
 
 export interface Env {
   DB: D1Database;
+  /** 可选：配置后，`/space/create` 必须带上 `x-invite-code` 才能建空间。 */
+  INVITE_CODE?: string;
 }
 
 /** 客户端推上来的一条变更。 */
@@ -51,12 +53,18 @@ const json = (data: unknown, status = 200): Response =>
     },
   });
 
-/** 同步码 → space_id。空串表示认证失败。 */
-async function authenticate(req: Request, env: Env): Promise<string> {
+/** 认证结果。带上明文 token 是为了 `/pair/create` 能把它临时存进配对码。 */
+interface Auth {
+  spaceId: string;
+  token: string;
+}
+
+/** 同步码 → 认证结果。null 表示认证失败。 */
+async function authenticate(req: Request, env: Env): Promise<Auth | null> {
   const header = req.headers.get('authorization') ?? '';
-  if (!header.toLowerCase().startsWith('bearer ')) return '';
+  if (!header.toLowerCase().startsWith('bearer ')) return null;
   const token = header.slice(7).trim();
-  if (!token) return '';
+  if (!token) return null;
 
   // 同步码本身是高熵随机串，SHA-256 足够，不需要 bcrypt/argon2
   // （那种算法是为低熵口令设计的，在这里只会拖慢每次请求）。
@@ -64,7 +72,28 @@ async function authenticate(req: Request, env: Env): Promise<string> {
   const row = await env.DB.prepare('SELECT id FROM spaces WHERE token_hash = ?')
     .bind(hash)
     .first<{ id: string }>();
-  return row?.id ?? '';
+  if (!row) return null;
+  return { spaceId: row.id, token };
+}
+
+/** 32 字节随机数 → 64 位十六进制。这就是同步码。 */
+function randomToken(): string {
+  const bytes = new Uint8Array(32);
+  crypto.getRandomValues(bytes);
+  return [...bytes].map((b) => b.toString(16).padStart(2, '0')).join('');
+}
+
+/** 配对码用的字母表：去掉了 0/O/1/I 这些看错的字符。 */
+const PAIR_ALPHABET = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+
+function randomPairCode(length = 6): string {
+  const bytes = new Uint8Array(length);
+  crypto.getRandomValues(bytes);
+  let out = '';
+  for (const byte of bytes) {
+    out += PAIR_ALPHABET[byte % PAIR_ALPHABET.length];
+  }
+  return out;
 }
 
 async function sha256Hex(text: string): Promise<string> {
@@ -271,6 +300,102 @@ async function handleStatus(env: Env, spaceId: string): Promise<Response> {
   });
 }
 
+/**
+ * POST /space/create —— 新用户开一个空间。
+ *
+ * 这是唯一不需要同步码的写接口，所以配了 `INVITE_CODE` 就必须带邀请码，
+ * 否则任何人都能刷你的 D1 存储额度。
+ */
+async function handleCreateSpace(req: Request, env: Env): Promise<Response> {
+  const invite = env.INVITE_CODE;
+  if (invite) {
+    const provided = req.headers.get('x-invite-code') ?? '';
+    if (provided !== invite) return json({ error: 'invite required' }, 403);
+  }
+
+  let name = '我的待办';
+  try {
+    const body = (await req.json()) as { name?: string };
+    const raw = String(body.name ?? '').trim();
+    if (raw) name = raw.slice(0, 40);
+  } catch {
+    // 没有 body 就用默认名字，不算错误。
+  }
+
+  const token = randomToken();
+  const hash = await sha256Hex(token);
+  const spaceId = crypto.randomUUID();
+  await env.DB.prepare(
+    'INSERT INTO spaces (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)',
+  )
+    .bind(spaceId, name, hash, Date.now())
+    .run();
+
+  return json({ version: 1, token, spaceId, name });
+}
+
+/**
+ * POST /pair/create —— 已配置的设备生成一个配对码，用来给另一台设备扫。
+ *
+ * 同一空间只保留最新的一个码：用户重新点「显示二维码」时，旧码立刻作废，
+ * 免得屏幕上出现好几个码不知道扫哪个。
+ */
+async function handlePairCreate(
+  req: Request,
+  env: Env,
+  auth: Auth,
+): Promise<Response> {
+  const code = randomPairCode();
+  const expiresAt = Date.now() + 5 * 60 * 1000;
+
+  await env.DB.prepare('DELETE FROM pair_codes WHERE space_id = ?')
+    .bind(auth.spaceId)
+    .run();
+  await env.DB.prepare(
+    'INSERT INTO pair_codes (code, space_id, token, expires_at) VALUES (?, ?, ?, ?)',
+  )
+    .bind(code, auth.spaceId, auth.token, expiresAt)
+    .run();
+
+  const here = new URL(req.url);
+  return json({
+    version: 1,
+    code,
+    expiresAt,
+    url: `${here.protocol}//${here.host}`,
+  });
+}
+
+/** POST /pair/claim —— 新设备拿配对码换同步码。一次性，用过即焚。 */
+async function handlePairClaim(req: Request, env: Env): Promise<Response> {
+  let code = '';
+  try {
+    const body = (await req.json()) as { code?: string };
+    code = String(body.code ?? '')
+      .trim()
+      .toUpperCase();
+  } catch {
+    return json({ error: 'invalid json' }, 400);
+  }
+  if (!code) return json({ error: 'code required' }, 400);
+
+  const row = await env.DB.prepare(
+    'SELECT space_id, token, expires_at FROM pair_codes WHERE code = ?',
+  )
+    .bind(code)
+    .first<{ space_id: string; token: string; expires_at: number }>();
+
+  if (!row) return json({ error: 'code not found' }, 404);
+  if (row.expires_at < Date.now()) {
+    await env.DB.prepare('DELETE FROM pair_codes WHERE code = ?').bind(code).run();
+    return json({ error: 'code expired' }, 410);
+  }
+
+  // 一次性凭据：换出去就删，防止同一个码被重复使用。
+  await env.DB.prepare('DELETE FROM pair_codes WHERE code = ?').bind(code).run();
+  return json({ version: 1, token: row.token, spaceId: row.space_id });
+}
+
 /** payload 存的是 JSON 字符串；解析失败就原样返回，别让一行坏数据拖垮整次拉取。 */
 function parsePayload(raw: string): unknown {
   try {
@@ -297,17 +422,28 @@ export default {
       });
     }
 
-    const spaceId = await authenticate(req, env);
-    if (!spaceId) return json({ error: 'unauthorized' }, 401);
+    // 这两个入口不需要同步码：一个用来建空间，一个用来拿配对码换同步码。
+    if (req.method === 'POST' && url.pathname === '/space/create') {
+      return handleCreateSpace(req, env);
+    }
+    if (req.method === 'POST' && url.pathname === '/pair/claim') {
+      return handlePairClaim(req, env);
+    }
 
+    const auth = await authenticate(req, env);
+    if (!auth) return json({ error: 'unauthorized' }, 401);
+
+    if (req.method === 'POST' && url.pathname === '/pair/create') {
+      return handlePairCreate(req, env, auth);
+    }
     if (req.method === 'GET' && url.pathname === '/sync/pull') {
-      return handlePull(url, env, spaceId);
+      return handlePull(url, env, auth.spaceId);
     }
     if (req.method === 'POST' && url.pathname === '/sync/push') {
-      return handlePush(req, env, spaceId);
+      return handlePush(req, env, auth.spaceId);
     }
     if (req.method === 'GET' && url.pathname === '/sync/status') {
-      return handleStatus(env, spaceId);
+      return handleStatus(env, auth.spaceId);
     }
     if (url.pathname === '/') {
       return json({ service: 'qingdan-sync', version: 1 });

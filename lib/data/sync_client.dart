@@ -117,6 +117,43 @@ class SyncServerStatus {
   final int lastSeq;
 }
 
+/// 新建空间的结果。
+class CreatedSpace {
+  const CreatedSpace({
+    required this.token,
+    required this.spaceId,
+    required this.name,
+  });
+
+  /// 同步码，App 里直接存下来。
+  final String token;
+  final String spaceId;
+  final String name;
+}
+
+/// 一个还没被扫走的一次性配对码。
+class PairTicket {
+  const PairTicket({
+    required this.code,
+    required this.expiresAt,
+    required this.url,
+  });
+
+  final String code;
+  final DateTime expiresAt;
+
+  /// 服务地址，二维码里会带上，扫码端不用再手填。
+  final String url;
+}
+
+/// 用配对码换到的结果。
+class ClaimedSpace {
+  const ClaimedSpace({required this.token, required this.spaceId});
+
+  final String token;
+  final String spaceId;
+}
+
 /// 同步接口调用失败。
 ///
 /// [retryable] 区分「网络抖动、稍后重试可能成功」和「地址错了、token 不对，
@@ -182,6 +219,84 @@ class SyncClient {
       devices: _asInt(data['devices']),
       lastSeq: _asInt(data['lastSeq']),
     );
+  }
+
+  /// 新建一个空间，拿回同步码。
+  ///
+  /// 这是不需要现有同步码的接口，所以 [inviteCode] 是给自建服务端留的口子：
+  /// 只要服务端配了 `INVITE_CODE`，没带对的邀请码就会被拒。
+  Future<CreatedSpace> createSpace({
+    String name = '',
+    String inviteCode = '',
+  }) async {
+    final headers = <String, String>{
+      'Content-Type': 'application/json; charset=utf-8',
+      'Accept': 'application/json',
+      if (inviteCode.trim().isNotEmpty) 'x-invite-code': inviteCode.trim(),
+    };
+    final data = await _send(
+      () => _client.post(
+        _uri('/space/create'),
+        headers: headers,
+        body: utf8.encode(jsonEncode(<String, String>{'name': name})),
+      ),
+    );
+    final token = '${data['token'] ?? ''}'.trim();
+    if (token.isEmpty) {
+      throw const SyncApiException('服务端没有返回同步码，确认地址指向的是同步服务');
+    }
+    return CreatedSpace(
+      token: token,
+      spaceId: '${data['spaceId'] ?? ''}',
+      name: '${data['name'] ?? ''}',
+    );
+  }
+
+  /// 生成一个一次性配对码，用来给另一台设备扫码。
+  Future<PairTicket> createPairTicket() async {
+    final data = await _post('/pair/create', const <String, dynamic>{});
+    final code = '${data['code'] ?? ''}'.trim();
+    if (code.isEmpty) {
+      throw const SyncApiException('服务端没有返回配对码');
+    }
+    final expires = _asInt(data['expiresAt']);
+    return PairTicket(
+      code: code,
+      expiresAt: expires > 0
+          ? DateTime.fromMillisecondsSinceEpoch(expires)
+          : DateTime.now().add(const Duration(minutes: 5)),
+      url: '${data['url'] ?? _baseUrl}',
+    );
+  }
+
+  /// 用配对码换同步码。不需要现有凭据，所以是静态方法：新设备还没配置。
+  static Future<ClaimedSpace> claimPairCode({
+    required String baseUrl,
+    required String code,
+  }) async {
+    final client = SyncClient(baseUrl: baseUrl, token: '');
+    try {
+      final data = await client._send(
+        () => client._client.post(
+          client._uri('/pair/claim'),
+          headers: const <String, String>{
+            'Content-Type': 'application/json; charset=utf-8',
+            'Accept': 'application/json',
+          },
+          body: utf8.encode(jsonEncode(<String, String>{'code': code})),
+        ),
+      );
+      final token = '${data['token'] ?? ''}'.trim();
+      if (token.isEmpty) {
+        throw const SyncApiException('配对码无效或已过期');
+      }
+      return ClaimedSpace(
+        token: token,
+        spaceId: '${data['spaceId'] ?? ''}',
+      );
+    } finally {
+      client.close();
+    }
   }
 
   /// 拉增量。
