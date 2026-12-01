@@ -66,6 +66,12 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
       defaultConstraints:
           GeneratedColumn.constraintIsAlways('CHECK ("deleted" IN (0, 1))'),
       defaultValue: const Constant(false));
+  static const VerificationMeta _deletedAtMeta =
+      const VerificationMeta('deletedAt');
+  @override
+  late final GeneratedColumn<DateTime> deletedAt = GeneratedColumn<DateTime>(
+      'deleted_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
   static const VerificationMeta _sortOrderMeta =
       const VerificationMeta('sortOrder');
   @override
@@ -116,6 +122,7 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
         priority,
         done,
         deleted,
+        deletedAt,
         sortOrder,
         priorityRank,
         createdAt,
@@ -169,6 +176,10 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
     if (data.containsKey('deleted')) {
       context.handle(_deletedMeta,
           deleted.isAcceptableOrUnknown(data['deleted']!, _deletedMeta));
+    }
+    if (data.containsKey('deleted_at')) {
+      context.handle(_deletedAtMeta,
+          deletedAt.isAcceptableOrUnknown(data['deleted_at']!, _deletedAtMeta));
     }
     if (data.containsKey('sort_order')) {
       context.handle(_sortOrderMeta,
@@ -229,6 +240,8 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
           .read(DriftSqlType.bool, data['${effectivePrefix}done'])!,
       deleted: attachedDatabase.typeMapping
           .read(DriftSqlType.bool, data['${effectivePrefix}deleted'])!,
+      deletedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}deleted_at']),
       sortOrder: attachedDatabase.typeMapping
           .read(DriftSqlType.double, data['${effectivePrefix}sort_order'])!,
       priorityRank: attachedDatabase.typeMapping
@@ -274,6 +287,13 @@ class Task extends DataClass implements Insertable<Task> {
   final bool done;
   final bool deleted;
 
+  /// 删除时间，只在 [deleted] 为 true 时有意义。
+  ///
+  /// 回收站按它倒序（最近删的在最上面），界面上也靠它显示「删了多久」。
+  /// 旧数据里已删除的任务没有这个值：迁移时用 [updatedAt] 回填，
+  /// 读取时再退回 [updatedAt]，保证老用户的回收站也有合理顺序。
+  final DateTime? deletedAt;
+
   /// 手动拖拽排序，步长 1000，留出中值插入的空间。
   final double sortOrder;
 
@@ -301,6 +321,7 @@ class Task extends DataClass implements Insertable<Task> {
       required this.priority,
       required this.done,
       required this.deleted,
+      this.deletedAt,
       required this.sortOrder,
       this.priorityRank,
       required this.createdAt,
@@ -322,6 +343,9 @@ class Task extends DataClass implements Insertable<Task> {
     map['priority'] = Variable<int>(priority);
     map['done'] = Variable<bool>(done);
     map['deleted'] = Variable<bool>(deleted);
+    if (!nullToAbsent || deletedAt != null) {
+      map['deleted_at'] = Variable<DateTime>(deletedAt);
+    }
     map['sort_order'] = Variable<double>(sortOrder);
     if (!nullToAbsent || priorityRank != null) {
       map['priority_rank'] = Variable<double>(priorityRank);
@@ -348,6 +372,9 @@ class Task extends DataClass implements Insertable<Task> {
       priority: Value(priority),
       done: Value(done),
       deleted: Value(deleted),
+      deletedAt: deletedAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(deletedAt),
       sortOrder: Value(sortOrder),
       priorityRank: priorityRank == null && nullToAbsent
           ? const Value.absent()
@@ -373,6 +400,7 @@ class Task extends DataClass implements Insertable<Task> {
       priority: serializer.fromJson<int>(json['priority']),
       done: serializer.fromJson<bool>(json['done']),
       deleted: serializer.fromJson<bool>(json['deleted']),
+      deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
       sortOrder: serializer.fromJson<double>(json['sortOrder']),
       priorityRank: serializer.fromJson<double?>(json['priorityRank']),
       createdAt: serializer.fromJson<DateTime>(json['createdAt']),
@@ -393,6 +421,7 @@ class Task extends DataClass implements Insertable<Task> {
       'priority': serializer.toJson<int>(priority),
       'done': serializer.toJson<bool>(done),
       'deleted': serializer.toJson<bool>(deleted),
+      'deletedAt': serializer.toJson<DateTime?>(deletedAt),
       'sortOrder': serializer.toJson<double>(sortOrder),
       'priorityRank': serializer.toJson<double?>(priorityRank),
       'createdAt': serializer.toJson<DateTime>(createdAt),
@@ -411,6 +440,7 @@ class Task extends DataClass implements Insertable<Task> {
           int? priority,
           bool? done,
           bool? deleted,
+          Value<DateTime?> deletedAt = const Value.absent(),
           double? sortOrder,
           Value<double?> priorityRank = const Value.absent(),
           DateTime? createdAt,
@@ -427,6 +457,7 @@ class Task extends DataClass implements Insertable<Task> {
         priority: priority ?? this.priority,
         done: done ?? this.done,
         deleted: deleted ?? this.deleted,
+        deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
         sortOrder: sortOrder ?? this.sortOrder,
         priorityRank:
             priorityRank.present ? priorityRank.value : this.priorityRank,
@@ -447,6 +478,7 @@ class Task extends DataClass implements Insertable<Task> {
       priority: data.priority.present ? data.priority.value : this.priority,
       done: data.done.present ? data.done.value : this.done,
       deleted: data.deleted.present ? data.deleted.value : this.deleted,
+      deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
       sortOrder: data.sortOrder.present ? data.sortOrder.value : this.sortOrder,
       priorityRank: data.priorityRank.present
           ? data.priorityRank.value
@@ -471,6 +503,7 @@ class Task extends DataClass implements Insertable<Task> {
           ..write('priority: $priority, ')
           ..write('done: $done, ')
           ..write('deleted: $deleted, ')
+          ..write('deletedAt: $deletedAt, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('priorityRank: $priorityRank, ')
           ..write('createdAt: $createdAt, ')
@@ -491,6 +524,7 @@ class Task extends DataClass implements Insertable<Task> {
       priority,
       done,
       deleted,
+      deletedAt,
       sortOrder,
       priorityRank,
       createdAt,
@@ -509,6 +543,7 @@ class Task extends DataClass implements Insertable<Task> {
           other.priority == this.priority &&
           other.done == this.done &&
           other.deleted == this.deleted &&
+          other.deletedAt == this.deletedAt &&
           other.sortOrder == this.sortOrder &&
           other.priorityRank == this.priorityRank &&
           other.createdAt == this.createdAt &&
@@ -526,6 +561,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
   final Value<int> priority;
   final Value<bool> done;
   final Value<bool> deleted;
+  final Value<DateTime?> deletedAt;
   final Value<double> sortOrder;
   final Value<double?> priorityRank;
   final Value<DateTime> createdAt;
@@ -542,6 +578,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.priority = const Value.absent(),
     this.done = const Value.absent(),
     this.deleted = const Value.absent(),
+    this.deletedAt = const Value.absent(),
     this.sortOrder = const Value.absent(),
     this.priorityRank = const Value.absent(),
     this.createdAt = const Value.absent(),
@@ -559,6 +596,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.priority = const Value.absent(),
     this.done = const Value.absent(),
     this.deleted = const Value.absent(),
+    this.deletedAt = const Value.absent(),
     this.sortOrder = const Value.absent(),
     this.priorityRank = const Value.absent(),
     required DateTime createdAt,
@@ -579,6 +617,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     Expression<int>? priority,
     Expression<bool>? done,
     Expression<bool>? deleted,
+    Expression<DateTime>? deletedAt,
     Expression<double>? sortOrder,
     Expression<double>? priorityRank,
     Expression<DateTime>? createdAt,
@@ -596,6 +635,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       if (priority != null) 'priority': priority,
       if (done != null) 'done': done,
       if (deleted != null) 'deleted': deleted,
+      if (deletedAt != null) 'deleted_at': deletedAt,
       if (sortOrder != null) 'sort_order': sortOrder,
       if (priorityRank != null) 'priority_rank': priorityRank,
       if (createdAt != null) 'created_at': createdAt,
@@ -615,6 +655,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       Value<int>? priority,
       Value<bool>? done,
       Value<bool>? deleted,
+      Value<DateTime?>? deletedAt,
       Value<double>? sortOrder,
       Value<double?>? priorityRank,
       Value<DateTime>? createdAt,
@@ -631,6 +672,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       priority: priority ?? this.priority,
       done: done ?? this.done,
       deleted: deleted ?? this.deleted,
+      deletedAt: deletedAt ?? this.deletedAt,
       sortOrder: sortOrder ?? this.sortOrder,
       priorityRank: priorityRank ?? this.priorityRank,
       createdAt: createdAt ?? this.createdAt,
@@ -668,6 +710,9 @@ class TasksCompanion extends UpdateCompanion<Task> {
     if (deleted.present) {
       map['deleted'] = Variable<bool>(deleted.value);
     }
+    if (deletedAt.present) {
+      map['deleted_at'] = Variable<DateTime>(deletedAt.value);
+    }
     if (sortOrder.present) {
       map['sort_order'] = Variable<double>(sortOrder.value);
     }
@@ -703,6 +748,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
           ..write('priority: $priority, ')
           ..write('done: $done, ')
           ..write('deleted: $deleted, ')
+          ..write('deletedAt: $deletedAt, ')
           ..write('sortOrder: $sortOrder, ')
           ..write('priorityRank: $priorityRank, ')
           ..write('createdAt: $createdAt, ')
@@ -1565,6 +1611,7 @@ typedef $$TasksTableCreateCompanionBuilder = TasksCompanion Function({
   Value<int> priority,
   Value<bool> done,
   Value<bool> deleted,
+  Value<DateTime?> deletedAt,
   Value<double> sortOrder,
   Value<double?> priorityRank,
   required DateTime createdAt,
@@ -1582,6 +1629,7 @@ typedef $$TasksTableUpdateCompanionBuilder = TasksCompanion Function({
   Value<int> priority,
   Value<bool> done,
   Value<bool> deleted,
+  Value<DateTime?> deletedAt,
   Value<double> sortOrder,
   Value<double?> priorityRank,
   Value<DateTime> createdAt,
@@ -1622,6 +1670,9 @@ class $$TasksTableFilterComposer extends Composer<_$AppDatabase, $TasksTable> {
 
   ColumnFilters<bool> get deleted => $composableBuilder(
       column: $table.deleted, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get deletedAt => $composableBuilder(
+      column: $table.deletedAt, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<double> get sortOrder => $composableBuilder(
       column: $table.sortOrder, builder: (column) => ColumnFilters(column));
@@ -1676,6 +1727,9 @@ class $$TasksTableOrderingComposer
   ColumnOrderings<bool> get deleted => $composableBuilder(
       column: $table.deleted, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<DateTime> get deletedAt => $composableBuilder(
+      column: $table.deletedAt, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<double> get sortOrder => $composableBuilder(
       column: $table.sortOrder, builder: (column) => ColumnOrderings(column));
 
@@ -1729,6 +1783,9 @@ class $$TasksTableAnnotationComposer
   GeneratedColumn<bool> get deleted =>
       $composableBuilder(column: $table.deleted, builder: (column) => column);
 
+  GeneratedColumn<DateTime> get deletedAt =>
+      $composableBuilder(column: $table.deletedAt, builder: (column) => column);
+
   GeneratedColumn<double> get sortOrder =>
       $composableBuilder(column: $table.sortOrder, builder: (column) => column);
 
@@ -1779,6 +1836,7 @@ class $$TasksTableTableManager extends RootTableManager<
             Value<int> priority = const Value.absent(),
             Value<bool> done = const Value.absent(),
             Value<bool> deleted = const Value.absent(),
+            Value<DateTime?> deletedAt = const Value.absent(),
             Value<double> sortOrder = const Value.absent(),
             Value<double?> priorityRank = const Value.absent(),
             Value<DateTime> createdAt = const Value.absent(),
@@ -1796,6 +1854,7 @@ class $$TasksTableTableManager extends RootTableManager<
             priority: priority,
             done: done,
             deleted: deleted,
+            deletedAt: deletedAt,
             sortOrder: sortOrder,
             priorityRank: priorityRank,
             createdAt: createdAt,
@@ -1813,6 +1872,7 @@ class $$TasksTableTableManager extends RootTableManager<
             Value<int> priority = const Value.absent(),
             Value<bool> done = const Value.absent(),
             Value<bool> deleted = const Value.absent(),
+            Value<DateTime?> deletedAt = const Value.absent(),
             Value<double> sortOrder = const Value.absent(),
             Value<double?> priorityRank = const Value.absent(),
             required DateTime createdAt,
@@ -1830,6 +1890,7 @@ class $$TasksTableTableManager extends RootTableManager<
             priority: priority,
             done: done,
             deleted: deleted,
+            deletedAt: deletedAt,
             sortOrder: sortOrder,
             priorityRank: priorityRank,
             createdAt: createdAt,

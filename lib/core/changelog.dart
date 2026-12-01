@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.16.2';
+const String kAppVersion = '0.16.3';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 32;
+const int kAppBuild = 33;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,30 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.16.3',
+    date: '2026-11-30',
+    title: '删掉的任务能找回来了',
+    summary: '左滑或从编辑面板删掉的待办不再直接消失，而是先收进「回收站」，随时能恢复；原来写的笔记和图片也会一起回来。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '设置里新增「回收站」：删掉的待办都收在这里，可以逐条恢复，也能一次清空',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '左滑删除、或点编辑面板里的「删除」之后，屏幕下方会弹出「撤销」，点一下立刻把刚才那条放回原处',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '回收站里每条都显示原来的日期和删除时间；彻底删除前会再问一次',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '回收站不会自动清空，想清理时自己在页面右上角点「清空」',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.16.2',
     date: '2026-11-30',

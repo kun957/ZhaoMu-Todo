@@ -424,14 +424,115 @@ class TaskRepository {
     return rows.fold<int>(0, (sum, a) => sum + a.byteSize);
   }
 
-  /// 软删除：只打墓碑，等同步完成后再做物理清理。
+  /// 软删除：打墓碑并记下删除时间，任务随即进入回收站。
+  ///
+  /// 这里不做物理删除，也不动附件记录：从回收站恢复后，笔记里的图片还要能读。
   Future<void> softDelete(String id) async {
-    await (_db.update(_db.tasks)..where((t) => t.id.equals(id))).write(
+    final now = DateTime.now();
+    await (_db.update(_db.tasks)
+          ..where((t) => t.id.equals(id) & t.deleted.equals(false)))
+        .write(
       TasksCompanion(
         deleted: Value(true),
+        deletedAt: Value(now),
+        updatedAt: Value(now),
+      ),
+    );
+  }
+
+  /// 回收站：已软删除的任务，最近删的排在最前。
+  ///
+  /// 旧数据可能没有 `deletedAt`（迁移前的墓碑），排序时退回 `updatedAt`；
+  /// 界面上显示删除时间也按同样的规则回退。
+  Stream<List<Task>> watchTrash() {
+    final query = _db.select(_db.tasks)
+      ..where((t) => t.deleted.equals(true))
+      ..orderBy([
+        (t) => OrderingTerm(
+              expression: t.deletedAt,
+              mode: OrderingMode.desc,
+            ),
+        (t) => OrderingTerm(
+              expression: t.updatedAt,
+              mode: OrderingMode.desc,
+            ),
+      ]);
+    return query.watch();
+  }
+
+  /// 回收站里当前有多少条（设置页入口的副标题用）。
+  Future<int> trashCount() async {
+    final count = _db.tasks.id.count();
+    final query = _db.selectOnly(_db.tasks)
+      ..addColumns([count])
+      ..where(_db.tasks.deleted.equals(true));
+    final row = await query.getSingle();
+    return row.read(count) ?? 0;
+  }
+
+  /// 从回收站恢复一条任务。
+  ///
+  /// 只清墓碑和删除时间，标题、备注、笔记、日期、排序、完成状态都是删除前的样子。
+  /// 返回值表示是否真的恢复了（任务不存在或本来就没删时为 false）。
+  Future<bool> restore(String id) async {
+    final rows = await (_db.update(_db.tasks)
+          ..where((t) => t.id.equals(id) & t.deleted.equals(true)))
+        .write(
+      TasksCompanion(
+        deleted: const Value(false),
+        deletedAt: const Value(null),
         updatedAt: Value(DateTime.now()),
       ),
     );
+    return rows > 0;
+  }
+
+  /// 从回收站彻底删掉一条任务：连同它的附件记录。
+  ///
+  /// 只对已删除的任务生效，避免界面误调用把正常任务物理删掉。
+  /// 附件文件由调用方删除（仓储不碰文件系统）。
+  Future<bool> purge(String id) {
+    return _db.transaction(() async {
+      final task = await (_db.select(_db.tasks)
+            ..where((t) => t.id.equals(id) & t.deleted.equals(true)))
+          .getSingleOrNull();
+      if (task == null) return false;
+      await (_db.delete(_db.attachments)..where((a) => a.taskId.equals(id)))
+          .go();
+      await (_db.delete(_db.tasks)..where((t) => t.id.equals(id))).go();
+      return true;
+    });
+  }
+
+  /// 已删除任务名下的全部附件记录（清空回收站时连图片文件一起删）。
+  Future<List<Attachment>> trashAttachments() async {
+    final ids = [
+      for (final task
+          in await (_db.select(_db.tasks)
+                ..where((t) => t.deleted.equals(true)))
+              .get())
+        task.id,
+    ];
+    if (ids.isEmpty) return const <Attachment>[];
+    return (_db.select(_db.attachments)..where((a) => a.taskId.isIn(ids)))
+        .get();
+  }
+
+  /// 清空回收站，返回物理删除的任务条数。
+  ///
+  /// 附件记录跟着任务一起清；图片文件和 [trashAttachments] 配合，由界面层删。
+  Future<int> purgeTrash() {
+    return _db.transaction(() async {
+      final tasks = await (_db.select(_db.tasks)
+            ..where((t) => t.deleted.equals(true)))
+          .get();
+      if (tasks.isEmpty) return 0;
+      final ids = [for (final task in tasks) task.id];
+      await (_db.delete(_db.attachments)..where((a) => a.taskId.isIn(ids)))
+          .go();
+      await (_db.delete(_db.tasks)..where((t) => t.deleted.equals(true))).go();
+      return tasks.length;
+    });
   }
 
   /// 按界面拖拽后的顺序重写 sortOrder。

@@ -519,6 +519,7 @@ class BackupService {
         'priority': t.priority,
         'done': t.done,
         'deleted': t.deleted,
+        'deletedAt': t.deletedAt?.toIso8601String(),
         'sortOrder': t.sortOrder,
         'priorityRank': t.priorityRank,
         'createdAt': t.createdAt.toIso8601String(),
@@ -598,6 +599,8 @@ class BackupService {
       priority: _intIn(row['priority'], 1).clamp(0, 2),
       done: _boolIn(row['done'], false),
       deleted: _boolIn(row['deleted'], false),
+      // 老备份里没有这个字段：回收站显示删除时间时会退回 updatedAt。
+      deletedAt: _dateIn(row['deletedAt']),
       sortOrder: _doubleIn(row['sortOrder'], 0),
       // 老备份里没有这个字段：留空就是「这个优先级组还没拖过顺序」，
       // 组内继续按时间排。

@@ -107,6 +107,14 @@ final openTasksProvider = StreamProvider<List<Task>>(
   (ref) => ref.watch(taskRepositoryProvider).watchOpen(),
 );
 
+/// 回收站里的任务（已软删除，最近删的在前）。
+///
+/// 设置页的入口副标题和回收站页共用它：在任何页面删掉任务，
+/// 这里都会立刻推一版新的，不用手动刷新。
+final trashTasksProvider = StreamProvider<List<Task>>(
+  (ref) => ref.watch(taskRepositoryProvider).watchTrash(),
+);
+
 /// 今天之前还没完成的待办（昨天遗留 + 更早的逾期）。
 ///
 /// 首页每天第一眼的「要不要移到今天」读它；跨过零点时 [todayProvider] 一变，

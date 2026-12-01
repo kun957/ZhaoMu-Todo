@@ -20,6 +20,7 @@ import '../calendar/calendar_providers.dart';
 import '../tasks/task_providers.dart';
 import 'changelog_page.dart';
 import 'data_view_page.dart';
+import 'trash_page.dart';
 
 /// 设置页：只放能用的开关和入口，不写开发计划或解释性文案。
 class SettingsPage extends ConsumerWidget {
@@ -28,6 +29,8 @@ class SettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
+    final trashCount =
+        ref.watch(trashTasksProvider).valueOrNull?.length ?? 0;
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -97,6 +100,22 @@ class SettingsPage extends ConsumerWidget {
                       onTap: () => Navigator.of(context).push(
                         MaterialPageRoute<void>(
                           builder: (_) => const DataViewPage(),
+                        ),
+                      ),
+                    ),
+                    const Divider(height: 1),
+                    ListTile(
+                      leading: const Icon(Icons.restore_from_trash_outlined),
+                      title: const Text('回收站'),
+                      subtitle: Text(
+                        trashCount == 0
+                            ? '没有已删除的待办'
+                            : '$trashCount 项已删除的待办，可随时恢复',
+                      ),
+                      trailing: const Icon(Icons.chevron_right),
+                      onTap: () => Navigator.of(context).push(
+                        MaterialPageRoute<void>(
+                          builder: (_) => const TrashPage(),
                         ),
                       ),
                     ),

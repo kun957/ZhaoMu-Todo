@@ -37,6 +37,13 @@ class Tasks extends Table {
 
   BoolColumn get deleted => boolean().withDefault(const Constant(false))();
 
+  /// 删除时间，只在 [deleted] 为 true 时有意义。
+  ///
+  /// 回收站按它倒序（最近删的在最上面），界面上也靠它显示「删了多久」。
+  /// 旧数据里已删除的任务没有这个值：迁移时用 [updatedAt] 回填，
+  /// 读取时再退回 [updatedAt]，保证老用户的回收站也有合理顺序。
+  DateTimeColumn get deletedAt => dateTime().nullable()();
+
   /// 手动拖拽排序，步长 1000，留出中值插入的空间。
   RealColumn get sortOrder => real().withDefault(const Constant(0))();
 
@@ -135,18 +142,21 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 5;
+  int get schemaVersion => 6;
 
   /// 迁移历史：
   /// * v1 → v2：新增专注记录表
   /// * v2 → v3：任务表新增 `recurrence`（重复规则）
   /// * v3 → v4：任务表新增 `priority_rank`（同优先级组内的手动顺序）
   /// * v4 → v5：任务表新增 `note_markdown`（Markdown 笔记），新增附件表
+  /// * v5 → v6：任务表新增 `deleted_at`（删除时间，回收站用）
   ///
   /// 一律用 createTable / addColumn，保证老用户升级时不会丢已有任务。
   /// `priority_rank` 是可空列，老数据留空即可——留空就是「组内还没拖过」，
   /// 排序仍然按截止日期走，不需要回填。
   /// `note_markdown` 同样可空：留空就是「还没写笔记」，不需要回填。
+  /// `deleted_at` 对已删除的旧任务用 `updated_at` 回填（软删除时更新过它），
+  /// 之后回收站才有「删除于哪天」可显示。
   @override
   MigrationStrategy get migration => MigrationStrategy(
         onCreate: (m) async => m.createAll(),
@@ -163,6 +173,12 @@ class AppDatabase extends _$AppDatabase {
           if (from < 5) {
             await m.addColumn(tasks, tasks.noteMarkdown);
             await m.createTable(attachments);
+          }
+          if (from < 6) {
+            await m.addColumn(tasks, tasks.deletedAt);
+            await customStatement(
+              'UPDATE tasks SET deleted_at = updated_at WHERE deleted = 1',
+            );
           }
         },
       );

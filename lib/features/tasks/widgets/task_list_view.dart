@@ -7,6 +7,7 @@ import '../../../core/task_sort.dart';
 import '../../../core/theme.dart';
 import '../../../data/database.dart';
 import '../task_providers.dart';
+import 'delete_feedback.dart';
 import 'task_tile.dart';
 
 /// 任务列表：未完成的排在上面、可以拖拽调整顺序；
@@ -161,7 +162,13 @@ class _TaskListViewState extends ConsumerState<TaskListView>
   }
 
   void _delete(Task task) {
-    unawaited(ref.read(taskRepositoryProvider).softDelete(task.id));
+    final repository = ref.read(taskRepositoryProvider);
+    unawaited(repository.softDelete(task.id));
+    showMovedToTrashSnackBar(
+      ScaffoldMessenger.of(context),
+      repository,
+      task,
+    );
   }
 
   /// 数据库的流把状态推回来之后，回收对应的动画控制器。

@@ -7,6 +7,7 @@ import '../../../data/database.dart';
 import '../../../data/note_attachments.dart';
 import '../task_note_page.dart';
 import '../task_providers.dart';
+import 'delete_feedback.dart';
 
 /// 任务编辑 / 新建面板：底部弹层与对话框共用同一套内容。
 ///
@@ -139,9 +140,14 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
   Future<void> _delete() async {
     final task = _task;
     if (task == null) return;
-    await ref.read(taskRepositoryProvider).softDelete(task.id);
+    final repository = ref.read(taskRepositoryProvider);
+    // 先拿到 messenger：面板 pop 之后 context 就不可用了，
+    // 但根 ScaffoldMessenger 还在，提示条照样能弹在列表页上。
+    final messenger = ScaffoldMessenger.of(context);
+    await repository.softDelete(task.id);
     if (!mounted) return;
     Navigator.of(context).pop();
+    showMovedToTrashSnackBar(messenger, repository, task);
   }
 
   Future<void> _pickDate() async {

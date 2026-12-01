@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -7,6 +9,7 @@ import '../../core/theme.dart';
 import '../../data/database.dart';
 import '../../data/task_repository.dart';
 import 'task_providers.dart';
+import 'widgets/delete_feedback.dart';
 import 'widgets/task_sort_button.dart';
 import 'widgets/task_tile.dart';
 
@@ -126,7 +129,15 @@ class AllTasksPage extends ConsumerWidget {
               : null,
           onToggle: () => repository.toggle(task),
           onTap: () => openTaskEditor(context, task),
-          onDelete: () => repository.softDelete(task.id),
+          onDelete: () {
+            final repo = repository;
+            unawaited(repo.softDelete(task.id));
+            showMovedToTrashSnackBar(
+              ScaffoldMessenger.of(context),
+              repo,
+              task,
+            );
+          },
         ),
       );
     }
