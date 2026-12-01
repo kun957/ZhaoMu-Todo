@@ -1,7 +1,7 @@
 name: todo
 description: 朝暮Todo —— 一款跨平台的待办事项与时间管理应用
 publish_to: 'none'
-version: 0.16.3+33
+version: 0.16.4+34
 
 environment:
   sdk: '>=3.6.0 <4.0.0'
@@ -33,6 +33,8 @@ dependencies:
   markdown: 7.3.0
   image: 4.3.0
   image_picker: ^1.2.4
+  # 云同步用的 HTTP 客户端（官方包，支持连接复用）
+  http: ^1.2.0
 
 dev_dependencies:
   flutter_test:

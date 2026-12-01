@@ -16,10 +16,12 @@ import '../../data/auto_backup.dart';
 import '../../data/backup_history.dart';
 import '../../data/backup_service.dart';
 import '../../data/public_backup_exporter.dart';
+import '../../data/sync_controller.dart';
 import '../calendar/calendar_providers.dart';
 import '../tasks/task_providers.dart';
 import 'changelog_page.dart';
 import 'data_view_page.dart';
+import 'sync_page.dart';
 import 'trash_page.dart';
 
 /// 设置页：只放能用的开关和入口，不写开发计划或解释性文案。
@@ -89,6 +91,8 @@ class SettingsPage extends ConsumerWidget {
                 const _SectionCard(children: [_CatchUpTile()]),
                 const SizedBox(height: 16),
                 const _SectionCard(children: [_BackupTile()]),
+                const SizedBox(height: 16),
+                const _SectionCard(children: [_SyncTile()]),
                 const SizedBox(height: 16),
                 _SectionCard(
                   children: [
@@ -813,6 +817,43 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
 }
 
 /// 更新日志入口：有新版本没看过时，右边挂一个「新」徽章。
+/// 云同步入口。副标题直接反映当前状态，不用点进去就知道有没有问题。
+class _SyncTile extends ConsumerWidget {
+  const _SyncTile();
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final state = ref.watch(syncControllerProvider);
+    final subtitle = switch (state) {
+      SyncState(configured: false) => '让手机和电脑共用同一份待办',
+      SyncState(syncing: true) => '正在同步…',
+      SyncState(error: final error?) => '上次同步失败：$error',
+      SyncState(pending: final pending) when pending > 0 =>
+        '已连接 · $pending 条待上传',
+      _ => _connectedLabel(state.lastSyncedAt),
+    };
+    return ListTile(
+      leading: const Icon(Icons.cloud_outlined),
+      title: const Text('云同步'),
+      subtitle: Text(subtitle),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const SyncPage()),
+      ),
+    );
+  }
+
+  static String _connectedLabel(DateTime? time) {
+    if (time == null) return '已连接，还没有同步过';
+    final diff = DateTime.now().difference(time);
+    if (diff.inMinutes < 1) return '已连接 · 刚刚同步';
+    if (diff.inHours < 1) return '已连接 · ${diff.inMinutes} 分钟前同步';
+    if (diff.inDays < 1) return '已连接 · ${diff.inHours} 小时前同步';
+    return '已连接 · ${diff.inDays} 天前同步';
+  }
+}
+
+/// 更新日志入口。
 class _ChangelogTile extends ConsumerWidget {
   const _ChangelogTile();
 

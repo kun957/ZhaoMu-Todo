@@ -1,0 +1,236 @@
+import 'dart:async';
+
+import 'package:drift/drift.dart' show TableUpdate;
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../core/theme_controller.dart';
+import '../features/tasks/task_providers.dart';
+import 'database.dart';
+import 'sync_client.dart';
+import 'sync_service.dart';
+import 'sync_store.dart';
+
+/// 设置页和同步页读的状态。
+class SyncState {
+  const SyncState({
+    this.configured = false,
+    this.syncing = false,
+    this.pending = 0,
+    this.lastSyncedAt,
+    this.error,
+    this.message,
+  });
+
+  /// 地址和同步码都填了。
+  final bool configured;
+
+  /// 正在同步（按钮转圈、禁止重复点）。
+  final bool syncing;
+
+  /// 还有多少行没推上去。
+  final int pending;
+
+  /// 最近一次成功同步的时间，从本地记录里恢复。
+  final DateTime? lastSyncedAt;
+
+  /// 最近一次失败的原因。
+  final String? error;
+
+  /// 最近一次成功的提示文案。
+  final String? message;
+
+  SyncState copyWith({
+    bool? configured,
+    bool? syncing,
+    int? pending,
+    DateTime? lastSyncedAt,
+    String? error,
+    String? message,
+    bool clearError = false,
+    bool clearMessage = false,
+  }) {
+    return SyncState(
+      configured: configured ?? this.configured,
+      syncing: syncing ?? this.syncing,
+      pending: pending ?? this.pending,
+      lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
+      error: clearError ? null : (error ?? this.error),
+      message: clearMessage ? null : (message ?? this.message),
+    );
+  }
+}
+
+/// 云同步的调度器。
+///
+/// 三件事：把配置读出来给界面、手动触发完整同步、数据一改就自动推一批。
+///
+/// 自动同步刻意只做「推」不做「拉」：用户连续打字时，每 3 秒拉一次全量
+/// 只会白白消耗往返；而「拉」在启动、回前台、手动刷新时做一次就够了。
+class SyncController extends StateNotifier<SyncState> {
+  SyncController({
+    required SyncService service,
+    required SyncStore store,
+    required AppDatabase db,
+    this.debounce = const Duration(seconds: 3),
+  })  : _service = service,
+        _store = store,
+        _db = db,
+        super(const SyncState());
+
+  final SyncService _service;
+  final SyncStore _store;
+  final AppDatabase _db;
+
+  /// 改动停下多久后自动推送。太短会在中文输入法连打时反复触发。
+  final Duration debounce;
+
+  StreamSubscription<Set<TableUpdate>>? _sub;
+  Timer? _timer;
+
+  /// 同步写入期间抑制自动调度。
+  ///
+  /// 推送成功后会写回 `rev`，那本身也是一次 UPDATE，会再触发一次自动同步；
+  /// 不挡住就会自己叫自己，形成小幅度的同步风暴。
+  int _suppress = 0;
+
+  bool _watching = false;
+
+  /// 开始监听数据库变更。重复调用无副作用。
+  void startWatching() {
+    if (_watching) return;
+    _watching = true;
+    _sub = _db.tableUpdates().listen(
+      (_) => _schedule(),
+      onError: (Object _) {
+        // 自动同步是尽力而为，监听本身出错不该影响本地使用。
+      },
+    );
+    unawaited(refresh());
+  }
+
+  /// 重新读配置和待上传条数。
+  Future<void> refresh() async {
+    final config = await _store.load();
+    final pending = await _service.pendingCount();
+    if (!mounted) return;
+    state = state.copyWith(
+      configured: config.configured,
+      pending: pending,
+      lastSyncedAt: config.lastSyncedAt,
+    );
+  }
+
+  /// 完整同步（拉 + 推）。手动点击、页面打开、回到前台时用。
+  Future<void> syncNow() async {
+    if (state.syncing) return;
+    state = state.copyWith(syncing: true, clearError: true, clearMessage: true);
+    _suppress++;
+    try {
+      final outcome = await _service.sync();
+      final pending = await _service.pendingCount();
+      if (!mounted) return;
+      state = state.copyWith(
+        syncing: false,
+        pending: pending,
+        lastSyncedAt: outcome.completedAt,
+        message: _describe(outcome),
+      );
+    } on SyncApiException catch (error) {
+      if (!mounted) return;
+      state = state.copyWith(syncing: false, error: error.message);
+    } catch (error) {
+      if (!mounted) return;
+      state = state.copyWith(syncing: false, error: '同步失败：$error');
+    } finally {
+      _suppress--;
+      _timer?.cancel();
+      await refresh();
+    }
+  }
+
+  /// 测试地址和同步码是否可用。
+  Future<SyncServerStatus> testConnection() => _service.testConnection();
+
+  void _schedule() {
+    if (_suppress > 0) return;
+    _timer?.cancel();
+    _timer = Timer(debounce, _autoPush);
+  }
+
+  Future<void> _autoPush() async {
+    if (!mounted || _suppress > 0) return;
+    if (!state.configured) return;
+    final pending = await _service.pendingCount();
+    if (pending == 0) {
+      if (!mounted) return;
+      state = state.copyWith(pending: 0);
+      return;
+    }
+
+    _suppress++;
+    try {
+      final outcome = await _service.pushPending();
+      if (!mounted) return;
+      state = state.copyWith(
+        pending: await _service.pendingCount(),
+        lastSyncedAt: outcome.completedAt,
+        message: outcome.pushed > 0 ? '已上传 ${outcome.pushed} 条' : null,
+        clearError: true,
+      );
+    } catch (error) {
+      // 自动同步失败不弹错：网络抖动很常见，下一次改动或手动同步会重试。
+      // 但要把待上传数刷新一下，用户在设置页能看到「还有 N 条没上去」。
+      if (!mounted) return;
+      state = state.copyWith(pending: await _service.pendingCount());
+    } finally {
+      _suppress--;
+      _timer?.cancel();
+    }
+  }
+
+  static String _describe(SyncOutcome outcome) {
+    if (outcome.pulled == 0 && outcome.pushed == 0) {
+      return outcome.conflicts > 0 ? '已同步，${outcome.conflicts} 条被云端版本覆盖' : '已是最新';
+    }
+    final parts = <String>[
+      if (outcome.pushed > 0) '上传 ${outcome.pushed} 条',
+      if (outcome.pulled > 0) '拉取 ${outcome.pulled} 条',
+      if (outcome.conflicts > 0) '覆盖 ${outcome.conflicts} 条',
+    ];
+    return '同步完成：${parts.join('，')}';
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    _sub?.cancel();
+    super.dispose();
+  }
+}
+
+/// 配置存储。
+final syncStoreProvider = Provider<SyncStore>(
+  (ref) => SyncStore(ref.watch(sharedPreferencesProvider)),
+);
+
+/// 同步引擎。
+final syncServiceProvider = Provider<SyncService>((ref) {
+  final service = SyncService(
+    db: ref.watch(databaseProvider),
+    store: ref.watch(syncStoreProvider),
+  );
+  ref.onDispose(service.dispose);
+  return service;
+});
+
+/// 全局同步状态。第一次被读到时开始监听数据库。
+final syncControllerProvider =
+    StateNotifierProvider<SyncController, SyncState>((ref) {
+  final controller = SyncController(
+    service: ref.watch(syncServiceProvider),
+    store: ref.watch(syncStoreProvider),
+    db: ref.watch(databaseProvider),
+  );
+  controller.startWatching();
+  return controller;
+});

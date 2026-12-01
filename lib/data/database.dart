@@ -129,7 +129,55 @@ class Attachments extends Table {
   Set<Column<Object>> get primaryKey => {id};
 }
 
-@DriftDatabase(tables: [Tasks, FocusSessions, Attachments])
+/// 等待同步的行（脏行队列）。
+///
+/// 由 SQLite 触发器自动写入：`tasks` / `focus_sessions` 上任何
+/// INSERT / UPDATE / DELETE 都会在这里留一条 `(kind, id)`。这样**不用在
+/// 十几个仓储方法里到处加标记**，也不会漏掉某条写入路径（比如批量移动、
+/// 拖动排序这种间接改数据的操作）。
+///
+/// 同一个 id 反复被改只留一行（主键去重），推送成功后由同步层清掉。
+/// 它只是「哪些行需要推」的索引，真正的数据仍在业务表里。
+class SyncQueue extends Table {
+  /// `task` 或 `focus`。
+  TextColumn get kind => text()();
+
+  /// 业务表里的行 id（UUID）。
+  TextColumn get rowId => text()();
+
+  /// 第一次变脏的时间，用于「待上传 N 条」这类提示。
+  DateTimeColumn get queuedAt => dateTime()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {kind, rowId};
+}
+
+/// 每行的同步版本戳（HLC）。
+///
+/// 单独一张表，而不是在业务表上加一列：`rev` 只有同步层关心，
+/// 塞进 `Task` / `FocusSession` 会让每个构造点（包括几十处测试和预览代码）
+/// 都多一个必填参数，把整个模型污染掉。
+///
+/// 主键和 [SyncQueue] 一样是 `(kind, rowId)`，两边可以按行对上。
+/// 空串表示「还没推过」——老库升级后所有行都是空串，第一次同步时补上。
+class SyncRevisions extends Table {
+  TextColumn get kind => text()();
+
+  TextColumn get rowId => text()();
+
+  /// HLC 版本戳，格式见 `core/hlc.dart`。
+  TextColumn get rev => text()();
+
+  /// 最近一次写入这个戳的时间，排查「谁把这条改新了」时用。
+  DateTimeColumn get updatedAt => dateTime()();
+
+  @override
+  Set<Column<Object>> get primaryKey => {kind, rowId};
+}
+
+@DriftDatabase(
+  tables: [Tasks, FocusSessions, Attachments, SyncQueue, SyncRevisions],
+)
 class AppDatabase extends _$AppDatabase {
   /// 数据库文件交给 drift_flutter 管理：Android/iOS/Windows/macOS/Linux
   /// 都会落到各平台标准的应用数据目录里。
@@ -142,7 +190,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 6;
+  int get schemaVersion => 7;
 
   /// 迁移历史：
   /// * v1 → v2：新增专注记录表
@@ -150,6 +198,7 @@ class AppDatabase extends _$AppDatabase {
   /// * v3 → v4：任务表新增 `priority_rank`（同优先级组内的手动顺序）
   /// * v4 → v5：任务表新增 `note_markdown`（Markdown 笔记），新增附件表
   /// * v5 → v6：任务表新增 `deleted_at`（删除时间，回收站用）
+  /// * v6 → v7：两张业务表新增 `rev`（同步版本戳），新增 `sync_queue` 与脏行触发器
   ///
   /// 一律用 createTable / addColumn，保证老用户升级时不会丢已有任务。
   /// `priority_rank` 是可空列，老数据留空即可——留空就是「组内还没拖过」，
@@ -157,9 +206,15 @@ class AppDatabase extends _$AppDatabase {
   /// `note_markdown` 同样可空：留空就是「还没写笔记」，不需要回填。
   /// `deleted_at` 对已删除的旧任务用 `updated_at` 回填（软删除时更新过它），
   /// 之后回收站才有「删除于哪天」可显示。
+  ///
+  /// v7 的 `rev` 老行留空串；升级时会把**所有已有行**塞进 `sync_queue`，
+  /// 否则这些历史数据没有机会被推到云端，新设备拉过去会是空的。
   @override
   MigrationStrategy get migration => MigrationStrategy(
-        onCreate: (m) async => m.createAll(),
+        onCreate: (m) async {
+          await m.createAll();
+          await _createSyncTriggers();
+        },
         onUpgrade: (m, from, to) async {
           if (from < 2) {
             await m.createTable(focusSessions);
@@ -180,6 +235,60 @@ class AppDatabase extends _$AppDatabase {
               'UPDATE tasks SET deleted_at = updated_at WHERE deleted = 1',
             );
           }
+          if (from < 7) {
+            await m.createTable(syncQueue);
+            await m.createTable(syncRevisions);
+            await _createSyncTriggers();
+            // 老数据一次性入队：不这么做，用户升级后第一次同步只会推
+            // 往后新改的几行，云端永远缺历史。
+            await customStatement(
+              'INSERT OR IGNORE INTO sync_queue (kind, row_id, queued_at) '
+              "SELECT 'task', id, CAST(strftime('%s','now') AS INTEGER) FROM tasks",
+            );
+            await customStatement(
+              'INSERT OR IGNORE INTO sync_queue (kind, row_id, queued_at) '
+              "SELECT 'focus', id, CAST(strftime('%s','now') AS INTEGER) "
+              'FROM focus_sessions',
+            );
+          }
         },
       );
+
+  /// 建脏行触发器。
+  ///
+  /// 用 SQLite 触发器而不是在仓储里逐个方法打标记：现有写入口有十几个
+  /// （新建、勾选、编辑、软删、恢复、彻底删、拖动排序、批量移动……），
+  /// 靠人工维护迟早漏一个，而漏掉的那个恰好是「同步时数据对不上」的元凶。
+  ///
+  /// 删除也记一条：彻底删除（purge）之后本地已经查不到这一行，
+  /// 同步层会据此推一个只带 id 的墓碑，让对端也删掉。
+  Future<void> _createSyncTriggers() async {
+    for (final table in const ['tasks', 'focus_sessions']) {
+      final kind = table == 'tasks' ? 'task' : 'focus';
+      await customStatement('''
+        CREATE TRIGGER IF NOT EXISTS ${table}_sync_insert
+        AFTER INSERT ON $table
+        BEGIN
+          INSERT OR IGNORE INTO sync_queue (kind, row_id, queued_at)
+          VALUES ('$kind', NEW.id, CAST(strftime('%s','now') AS INTEGER));
+        END
+      ''');
+      await customStatement('''
+        CREATE TRIGGER IF NOT EXISTS ${table}_sync_update
+        AFTER UPDATE ON $table
+        BEGIN
+          INSERT OR IGNORE INTO sync_queue (kind, row_id, queued_at)
+          VALUES ('$kind', NEW.id, CAST(strftime('%s','now') AS INTEGER));
+        END
+      ''');
+      await customStatement('''
+        CREATE TRIGGER IF NOT EXISTS ${table}_sync_delete
+        AFTER DELETE ON $table
+        BEGIN
+          INSERT OR IGNORE INTO sync_queue (kind, row_id, queued_at)
+          VALUES ('$kind', OLD.id, CAST(strftime('%s','now') AS INTEGER));
+        END
+      ''');
+    }
+  }
 }

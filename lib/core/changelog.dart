@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.16.3';
+const String kAppVersion = '0.16.4';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 33;
+const int kAppBuild = 34;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,34 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.16.4',
+    date: '2026-12-01',
+    title: '手机和电脑开始共用一份待办了',
+    summary: '设置里新增「云同步」：填上自己的同步服务地址和同步码，两端的数据就会自动对上。没配置、没联网时一切照旧，本地该记什么记什么。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '设置新增「云同步」：填好服务地址和同步码，手机和电脑就同步到同一份待办',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '记完任务不用手动上传：改完过几秒自动推上去；打开 App 或点「立即同步」时再把云端的变化拉下来',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '两端数据不一致时以最后修改的那次为准；同步页会写明这次上传了几条、拉下来几条',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '删掉的任务会跟着同步：另一台设备上也会进回收站，不会重新冒出来',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '同步失败只在设置页提示一句原因，不影响记任务、写笔记和专注计时',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.16.3',
     date: '2026-11-30',
