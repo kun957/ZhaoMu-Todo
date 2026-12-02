@@ -31,5 +31,12 @@ crons = ["0 3 * * *"]
 
 # 非敏感配置。API Key 不放这里，用 `wrangler secret put RESEND_API_KEY`。
 [vars]
+# 注册总开关：设 "0" 关闭公开注册，只认一次性邀请码（推荐）。
+# 邀请码用 new-invite.ps1 生成，不需要在这里配置。不配 = 开放。
+# REGISTRATION_OPEN = "0"
+
+# 每天最多创建几个账号，默认 20。
+# MAX_DAILY_SIGNUPS = "20"
+
 # Resend 里已验证的发信域名，换成你自己的。
 MAIL_FROM = "朝暮Todo <noreply@mail.example.com>"

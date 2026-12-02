@@ -304,6 +304,32 @@ void main() {
     await captureGolden(tester, 'quick_add_sheet_keyboard');
   });
 
+  testWidgets('preview: 新建任务面板（已自动保存）', (tester) async {
+    await pumpPage(
+      tester,
+      makeContainer(tasks: _todayTasks(), inbox: false),
+      const DayPage(),
+      dark: false,
+    );
+    await tester.tap(find.byType(AddTaskFab));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    await tester.enterText(
+      find.byType(TextField).at(0),
+      '给发布页补一张空状态图',
+    );
+    await tester.enterText(
+      find.byType(TextField).at(1),
+      '截 400×860 的窄屏',
+    );
+    // 等过自动保存的防抖窗口：底部小字从「自动保存中」变成「已自动保存」。
+    await tester.pump(const Duration(milliseconds: 600));
+    await tester.pump();
+
+    await captureGolden(tester, 'quick_add_sheet_saved');
+  });
+
   testWidgets('preview: 翻到别的日期', (tester) async {
     final container = makeContainer(tasks: _todayTasks(), inbox: false);
     container.read(selectedDateProvider.notifier).state = addDays(_today, 3);

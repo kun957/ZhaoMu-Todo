@@ -247,7 +247,10 @@ class TaskRepository {
   }
 
   /// 新建任务。[dueAt] 为 null 时进入收件箱。
-  Future<void> create({
+  ///
+  /// 返回刚写进去的这条任务：新建面板是「边输入边保存」的，第一笔写库之后
+  /// 后续改动都要拿它的 id 去 update，不能只有 void。
+  Future<Task?> create({
     required String title,
     String notes = '',
     DateTime? dueAt,
@@ -255,7 +258,7 @@ class TaskRepository {
     String recurrence = '',
   }) async {
     final text = title.trim();
-    if (text.isEmpty) return;
+    if (text.isEmpty) return null;
 
     final now = DateTime.now();
     final order = await _nextOrder(dueAt);
@@ -263,23 +266,36 @@ class TaskRepository {
     // 同优先级组里已经拖过顺序的话，新任务按时间插进那个序列；
     // 没拖过就留空，组内继续按时间排。
     final rank = await _priorityRankFor(priority, day, now);
-    await _db.into(_db.tasks).insert(
-          Task(
-            id: _uuid.v4(),
-            title: text,
-            notes: notes.trim(),
-            dueAt: day,
-            priority: priority,
-            done: false,
-            deleted: false,
-            sortOrder: order,
-            priorityRank: rank,
-            createdAt: now,
-            updatedAt: now,
-            completedAt: null,
-            recurrence: recurrence,
-          ),
-        );
+    final task = Task(
+      id: _uuid.v4(),
+      title: text,
+      notes: notes.trim(),
+      dueAt: day,
+      priority: priority,
+      done: false,
+      deleted: false,
+      sortOrder: order,
+      priorityRank: rank,
+      createdAt: now,
+      updatedAt: now,
+      completedAt: null,
+      recurrence: recurrence,
+    );
+    await _db.into(_db.tasks).insert(task);
+    return task;
+  }
+
+  /// 丢弃一条「建出来但没被确认」的任务：连附件记录一起物理删除。
+  ///
+  /// 和 [softDelete] 的区别在于不留墓碑：新建面板里按「取消」意味着这件事
+  /// 根本没发生过，不该在回收站里留一条让用户莫名其妙。
+  /// 同步不受影响：`tasks` 上的 AFTER DELETE 触发器会留下墓碑，对端照样删。
+  Future<void> discard(String id) async {
+    await _db.transaction(() async {
+      await (_db.delete(_db.attachments)..where((a) => a.taskId.equals(id)))
+          .go();
+      await (_db.delete(_db.tasks)..where((t) => t.id.equals(id))).go();
+    });
   }
 
   /// 勾选 / 取消勾选。
@@ -337,7 +353,11 @@ class TaskRepository {
   /// 优先级改了就是换到另一个「紧急程度组」：新组里如果已经拖过顺序，
   /// 这条任务按时间重新插个位置；新组没拖过就留空，继续按时间排。
   /// 只改日期不动组内位置——用户手动排过的顺序优先。
-  Future<void> updateDetails(
+  ///
+  /// 返回写完之后的任务快照：自动保存的面板要拿它当「上一次写进去的值」，
+  /// 下次判断优先级、日期变没变时看最新的，而不是打开面板那一刻的旧数据。
+  /// 标题为空时什么也不写，返回 null。
+  Future<Task?> updateDetails(
     Task task, {
     required String title,
     required String notes,
@@ -346,11 +366,12 @@ class TaskRepository {
     required String recurrence,
   }) async {
     final text = title.trim();
-    if (text.isEmpty) return;
+    if (text.isEmpty) return null;
     final day = dueAt == null ? null : startOfDay(dueAt);
     final rank = priority == task.priority
         ? task.priorityRank
         : await _priorityRankFor(priority, day, task.createdAt);
+    final now = DateTime.now();
     await (_db.update(_db.tasks)..where((t) => t.id.equals(task.id))).write(
       TasksCompanion(
         title: Value(text),
@@ -359,8 +380,17 @@ class TaskRepository {
         priority: Value(priority),
         priorityRank: Value(rank),
         recurrence: Value(recurrence),
-        updatedAt: Value(DateTime.now()),
+        updatedAt: Value(now),
       ),
+    );
+    return task.copyWith(
+      title: text,
+      notes: notes.trim(),
+      dueAt: Value(day),
+      priority: priority,
+      priorityRank: Value(rank),
+      recurrence: recurrence,
+      updatedAt: now,
     );
   }
 

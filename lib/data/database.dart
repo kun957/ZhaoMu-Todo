@@ -190,7 +190,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 7;
+  int get schemaVersion => 8;
 
   /// 迁移历史：
   /// * v1 → v2：新增专注记录表
@@ -199,6 +199,7 @@ class AppDatabase extends _$AppDatabase {
   /// * v4 → v5：任务表新增 `note_markdown`（Markdown 笔记），新增附件表
   /// * v5 → v6：任务表新增 `deleted_at`（删除时间，回收站用）
   /// * v6 → v7：两张业务表新增 `rev`（同步版本戳），新增 `sync_queue` 与脏行触发器
+  /// * v7 → v8：重建脏行触发器（改用「不存在才插入」，见 [_createSyncTriggers]）
   ///
   /// 一律用 createTable / addColumn，保证老用户升级时不会丢已有任务。
   /// `priority_rank` 是可空列，老数据留空即可——留空就是「组内还没拖过」，
@@ -251,6 +252,14 @@ class AppDatabase extends _$AppDatabase {
               'FROM focus_sessions',
             );
           }
+          if (from < 8) {
+            // v7 的触发器用 INSERT OR IGNORE。SQLite 在 UPSERT 的
+            // DO UPDATE 分支里执行 AFTER UPDATE 触发器时，触发器内的
+            // INSERT OR IGNORE 撞上主键不会忽略，而是直接抛 1555 ——
+            // 表现就是「本地有未推送的改动 + 云端同一条更新」时同步必崩。
+            // 改成「不存在才插入」后不再依赖冲突解决算法。
+            await _createSyncTriggers(recreate: true);
+          }
         },
       );
 
@@ -262,31 +271,56 @@ class AppDatabase extends _$AppDatabase {
   ///
   /// 删除也记一条：彻底删除（purge）之后本地已经查不到这一行，
   /// 同步层会据此推一个只带 id 的墓碑，让对端也删掉。
-  Future<void> _createSyncTriggers() async {
+  ///
+  /// 入队写成 `INSERT ... SELECT ... WHERE NOT EXISTS`，而不是
+  /// `INSERT OR IGNORE`：SQLite 在 UPSERT 的 DO UPDATE 分支里执行
+  /// AFTER UPDATE 触发器时，触发器内的 INSERT OR IGNORE 撞上主键
+  /// 不会被忽略，而是直接抛 1555。那会让 `insertOnConflictUpdate`
+  /// 在「本地有未推送的改动 + 云端同一条更新」时把整次同步打断。
+  ///
+  /// [recreate] 为 true 时先删旧定义再建，供 v8 迁移重建。
+  Future<void> _createSyncTriggers({bool recreate = false}) async {
     for (final table in const ['tasks', 'focus_sessions']) {
       final kind = table == 'tasks' ? 'task' : 'focus';
+      for (final op in const ['insert', 'update', 'delete']) {
+        if (recreate) {
+          await customStatement('DROP TRIGGER IF EXISTS ${table}_sync_$op');
+        }
+      }
       await customStatement('''
         CREATE TRIGGER IF NOT EXISTS ${table}_sync_insert
         AFTER INSERT ON $table
         BEGIN
-          INSERT OR IGNORE INTO sync_queue (kind, row_id, queued_at)
-          VALUES ('$kind', NEW.id, CAST(strftime('%s','now') AS INTEGER));
+          INSERT INTO sync_queue (kind, row_id, queued_at)
+          SELECT '$kind', NEW.id, CAST(strftime('%s','now') AS INTEGER)
+          WHERE NOT EXISTS (
+            SELECT 1 FROM sync_queue
+            WHERE kind = '$kind' AND row_id = NEW.id
+          );
         END
       ''');
       await customStatement('''
         CREATE TRIGGER IF NOT EXISTS ${table}_sync_update
         AFTER UPDATE ON $table
         BEGIN
-          INSERT OR IGNORE INTO sync_queue (kind, row_id, queued_at)
-          VALUES ('$kind', NEW.id, CAST(strftime('%s','now') AS INTEGER));
+          INSERT INTO sync_queue (kind, row_id, queued_at)
+          SELECT '$kind', NEW.id, CAST(strftime('%s','now') AS INTEGER)
+          WHERE NOT EXISTS (
+            SELECT 1 FROM sync_queue
+            WHERE kind = '$kind' AND row_id = NEW.id
+          );
         END
       ''');
       await customStatement('''
         CREATE TRIGGER IF NOT EXISTS ${table}_sync_delete
         AFTER DELETE ON $table
         BEGIN
-          INSERT OR IGNORE INTO sync_queue (kind, row_id, queued_at)
-          VALUES ('$kind', OLD.id, CAST(strftime('%s','now') AS INTEGER));
+          INSERT INTO sync_queue (kind, row_id, queued_at)
+          SELECT '$kind', OLD.id, CAST(strftime('%s','now') AS INTEGER)
+          WHERE NOT EXISTS (
+            SELECT 1 FROM sync_queue
+            WHERE kind = '$kind' AND row_id = OLD.id
+          );
         END
       ''');
     }

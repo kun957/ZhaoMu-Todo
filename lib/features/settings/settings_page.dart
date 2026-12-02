@@ -824,13 +824,16 @@ class _SyncTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final state = ref.watch(syncControllerProvider);
+    final account = state.accountName.trim();
     final subtitle = switch (state) {
-      SyncState(configured: false) => '让手机和电脑共用同一份待办',
+      SyncState(configured: false) => '登录账号，手机和电脑共用一份待办',
       SyncState(syncing: true) => '正在同步…',
       SyncState(error: final error?) => '上次同步失败：$error',
       SyncState(pending: final pending) when pending > 0 =>
-        '已连接 · $pending 条待上传',
-      _ => _connectedLabel(state.lastSyncedAt),
+        '${account.isEmpty ? '已连接' : '已登录 $account'} · $pending 条待上传',
+      _ => account.isEmpty
+          ? _connectedLabel(state.lastSyncedAt)
+          : '已登录 $account · ${_whenLabel(state.lastSyncedAt)}',
     };
     return ListTile(
       leading: const Icon(Icons.cloud_outlined),
@@ -843,13 +846,16 @@ class _SyncTile extends ConsumerWidget {
     );
   }
 
-  static String _connectedLabel(DateTime? time) {
-    if (time == null) return '已连接，还没有同步过';
+  static String _connectedLabel(DateTime? time) =>
+      time == null ? '已连接，还没有同步过' : '已连接 · ${_whenLabel(time)}';
+
+  static String _whenLabel(DateTime? time) {
+    if (time == null) return '还没有同步过';
     final diff = DateTime.now().difference(time);
-    if (diff.inMinutes < 1) return '已连接 · 刚刚同步';
-    if (diff.inHours < 1) return '已连接 · ${diff.inMinutes} 分钟前同步';
-    if (diff.inDays < 1) return '已连接 · ${diff.inHours} 小时前同步';
-    return '已连接 · ${diff.inDays} 天前同步';
+    if (diff.inMinutes < 1) return '刚刚同步';
+    if (diff.inHours < 1) return '${diff.inMinutes} 分钟前同步';
+    if (diff.inDays < 1) return '${diff.inHours} 小时前同步';
+    return '${diff.inDays} 天前同步';
   }
 }
 

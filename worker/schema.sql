@@ -48,13 +48,126 @@ CREATE TABLE IF NOT EXISTS devices (
 
 -- 一次性配对码：电脑展示二维码，手机扫走换同步码。
 --
--- 这里**故意存了同步码明文**：配对本质就是「把已经验证过的凭据交给另一台
--- 设备」，而服务端只存哈希，没法反推。所以只能临时存一份，5 分钟有效、
--- 用过即删。风险窗口很小，换来的是不用在多台设备之间手抄 64 位字符。
+-- 注意 `token` 列：新式配对码这里是**空串**，claim 时给扫码设备签发一枚
+-- 属于它自己的 token（见 tokens 表）。只有旧版本生成的配对码才会带明文
+-- 同步码 —— 那是历史遗留，claim 时原样返回，保证老码还能用。
 CREATE TABLE IF NOT EXISTS pair_codes (
   code       TEXT PRIMARY KEY,
   space_id   TEXT NOT NULL,
   token      TEXT NOT NULL,
   expires_at INTEGER NOT NULL
+);
+
+-- ---------------------------------------------------------------- 账号体系
+
+-- 账号：对外唯一的登录入口。
+--
+-- 一个账号对应一个 space（「创建用户 = 创建同步空间」）。同步码退居幕后，
+-- 变成登录成功后服务端签发的内部凭据，用户不需要知道它。
+--
+-- `username` 统一小写存储，避免 Alice / alice 撞成两个账号。
+-- 密码只存 PBKDF2-SHA256 的派生值 + 盐 + 迭代次数：迭代次数跟着每行走，
+-- 以后调高全局参数，老账号还能用自己当初的次数验证。
+--
+-- `recovery_hash` 已废弃：恢复码机制下架，找回密码只走绑定邮箱。这一列
+-- 保留在表里只是为了已部署的库不用跑删列迁移；新账号统一写空串，代码
+-- 不再读写它。`email` / `email_verified` 才是「忘记密码」的唯一凭据。
+CREATE TABLE IF NOT EXISTS accounts (
+  id             TEXT PRIMARY KEY,
+  username       TEXT NOT NULL UNIQUE,
+  password_hash  TEXT NOT NULL,
+  salt           TEXT NOT NULL,
+  iterations     INTEGER NOT NULL,
+  recovery_hash  TEXT NOT NULL,
+  space_id       TEXT NOT NULL,
+  created_at     INTEGER NOT NULL,
+  -- 绑定后可用于「忘记密码」；注册新客户端时是必填。
+  email          TEXT,
+  email_verified INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_accounts_space ON accounts (space_id);
+CREATE INDEX IF NOT EXISTS idx_accounts_email ON accounts (email);
+
+-- 邮箱验证码 / 重置码。
+--
+-- 只存 hash，明文只出现在邮件里。一条记录一次性：用完置 used = 1，
+-- 同一个账号同一用途只保留最新的那条（发新码时把旧的作废）。
+--
+-- 6 位数字熵只有 100 万，靠三道闸兜底：10 分钟过期、错 5 次作废、
+-- 每邮箱/每 IP 的发送频率限制。
+CREATE TABLE IF NOT EXISTS email_codes (
+  id         TEXT PRIMARY KEY,
+  account_id TEXT NOT NULL,
+  email      TEXT NOT NULL,
+  purpose    TEXT NOT NULL,          -- 'verify' | 'reset'
+  code_hash  TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  attempts   INTEGER NOT NULL DEFAULT 0,
+  used       INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_email_codes_account ON email_codes (account_id, purpose);
+CREATE INDEX IF NOT EXISTS idx_email_codes_email ON email_codes (email, created_at);
+
+-- 注册用的邮箱验证码：这时还没有账号，所以只按邮箱存。
+--
+-- 和 email_codes 分开，是因为注册验证只回答「这个邮箱是不是用户的」，
+-- 不碰账号和同步空间；建号时由 /account/register 核过再一起创建。
+CREATE TABLE IF NOT EXISTS signup_codes (
+  id         TEXT PRIMARY KEY,
+  email      TEXT NOT NULL,
+  code_hash  TEXT NOT NULL,
+  expires_at INTEGER NOT NULL,
+  attempts   INTEGER NOT NULL DEFAULT 0,
+  used       INTEGER NOT NULL DEFAULT 0,
+  created_at INTEGER NOT NULL
+);
+
+CREATE INDEX IF NOT EXISTS idx_signup_codes_email ON signup_codes (email, created_at);
+
+-- 设备令牌：一个 space 可以挂多个 token，一台设备一枚。
+--
+-- 这是「一设备一 token」的落点：登录 / 注册 / 扫码配对都签发新 token，
+-- 同一设备再登录会先把旧 token 置 `revoked = 1`。好处是某台手机丢了，
+-- 可以只吊销那一枚，不用把全家设备都踢下线。
+--
+-- 认证走 `token_hash`（SHA-256）；明文只在签发的那一次返回给客户端。
+CREATE TABLE IF NOT EXISTS tokens (
+  id           TEXT PRIMARY KEY,
+  space_id     TEXT NOT NULL,
+  device_id    TEXT NOT NULL,
+  device_name  TEXT NOT NULL DEFAULT '',
+  token_hash   TEXT NOT NULL UNIQUE,
+  revoked      INTEGER NOT NULL DEFAULT 0,
+  created_at   INTEGER NOT NULL,
+  last_used_at INTEGER NOT NULL DEFAULT 0
+);
+
+CREATE INDEX IF NOT EXISTS idx_tokens_space_device ON tokens (space_id, device_id);
+CREATE INDEX IF NOT EXISTS idx_tokens_hash ON tokens (token_hash);
+
+-- 一次性邀请码：想限制别人注册时，生成一个码发过去，用掉即作废。
+--
+-- 只存 SHA-256，不存明文：数据库泄漏也拿不到还能用的码。
+-- `used_at` 非空 = 已经用掉；`used_space_id` 记下它建出了哪个空间，方便追溯。
+CREATE TABLE IF NOT EXISTS invite_codes (
+  code_hash     TEXT PRIMARY KEY,
+  note          TEXT,
+  created_at    INTEGER NOT NULL,
+  used_at       INTEGER,
+  used_space_id TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_invite_codes_used ON invite_codes (used_at);
+
+-- 登录失败计数：用户名和 IP 各记一份，防止公开注册后被撞库。
+-- 放 D1 而不是内存，是因为 Workers 实例之间不共享内存。
+CREATE TABLE IF NOT EXISTS login_attempts (
+  key          TEXT PRIMARY KEY,   -- 'u:<username>' 或 'ip:<addr>'
+  failures     INTEGER NOT NULL DEFAULT 0,
+  locked_until INTEGER NOT NULL DEFAULT 0,
+  updated_at   INTEGER NOT NULL
 );
 

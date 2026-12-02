@@ -157,7 +157,7 @@ void main() {
     });
   });
 
-  group('v6 → v7 迁移', () {
+  group('v6 → v8 迁移', () {
     test('升级后历史任务全部入队，不会漏推', () async {
       final dir = await Directory.systemTemp.createTemp('todo_sync_migration');
       addTearDown(() async {
@@ -193,6 +193,57 @@ void main() {
       // 升级之后的新写入依然能正常入队。
       await TaskRepository(db).create(title: '升级后新建的');
       expect(await db.select(db.syncQueue).get(), hasLength(3));
+    });
+  });
+
+  group('v7 → v8 迁移', () {
+    test('重建脏行触发器：队列里已有行时 UPSERT 不再抛 1555', () async {
+      final dir = await Directory.systemTemp.createTemp('todo_sync_v8');
+      addTearDown(() async {
+        if (await dir.exists()) await dir.delete(recursive: true);
+      });
+      final file = File('${dir.path}/qingdan.sqlite');
+
+      // 造一个 v7 的库：schema 与 v8 相同，但触发器还是旧的 OR IGNORE。
+      final old = AppDatabase.forTesting(NativeDatabase(file));
+      await old.into(old.tasks).insert(_task(id: 'dirty', title: '旧标题'));
+      for (final table in const ['tasks', 'focus_sessions']) {
+        final kind = table == 'tasks' ? 'task' : 'focus';
+        for (final op in const ['insert', 'update', 'delete']) {
+          await old.customStatement('DROP TRIGGER IF EXISTS ${table}_sync_$op');
+        }
+        for (final (op, id) in const [
+          ('insert', 'NEW'),
+          ('update', 'NEW'),
+          ('delete', 'OLD'),
+        ]) {
+          await old.customStatement(
+            'CREATE TRIGGER ${table}_sync_$op '
+            'AFTER ${op.toUpperCase()} ON $table '
+            'BEGIN INSERT OR IGNORE INTO sync_queue (kind, row_id, queued_at) '
+            "VALUES ('$kind', $id.id, 0); END",
+          );
+        }
+      }
+      await old.customStatement('PRAGMA user_version = 7');
+      await old.close();
+
+      // 用 v8 打开：from=7 会走 from<8 重建触发器，队列里的行要还在。
+      final db = AppDatabase.forTesting(NativeDatabase(file));
+      addTearDown(db.close);
+      expect((await db.select(db.syncQueue).get()).single.rowId, 'dirty');
+
+      // 脏行还在队列里，直接 UPSERT：旧触发器在这里会抛 1555，
+      // 新触发器（WHERE NOT EXISTS）不会。
+      await db
+          .into(db.tasks)
+          .insertOnConflictUpdate(_task(id: 'dirty', title: '新标题'));
+      expect(await db.select(db.syncQueue).get(), hasLength(1));
+
+      final row = await (db.select(db.tasks)
+            ..where((t) => t.id.equals('dirty')))
+          .getSingle();
+      expect(row.title, '新标题');
     });
   });
 }

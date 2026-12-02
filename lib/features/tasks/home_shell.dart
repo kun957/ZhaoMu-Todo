@@ -10,6 +10,7 @@ import '../../core/theme_controller.dart';
 import '../../data/auto_backup.dart';
 import '../../data/backup_service.dart';
 import '../../data/public_backup_exporter.dart';
+import '../../data/sync_controller.dart';
 import '../calendar/calendar_page.dart';
 import '../calendar/calendar_providers.dart';
 import '../focus/focus_page.dart';
@@ -85,6 +86,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
   void didChangeAppLifecycleState(AppLifecycleState state) {
     if (state == AppLifecycleState.resumed) {
       refreshDeviceCalendar(ref);
+      // 云同步的「拉」挂在这里：自动同步只推不拉，不加这一句，
+      // 另一台设备刚加的任务就要手动点「立即同步」才看得到。
+      unawaited(ref.read(syncControllerProvider.notifier).syncOnResume());
     }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {

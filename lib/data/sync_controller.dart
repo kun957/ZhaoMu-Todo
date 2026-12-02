@@ -16,6 +16,7 @@ class SyncState {
     this.configured = false,
     this.syncing = false,
     this.pending = 0,
+    this.accountName = '',
     this.lastSyncedAt,
     this.error,
     this.message,
@@ -30,6 +31,9 @@ class SyncState {
   /// 还有多少行没推上去。
   final int pending;
 
+  /// 已登录的账号名；空串表示这台设备是手填同步码连上的。
+  final String accountName;
+
   /// 最近一次成功同步的时间，从本地记录里恢复。
   final DateTime? lastSyncedAt;
 
@@ -43,6 +47,7 @@ class SyncState {
     bool? configured,
     bool? syncing,
     int? pending,
+    String? accountName,
     DateTime? lastSyncedAt,
     String? error,
     String? message,
@@ -53,6 +58,7 @@ class SyncState {
       configured: configured ?? this.configured,
       syncing: syncing ?? this.syncing,
       pending: pending ?? this.pending,
+      accountName: accountName ?? this.accountName,
       lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
       error: clearError ? null : (error ?? this.error),
       message: clearMessage ? null : (message ?? this.message),
@@ -117,6 +123,7 @@ class SyncController extends StateNotifier<SyncState> {
       configured: config.configured,
       pending: pending,
       lastSyncedAt: config.lastSyncedAt,
+      accountName: config.accountName,
     );
   }
 
@@ -150,6 +157,26 @@ class SyncController extends StateNotifier<SyncState> {
 
   /// 测试地址和同步码是否可用。
   Future<SyncServerStatus> testConnection() => _service.testConnection();
+
+  /// 距上一次成功同步不足这个间隔时，「回到前台」不再拉取。
+  ///
+  /// 用户在两台设备之间来回切窗口很常见，每次都发一轮请求既慢又没必要。
+  static const Duration _resumeSyncInterval = Duration(seconds: 30);
+
+  /// 回到前台时调用：把另一端的改动静默拉下来。
+  ///
+  /// 和 [syncNow] 唯一的区别是节流 —— 自动同步本身只「推」不「拉」，
+  /// 所以「拉」必须挂在这个入口上，否则用户必须手动点「立即同步」
+  /// 才能看到另一台设备刚加的任务。
+  Future<void> syncOnResume() async {
+    if (state.syncing || !state.configured) return;
+    final last = state.lastSyncedAt;
+    if (last != null &&
+        DateTime.now().difference(last) < _resumeSyncInterval) {
+      return;
+    }
+    await syncNow();
+  }
 
   void _schedule() {
     if (_suppress > 0) return;

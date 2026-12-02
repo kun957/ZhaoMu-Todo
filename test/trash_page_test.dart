@@ -105,4 +105,32 @@ void main() {
     final rows = await db.select(db.tasks).get();
     expect(rows.single.deleted, isFalse);
   });
+
+  testWidgets('删除后的提示会自己收掉，不会一直挂在底部', (tester) async {
+    final task = (await db.select(db.tasks).get()).single;
+
+    await tester.pumpWidget(
+      wrap(
+        Scaffold(
+          body: TaskListView(tasks: [task], allowReorder: false),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    await tester.drag(find.text('误删的周报'), const Offset(-120, 0));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('删除'));
+    await tester.pumpAndSettle();
+    await tester.runAsync(
+      () => Future<void>.delayed(const Duration(milliseconds: 80)),
+    );
+
+    expect(find.text('撤销'), findsOneWidget, reason: '删除后要先给个反悔的机会');
+
+    // 带 action 的 SnackBar 在 Flutter 3.50 默认 persist，不显式关掉会永远挂着。
+    await tester.pump(const Duration(seconds: 5));
+    await tester.pumpAndSettle();
+    expect(find.text('撤销'), findsNothing, reason: '几秒后提示要自己消失');
+  });
 }

@@ -46,11 +46,16 @@ class SyncService {
   SyncService({
     required AppDatabase db,
     required SyncStore store,
+    SyncClient Function(SyncConfig config)? clientFactory,
   })  : _db = db,
-        _store = store;
+        _store = store,
+        _clientFactory = clientFactory;
 
   final AppDatabase _db;
   final SyncStore _store;
+
+  /// 测试用：替换 HTTP 客户端的构造方式。为空时走真实的 [SyncClient]。
+  final SyncClient Function(SyncConfig config)? _clientFactory;
 
   SyncClient? _client;
 
@@ -330,6 +335,13 @@ class SyncService {
               await _dequeue('task', change.id);
               continue;
             }
+            // 写之前先清队列：本地这一行如果还没推上去，sync_queue 里
+            // 就有一条 (kind, id)。SQLite 在 UPSERT 的 DO UPDATE 分支里
+            // 执行 AFTER UPDATE 触发器时，触发器内的 INSERT OR IGNORE
+            // 撞上主键并不会被忽略，而是直接抛 1555（sync_queue.kind,
+            // sync_queue.row_id）。写之前删掉，触发器入队就不会冲突；
+            // 写完再删一次，清掉这次写入刚产生的那条。
+            await _dequeue('task', change.id);
             await (_db.update(_db.tasks)
                   ..where((t) => t.id.equals(change.id)))
                 .write(
@@ -346,6 +358,9 @@ class SyncService {
           }
 
           final row = SyncCodec.taskFromJson(change.payload);
+          // 同上：先清队列再 UPSERT，避免触发器里的 INSERT OR IGNORE
+          // 在 ON CONFLICT DO UPDATE 分支中撞上主键。
+          await _dequeue('task', change.id);
           await _db
               .into(_db.tasks)
               .insertOnConflictUpdate(row.copyWith(id: change.id));
@@ -366,6 +381,9 @@ class SyncService {
               await _dequeue('focus', change.id);
               continue;
             }
+            // 先清队列再写，理由与任务分支相同：UPSERT 的 DO UPDATE
+            // 分支里，触发器内的 INSERT OR IGNORE 撞主键会抛 1555。
+            await _dequeue('focus', change.id);
             await (_db.update(_db.focusSessions)
                   ..where((f) => f.id.equals(change.id)))
                 .write(
@@ -378,6 +396,7 @@ class SyncService {
           }
 
           final row = SyncCodec.sessionFromJson(change.payload);
+          await _dequeue('focus', change.id);
           await _db
               .into(_db.focusSessions)
               .insertOnConflictUpdate(row.copyWith(id: change.id));
@@ -425,10 +444,11 @@ class SyncService {
     final key = '${config.baseUrl}|${config.token}';
     if (_client == null || _clientKey != key) {
       _client?.close();
-      _client = SyncClient(
-        baseUrl: config.baseUrl,
-        token: config.token,
-      );
+      _client = _clientFactory?.call(config) ??
+          SyncClient(
+            baseUrl: config.baseUrl,
+            token: config.token,
+          );
       _clientKey = key;
     }
     return _client!;

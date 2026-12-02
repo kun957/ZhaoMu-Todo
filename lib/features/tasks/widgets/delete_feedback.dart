@@ -21,6 +21,11 @@ void showMovedToTrashSnackBar(
       SnackBar(
         content: Text('已移到回收站：${task.title}'),
         behavior: SnackBarBehavior.floating,
+        // Flutter 3.50 起，带 action 的 SnackBar 默认 `persist: true`，也就是
+        // **永远不自动关闭**（Material 3 认为带操作的要等用户处理）。
+        // 这里只是「删完顺手提示一下」，必须显式关掉，否则会一直挂在底部。
+        persist: false,
+        duration: const Duration(seconds: 4),
         action: SnackBarAction(
           label: '撤销',
           onPressed: () => unawaited(repository.restore(task.id)),

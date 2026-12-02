@@ -6,6 +6,8 @@ import 'task_editor_sheet.dart';
 ///
 /// 窄屏从底部弹出，宽屏用居中对话框；内容和编辑面板（[openTaskEditor]）是
 /// 同一套表单——标题、备注、日期、重复、优先级在新建时就能一次填完。
+/// 表单是「边填边存」的：第一笔内容落下之后就自动建出任务，之后改什么都
+/// 自动写库，所以这个面板不需要返回值告诉调用方「建没建」。
 /// 打开时**不**自动聚焦标题：用户点了输入框才会弹输入法。
 Future<void> showQuickAddSheet(
   BuildContext context, {

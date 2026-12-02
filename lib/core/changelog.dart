@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.16.5';
+const String kAppVersion = '0.16.22';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 35;
+const int kAppBuild = 52;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,361 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.16.22',
+    date: '2026-12-02',
+    title: '恢复码取消了，忘记密码只认邮箱',
+    summary: '恢复码抄丢了就找不回账号，一直是块心病。这次直接去掉：注册和绑定账号'
+        '都要求先绑好邮箱，忘记密码统一用邮箱验证码重设。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '「恢复码」正式停用：注册、绑定账号不再生成恢复码，账号安全页也去掉了「重新生成恢复码」',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '忘记密码只走邮箱：登录页点「忘记密码」直接进邮箱找回，填邮箱、收验证码、设新密码',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '注册和绑定账号都必须填邮箱并验证；没绑上邮箱就真的找不回密码了',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '以前存着的恢复码不能再用来重设密码，请改用绑定邮箱；不确定绑没绑，去「账号安全」看一眼',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.21',
+    date: '2026-12-02',
+    title: '注册时先验证邮箱，建号再绑邮箱',
+    summary: '「发送验证码」现在只往邮箱发码，不会提前创建账号或同步空间；'
+        '填完邀请码点「注册并开通空间」才建号，验证码通过就顺手把邮箱绑上。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '「发送验证码」只发码，不再提前创建账号',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '注册成功时自动绑定邮箱；注册失败不会留下任何账号',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '邀请码只显示「邀请码」，不再标注用途',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '注册页去掉了解释流程的小字，表单更干净',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.20',
+    date: '2026-12-02',
+    title: '账号可以注销了，云端同步空间一起删掉',
+    summary: '以前建了账号就多一份同步空间，却没有入口能把它删掉。现在「账号安全」里'
+        '多了一个注销账号：输入密码确认后，账号和它的云端空间一起清掉，本机任务不受影响。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '「设置 → 云同步 → 账号安全」新增「注销账号」：输入账号密码确认后，账号和它的云端同步空间一起删除',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '注销只删自己的那份同步空间，别的账号和空间不受影响；本机任务、专注记录都还在，只是不再同步',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '注销后用户名立刻释放，可以重新注册同名账号；其他设备会自动退出，需要重新登录',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.19',
+    date: '2026-12-02',
+    title: '注册改成「填邮箱 → 收验证码 → 完成」',
+    summary: '注册页把邮箱改成必填，验证码直接在页面里填，不用再等注册完弹窗验证；'
+        '也不会再出现「账号建好了、邮箱却没绑上」的中间状态。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '注册页邮箱改成必填：上面填邮箱，下面就是验证码框和「发送验证码」按钮',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '点「发送验证码」会先创建账号，把 6 位码发到邮箱；填好码点「完成注册」即可',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '验证码 60 秒内不能重复发送，按钮上直接显示倒计时',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '账号创建后用户名和密码会锁定，避免改了之后和已建账号对不上',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.18',
+    date: '2026-12-02',
+    title: '修好注册时邮箱验证码发不出去',
+    summary: '上一版注册时填了邮箱，点「注册」会弹「邮箱验证码没发出去」——'
+        '其实账号已经建好了，只是 App 拿旧凭据去请求，验证码那一步被服务端挡了回来。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '注册时填了邮箱、点「注册」却提示邮箱验证码没发出去的问题修好了；'
+            '现在注册完会正常弹出输入验证码，验证通过邮箱就绑上了',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.17',
+    date: '2026-12-02',
+    title: '云同步页去掉图标，排版更干净',
+    summary: '上一版这一页有不少圆形图标做点缀，看着反而乱。现在全部换成纯文字：'
+        '状态用左侧一条细色条表示，列表项不再带图形，靠字号和留白分层。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '云同步页去掉所有装饰图标：账号卡、状态条、按钮里都只留文字',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '同步状态改成卡片左侧一条细色条：绿色正常、红色失败，不靠图标也能一眼分出状态',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '卡片改成无投影的浅色分层、圆角统一；同时去掉了原来那圈很重的阴影',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '「同步码」的显示/隐藏换成文字按钮，不再是眼睛图标',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '注册时的「邀请码」不再标「可选」：服务端开了邀请制就必须填，'
+            '一个码只能创建一份同步空间',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.16',
+    date: '2026-12-02',
+    title: '云同步页只看账号密码',
+    summary: '以前一进云同步就是服务地址、同步码、设备名称三个输入框，'
+        '看着像在配服务器。现在只剩「登录」和「注册」两个按钮：登录同一个账号，'
+        '手机和电脑就是同一份待办。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '「设置 → 云同步」改成账号优先：没登录时只有「登录账号」「注册新账号」两个按钮，'
+            '不再一上来就要填服务地址和同步码',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '登录后这一页就显示你的账号名和同步状态，可以直接点「立即同步」'
+            '「账号安全」「退出登录」',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '服务地址、同步码、配对二维码都收进了最下面的「连接设置」折叠区，'
+            '默认看不见；老用户和自建服务的人照样找得到',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '不用再给设备起名字：第一次连接时自动用一个（比如「Android 手机」）',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '用旧同步码连着的设备会直接提示「给这台设备绑一个账号」，'
+            '绑完换手机就只要登录',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.15',
+    date: '2026-12-02',
+    title: '服务地址改成自己填',
+    summary: '以前的安装包里内置了一个默认服务地址，点开通就能连上。'
+        '现在 App 不再带任何地址：在「设置 → 云同步」里填你自己部署的'
+        '服务地址，再登录或扫码。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '「设置 → 云同步」不再内置默认服务地址，第一次用要先填自己部署的地址',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '登录、注册、邮箱找回、扫码加入都会用你填的地址；没填时会提示「请先填写服务地址」',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.14',
+    date: '2026-12-02',
+    title: '重装后第一次同步不会再报错了',
+    summary: '重装或换设备后登录账号，如果本地刚好有一条还没推上去的改动，'
+        '第一次「立即同步」会撞上数据库里的待上传队列，弹出一串 '
+        'UNIQUE constraint failed。现在同步写库之前先清队列，'
+        '触发器也换成了不会撞主键的写法。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '修复重装、换设备后登录账号，第一次同步报 sync_queue 主键冲突（SqliteException 1555）的问题',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.13',
+    date: '2026-12-02',
+    title: '删待办的提示会自己收掉了',
+    summary: '上一版删完待办，底部那条「已移到回收站 · 撤销」会一直挂着不走，得点掉才干净。现在显示 4 秒就自己收起来，想反悔照样能点「撤销」。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '删除待办后的「已移到回收站」提示会在 4 秒后自动消失，不再一直占着屏幕底部；「撤销」按钮仍然可以点',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.12',
+    date: '2026-12-01',
+    title: '可以用邮箱找回密码了',
+    summary: '绑了邮箱之后，忘记密码就用邮箱收验证码重设，不用再手抄恢复码。恢复码仍然保留，当作邮箱不可用时的后路。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '注册或绑定账号时可以填邮箱，验证通过后就能用邮箱找回密码',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '「忘记密码」新增「用邮箱验证码找回」：输入邮箱收 6 位码，重设密码并直接登录',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '新增「账号安全」页：绑定/更换邮箱、改密码、重新生成恢复码、退出登录都集中在这里',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '填了邮箱并验证成功后，注册完不再弹恢复码；没填邮箱才会弹，避免两个概念互相打架',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.11',
+    date: '2026-12-01',
+    title: '新建待办不用再点保存了',
+    summary: '以前新建或编辑待办都要点一下底部按钮才存下来，写了一堆才发现一关就没了。现在边写边存：标题、备注、日期、重复、优先级改完就自动进库，直接退出也不会丢。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '新建和编辑待办时不用再点保存：标题、备注、日期、重复、优先级改完就自动保存，底部按钮换成「完成」，只负责关面板',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '不小心下滑关掉面板、按了返回键，已经写的内容也会照常保存；面板底部会提示「自动保存中 / 已自动保存」',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '新建时第一条内容存下后就能点「写笔记」；把标题清空会把这条自动建出来的待办收回去，点「取消」则整条丢弃，回收站里不留残渣',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.10',
+    date: '2026-12-01',
+    title: '绑定账号也要输两次密码',
+    summary: '以前只有注册和找回密码会让人输两遍，绑定账号只输一遍——可它本质上也是在新建账号，打错一次以后就只能靠恢复码救。现在统一成两次。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '「绑定账号」时密码要输两次，和注册账号一样，避免手滑打错',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.9',
+    date: '2026-12-01',
+    title: '恢复码丢了也能救回来',
+    summary: '以前恢复码是唯一的后悔药，一丢就找不回账号。现在只要还有一台设备登录着，就能直接改密码、重新生成恢复码。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '云同步页新增「修改密码」：已登录的设备不用旧密码、也不用恢复码，直接设新密码',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '云同步页新增「重新生成恢复码」：之前那个没抄下来，点一下补一个新的，旧的同时作废',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '「忘记密码」仍然保留：所有设备都掉线时，用注册或绑定时给的恢复码重设',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.8',
+    date: '2026-12-01',
+    title: '云同步改用账号登录了',
+    summary: '以前换设备要手抄同步码，一断开就很难找回。现在注册一个账号就等于开通一份同步空间，手机和电脑登录同一个账号就自动对上；忘记密码还有恢复码兜底。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '「设置 → 云同步」新增账号登录：注册一个账号就是开通一份同步空间，手机、电脑登录同一个账号就同步同一份待办，不用再抄同步码',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '注册时会弹出一个恢复码，忘记密码全靠它重设；服务端不留副本，请当场抄下来或点复制',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '已经在用同步码的老用户：进云同步页点「绑定账号」，当前空间就归到账号下，本地任务和云端数据都不动',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '扫码从「接手同一个同步码」改成「扫码登录」：扫的那台设备会拿到属于自己的凭据，丢一台手机不影响其它设备',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '「退出登录」只清这台设备的连接状态，本地任务不受影响；以前断开后同步码找不回来的问题，登录账号就能重新接上',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.7',
+    date: '2026-12-01',
+    title: '切回 App 就能看到另一端的改动',
+    summary: '以前在一台设备上加完任务，另一台必须手动点「立即同步」才拿得到；现在切回前台就会自动拉一次，30 秒内不会重复请求。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '电脑上加了任务，手机切回 App 就能看到，不用再手动点「立即同步」',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '回前台同步带 30 秒节流，来回切窗口不会反复发请求；同步失败仍只在设置页提示，不影响记任务',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.6',
+    date: '2026-12-01',
+    title: '手机上的云同步终于能连上了',
+    summary: '之前正式版装到手机上，云同步一点就报「连接失败」——安装包缺了联网权限。现在补上，并且默认服务地址已内置，开通空间时不用再手填。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '修复手机端云同步一直提示「连接失败」：正式版安装包没有联网权限，装上这个版本就能正常连上',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '「设置 → 云同步」内置了默认服务地址，点「创建新的同步空间」不用先手输地址',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.16.5',
     date: '2026-12-01',

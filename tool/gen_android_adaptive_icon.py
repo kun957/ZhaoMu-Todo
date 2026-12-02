@@ -21,7 +21,8 @@ import os
 
 from PIL import Image, ImageDraw, ImageFilter
 
-PROJECT = "C:/file/Android-studio/Project/Todo/todo"
+# 项目根目录（tool/ 的上一层），避免把本机绝对路径写进仓库
+PROJECT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 ASSETS = os.path.join(PROJECT, "assets/icon")
 RES = os.path.join(PROJECT, "android/app/src/main/res")
 

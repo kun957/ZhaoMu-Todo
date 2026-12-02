@@ -42,7 +42,7 @@ class _SyncScanPageState extends ConsumerState<SyncScanPage> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('扫码加入')),
+      appBar: AppBar(title: const Text('扫码接手')),
       body: Stack(
         children: [
           MobileScanner(onDetect: _onDetect),
@@ -86,7 +86,7 @@ class _SyncScanPageState extends ConsumerState<SyncScanPage> {
                   Text(
                     _invalidHint
                         ? '这不是朝暮Todo 的配对码，换一个再试'
-                        : '在「设置 → 云同步」里点「显示配对二维码」',
+                        : '在「设置 → 云同步 → 连接设置」里点「显示配对二维码」',
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: _invalidHint
                           ? theme.colorScheme.error

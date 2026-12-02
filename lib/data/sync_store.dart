@@ -1,14 +1,23 @@
+import 'dart:io' show Platform;
+
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 const Uuid _uuid = Uuid();
 
-/// 内置的默认同步服务地址。
+/// 这台设备的默认名字，登录 / 同步状态里用来区分「哪台设备」。
 ///
-/// 自建部署时把这里改成你的域名（例如 `https://sync.example.com`），
-/// 普通用户点「创建新的同步空间」就不用知道服务地址。
-/// 留空表示必须手动填地址 —— 开发阶段就是这样。
-const String kDefaultSyncBaseUrl = '';
+/// 登录接口要把它报给服务端（一设备一 token，设备列表要能认出是谁），
+/// 所以放在数据层，云同步页和账号页共用一份实现。
+String defaultDeviceName() {
+  if (kIsWeb) return '浏览器';
+  if (Platform.isAndroid) return 'Android 手机';
+  if (Platform.isIOS) return 'iPhone';
+  if (Platform.isWindows) return 'Windows 电脑';
+  if (Platform.isMacOS) return 'Mac';
+  return 'Linux 电脑';
+}
 
 /// 云同步的连接配置与进度。
 ///
@@ -21,6 +30,7 @@ class SyncConfig {
     this.token = '',
     this.deviceId = '',
     this.deviceName = '',
+    this.accountName = '',
     this.lastSeq = 0,
     this.lastSyncedAt,
   });
@@ -37,6 +47,12 @@ class SyncConfig {
   /// 设备名，同步进度里显示「哪台设备同步到哪」。
   final String deviceName;
 
+  /// 已登录的账号名。空串表示这台设备是「填同步码」连上的老式连接。
+  ///
+  /// 只用于界面展示和「要不要显示绑定账号入口」，不参与认证 ——
+  /// 真正连得上连不上，仍然只看 [token]。
+  final String accountName;
+
   /// 已经应用到的服务端变更序号。
   final int lastSeq;
 
@@ -45,6 +61,9 @@ class SyncConfig {
 
   /// 端点填全了才允许同步。
   bool get configured => baseUrl.trim().isNotEmpty && token.trim().isNotEmpty;
+
+  /// 是不是用账号登录的（而不是手填同步码）。
+  bool get hasAccount => accountName.trim().isNotEmpty;
 
   /// HLC 的设备标识：取 deviceId 的前 8 位，短且稳定。
   String get node {
@@ -58,6 +77,7 @@ class SyncConfig {
     String? token,
     String? deviceId,
     String? deviceName,
+    String? accountName,
     int? lastSeq,
     DateTime? lastSyncedAt,
     bool clearProgress = false,
@@ -67,6 +87,7 @@ class SyncConfig {
       token: token ?? this.token,
       deviceId: deviceId ?? this.deviceId,
       deviceName: deviceName ?? this.deviceName,
+      accountName: accountName ?? this.accountName,
       lastSeq: clearProgress ? 0 : (lastSeq ?? this.lastSeq),
       lastSyncedAt: clearProgress ? null : (lastSyncedAt ?? this.lastSyncedAt),
     );
@@ -88,6 +109,7 @@ class SyncStore {
   static const String _tokenKey = 'sync_token';
   static const String _deviceIdKey = 'sync_device_id';
   static const String _deviceNameKey = 'sync_device_name';
+  static const String _accountKey = 'sync_account_name';
   static const String _lastSeqKey = 'sync_last_seq';
   static const String _lastSyncedAtKey = 'sync_last_synced_at';
   static const String _lastRevKey = 'sync_last_rev';
@@ -107,6 +129,7 @@ class SyncStore {
       token: _prefs.getString(_tokenKey) ?? '',
       deviceId: deviceId,
       deviceName: _prefs.getString(_deviceNameKey) ?? '',
+      accountName: _prefs.getString(_accountKey) ?? '',
       lastSeq: _prefs.getInt(_lastSeqKey) ?? 0,
       lastSyncedAt: syncedAt == null
           ? null
@@ -126,6 +149,11 @@ class SyncStore {
     await _prefs.setString(_deviceNameKey, name.trim());
   }
 
+  /// 记住当前登录的账号名。只影响界面文案，不参与认证。
+  Future<void> saveAccountName(String name) async {
+    await _prefs.setString(_accountKey, name.trim());
+  }
+
   Future<void> saveProgress({
     required int lastSeq,
     required DateTime at,
@@ -141,17 +169,21 @@ class SyncStore {
     await _prefs.setString(_lastRevKey, rev);
   }
 
-  /// 断开连接：清掉端点和进度，但**保留 deviceId**。
+  /// 断开 / 退出登录：清掉端点和进度，但**保留 deviceId 和 lastRev**。
   ///
-  /// 保留它是因为「断开后重新连同一个空间」时，服务端那边还记着这台设备的
-  /// 进度；换个 id 会让它变成一台新设备，墓碑压缩的判断就失真了。
+  /// 保留 deviceId 是因为「断开后重新连同一个空间」时，服务端那边还记着
+  /// 这台设备的进度；换个 id 会让它变成一台新设备，墓碑压缩的判断就失真了。
+  ///
+  /// 保留 lastRev 是给 HLC 用的：它记录本机生成过的最大版本戳，清掉之后
+  /// 重启会从 0 起算，一旦设备时钟被回拨过，新戳可能比云端旧记录还小，
+  /// 推送就会被判成冲突、让旧数据盖回来。这两个 key 都不含账号隐私。
   Future<void> clearEndpoint() async {
     await _prefs.remove(_baseUrlKey);
     await _prefs.remove(_tokenKey);
     await _prefs.remove(_deviceNameKey);
+    await _prefs.remove(_accountKey);
     await _prefs.remove(_lastSeqKey);
     await _prefs.remove(_lastSyncedAtKey);
-    await _prefs.remove(_lastRevKey);
   }
 
   /// 用户填的地址容错：去掉首尾空格和结尾的 `/`，没写协议时补 `https://`。

@@ -10,8 +10,36 @@
 
 export interface Env {
   DB: D1Database;
-  /** 可选：配置后，`/space/create` 必须带上 `x-invite-code` 才能建空间。 */
-  INVITE_CODE?: string;
+  /**
+   * 注册总开关。设成 "0" / "false" 时关闭公开注册：只有持有效的一次性
+   * 邀请码才能创建同步空间，一个码只能用一次。
+   *
+   * 不配置 = 公开注册。自己用的时候建议设 "0"，用 `new-invite.ps1`
+   * 生成码，发给要加的人。
+   */
+  REGISTRATION_OPEN?: string;
+  /**
+   * PBKDF2 迭代次数，默认 100000。
+   *
+   * 注意 Workers 免费计划每次请求只有 10ms CPU 预算，十万次迭代可能吃掉
+   * 好几毫秒到十几毫秒。上线前在真实计划上量一下；吃紧就调低（不建议
+   * 低于 50000），或者升级到付费计划。
+   */
+  PASSWORD_ITERATIONS?: string;
+  /** 每天最多新注册多少个账号，默认 20。公开注册时用来兜住 D1 写额度。 */
+  MAX_DAILY_SIGNUPS?: string;
+  /**
+   * Resend 的 API Key。不配时邮箱相关接口返回「邮件服务还没配置」，
+   * 账号密码和同步那套照常可用。
+   */
+  RESEND_API_KEY?: string;
+  /** 发件人，例如 `朝暮Todo <noreply@sync.example.com>`，必须是 Resend 验证过的域名。 */
+  MAIL_FROM?: string;
+  /**
+   * 开发用：设为 "1" 时不真发信，把验证码打到 wrangler 日志里。
+   * **生产环境不要开**，否则验证码会进日志。
+   */
+  MAIL_DEV_LOG?: string;
 }
 
 /** 客户端推上来的一条变更。 */
@@ -53,13 +81,21 @@ const json = (data: unknown, status = 200): Response =>
     },
   });
 
-/** 认证结果。带上明文 token 是为了 `/pair/create` 能把它临时存进配对码。 */
+/** 认证结果。带上明文 token 是为了 `/account/bind` 能把旧 token 登记进来。 */
 interface Auth {
   spaceId: string;
   token: string;
+  /** tokens 表里的行 id。走旧 `spaces.token_hash` 认证进来时是 null。 */
+  tokenId: string | null;
 }
 
-/** 同步码 → 认证结果。null 表示认证失败。 */
+/**
+ * 认证：token → 空间。
+ *
+ * 先查 `tokens` 表（一设备一 token，可单独吊销），查不到再回退到旧版的
+ * `spaces.token_hash`。回退这条分支只为了**不断掉已经装好的老设备** ——
+ * 老设备一旦在 App 里绑定账号，legacy hash 就会被抹掉，此后只走 tokens。
+ */
 async function authenticate(req: Request, env: Env): Promise<Auth | null> {
   const header = req.headers.get('authorization') ?? '';
   if (!header.toLowerCase().startsWith('bearer ')) return null;
@@ -69,11 +105,59 @@ async function authenticate(req: Request, env: Env): Promise<Auth | null> {
   // 同步码本身是高熵随机串，SHA-256 足够，不需要 bcrypt/argon2
   // （那种算法是为低熵口令设计的，在这里只会拖慢每次请求）。
   const hash = await sha256Hex(token);
-  const row = await env.DB.prepare('SELECT id FROM spaces WHERE token_hash = ?')
+
+  const row = await env.DB.prepare(
+    'SELECT id, space_id FROM tokens WHERE token_hash = ? AND revoked = 0',
+  )
+    .bind(hash)
+    .first<{ id: string; space_id: string }>();
+  if (row) return { spaceId: row.space_id, token, tokenId: row.id };
+
+  // 旧版同步码：spaces.token_hash 里存的是 sha256(token)。
+  // 账号体系新建的 space 这里存的是 'acct:<spaceId>'，永远不会等于 64 位
+  // 十六进制摘要，所以不会误命中。
+  const legacy = await env.DB.prepare(
+    'SELECT id FROM spaces WHERE token_hash = ?',
+  )
     .bind(hash)
     .first<{ id: string }>();
-  if (!row) return null;
-  return { spaceId: row.id, token };
+  if (!legacy) return null;
+  return { spaceId: legacy.id, token, tokenId: null };
+}
+
+/** 给一台设备签发新 token，同一设备的旧 token 立刻作废。 */
+async function issueToken(
+  env: Env,
+  spaceId: string,
+  deviceId: string,
+  deviceName: string,
+): Promise<string> {
+  const device = deviceId.trim() || `anon-${crypto.randomUUID()}`;
+  const token = randomToken();
+  const hash = await sha256Hex(token);
+  const id = crypto.randomUUID();
+  const now = Date.now();
+
+  await env.DB.batch([
+    // 同一设备重新登录：旧凭据作废，避免 tokens 表无限增长。
+    env.DB.prepare(
+      'UPDATE tokens SET revoked = 1 WHERE space_id = ? AND device_id = ? AND revoked = 0',
+    ).bind(spaceId, device),
+    env.DB.prepare(
+      `INSERT INTO tokens (id, space_id, device_id, device_name, token_hash, revoked, created_at, last_used_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+    ).bind(
+      id,
+      spaceId,
+      device,
+      deviceName.trim().slice(0, 60),
+      hash,
+      now,
+      now,
+    ),
+  ]);
+
+  return token;
 }
 
 /** 32 字节随机数 → 64 位十六进制。这就是同步码。 */
@@ -102,6 +186,318 @@ async function sha256Hex(text: string): Promise<string> {
   return [...new Uint8Array(digest)]
     .map((b) => b.toString(16).padStart(2, '0'))
     .join('');
+}
+
+// ---------------------------------------------------------------- 账号工具
+
+/** 默认 PBKDF2 迭代次数，见 Env.PASSWORD_ITERATIONS。 */
+const DEFAULT_ITERATIONS = 100000;
+
+/** 用户名规则：3–32 位小写字母、数字、下划线。存库前统一转小写。 */
+const USERNAME_RE = /^[a-z0-9_]{3,32}$/;
+
+const MIN_PASSWORD_LENGTH = 8;
+const MAX_PASSWORD_LENGTH = 200;
+
+function bytesToBase64(bytes: Uint8Array): string {
+  let binary = '';
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary);
+}
+
+function base64ToBytes(text: string): Uint8Array {
+  const binary = atob(text);
+  const bytes = new Uint8Array(binary.length);
+  for (let i = 0; i < binary.length; i++) bytes[i] = binary.charCodeAt(i);
+  return bytes;
+}
+
+function randomSalt(): string {
+  const bytes = new Uint8Array(16);
+  crypto.getRandomValues(bytes);
+  return bytesToBase64(bytes);
+}
+
+/** PBKDF2-SHA256。100000 次迭代下，一个弱口令也要几毫秒才能试一次。 */
+async function derivePassword(
+  password: string,
+  saltB64: string,
+  iterations: number,
+): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    'raw',
+    new TextEncoder().encode(password),
+    'PBKDF2',
+    false,
+    ['deriveBits'],
+  );
+  const bits = await crypto.subtle.deriveBits(
+    {
+      name: 'PBKDF2',
+      salt: base64ToBytes(saltB64),
+      iterations,
+      hash: 'SHA-256',
+    },
+    key,
+    256,
+  );
+  return bytesToBase64(new Uint8Array(bits));
+}
+
+/** 定长比较，别让「只差最后一个字符」比「全错」快一点点。 */
+function constantTimeEqual(a: string, b: string): boolean {
+  if (a.length !== b.length) return false;
+  let diff = 0;
+  for (let i = 0; i < a.length; i++) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
+// -------------------------------------------------------------- 邮箱验证码
+
+/** 邮件相关的失败。status 直接当 HTTP 状态码用。 */
+class MailError extends Error {
+  constructor(
+    message: string,
+    readonly status: number,
+  ) {
+    super(message);
+  }
+}
+
+const EMAIL_RE = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
+/** 验证码有效期：10 分钟。 */
+const EMAIL_CODE_TTL_MS = 10 * 60 * 1000;
+
+/** 同一个码最多试 5 次，超过作废。6 位数字熵低，靠这道闸兜住。 */
+const EMAIL_CODE_MAX_ATTEMPTS = 5;
+
+function normalizeEmail(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+/** 6 位数字验证码。取模偏差忽略不计（2^32 个值对 100 万取模）。 */
+function randomEmailCode(): string {
+  const bytes = new Uint8Array(4);
+  crypto.getRandomValues(bytes);
+  const value = new DataView(bytes.buffer).getUint32(0);
+  return (value % 1000000).toString().padStart(6, '0');
+}
+
+function emailCodeHtml(code: string): string {
+  return `
+  <div style="font-family:-apple-system,Segoe UI,Roboto,sans-serif;max-width:420px;margin:0 auto;padding:24px">
+    <h2 style="font-size:18px;margin:0 0 12px">朝暮Todo 验证码</h2>
+    <p style="color:#555;line-height:1.6;margin:0 0 16px">
+      你的验证码是下面这 6 位数字，10 分钟内有效：
+    </p>
+    <div style="font-size:32px;letter-spacing:8px;font-weight:600;padding:16px;text-align:center;background:#f2f4f3;border-radius:10px">${code}</div>
+    <p style="color:#888;font-size:12px;line-height:1.6;margin-top:16px">
+      如果不是你本人操作，忽略这封邮件即可 —— 没有验证码，谁也改不了你的密码。
+    </p>
+  </div>`;
+}
+
+/**
+ * 发一封邮件。
+ *
+ * 没配 `RESEND_API_KEY` 时：
+ * - `MAIL_DEV_LOG=1`：只把内容打到日志，本地调试用；
+ * - 否则抛 [MailError]，让接口明确告诉用户「邮件服务还没配置」。
+ */
+async function sendMail(
+  env: Env,
+  to: string,
+  subject: string,
+  html: string,
+): Promise<void> {
+  if (env.MAIL_DEV_LOG === '1') {
+    console.log(`[mail:dev] to=${to} subject=${subject}\n${html}`);
+    return;
+  }
+
+  const key = (env.RESEND_API_KEY ?? '').trim();
+  if (!key) {
+    throw new MailError('邮件服务还没配置，暂时没法用邮箱找回密码', 503);
+  }
+
+  const from = (env.MAIL_FROM ?? '').trim() || '朝暮Todo <onboarding@resend.dev>';
+  let response: Response;
+  try {
+    response = await fetch('https://api.resend.com/emails', {
+      method: 'POST',
+      headers: {
+        authorization: `Bearer ${key}`,
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify({ from, to: [to], subject, html }),
+    });
+  } catch {
+    throw new MailError('发信服务连不上，稍后再试', 502);
+  }
+
+  if (!response.ok) {
+    const detail = await response.text().catch(() => '');
+    console.error(`resend failed ${response.status}: ${detail.slice(0, 200)}`);
+    throw new MailError('验证码没发出去，稍后再试', 502);
+  }
+}
+
+/**
+ * 生成验证码并发送。
+ *
+ * 同一个账号同一用途只保留最新一条：发新码时把旧的置 used，避免
+ * 用户连续点两次后拿旧码去试。
+ */
+async function sendEmailCode(
+  env: Env,
+  accountId: string,
+  email: string,
+  purpose: 'verify' | 'reset',
+): Promise<void> {
+  const code = randomEmailCode();
+  const codeHash = await sha256Hex(code);
+  const now = Date.now();
+
+  await env.DB.batch([
+    env.DB.prepare(
+      'UPDATE email_codes SET used = 1 WHERE account_id = ? AND purpose = ? AND used = 0',
+    ).bind(accountId, purpose),
+    env.DB.prepare(
+      `INSERT INTO email_codes (id, account_id, email, purpose, code_hash, expires_at, attempts, used, created_at)
+       VALUES (?, ?, ?, ?, ?, ?, 0, 0, ?)`,
+    ).bind(
+      crypto.randomUUID(),
+      accountId,
+      email,
+      purpose,
+      codeHash,
+      now + EMAIL_CODE_TTL_MS,
+      now,
+    ),
+  ]);
+
+  const subject =
+    purpose === 'reset' ? '朝暮Todo 密码重置验证码' : '朝暮Todo 邮箱验证码';
+  await sendMail(env, email, subject, emailCodeHtml(code));
+}
+
+function normalizeUsername(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+/** 密码强度只卡长度：口令短语比复杂度规则更管用，别再逼用户加符号。 */
+function validatePassword(password: string): string | null {
+  if (password.length < MIN_PASSWORD_LENGTH) {
+    return `密码至少 ${MIN_PASSWORD_LENGTH} 位`;
+  }
+  if (password.length > MAX_PASSWORD_LENGTH) {
+    return `密码最多 ${MAX_PASSWORD_LENGTH} 位`;
+  }
+  return null;
+}
+
+/** 校验用户名/密码格式；返回给用户看的错误文案，null 表示通过。 */
+function validateCredentials(username: string, password: string): string | null {
+  if (!USERNAME_RE.test(username)) {
+    return '用户名要 3–32 位，只能用字母、数字和下划线';
+  }
+  return validatePassword(password);
+}
+
+async function passwordIterations(env: Env): Promise<number> {
+  const raw = Number(env.PASSWORD_ITERATIONS ?? '');
+  if (!Number.isFinite(raw) || raw < 10000) return DEFAULT_ITERATIONS;
+  return Math.min(Math.floor(raw), 1_000_000);
+}
+
+function clientIp(req: Request): string {
+  return req.headers.get('cf-connecting-ip') ?? 'unknown';
+}
+
+const USER_FAILURE_LIMIT = 5;
+const USER_LOCK_MS = 15 * 60 * 1000;
+const IP_FAILURE_LIMIT = 30;
+const IP_LOCK_MS = 60 * 60 * 1000;
+
+/**
+ * 检查是否还在锁定中。返回 0 表示可以继续，否则返回解锁时间戳。
+ *
+ * 锁到期时顺手把计数清零：不清的话，下一个密码输错又会立刻再锁 15 分钟。
+ */
+async function checkLoginGate(
+  env: Env,
+  username: string,
+  ip: string,
+): Promise<number> {
+  const now = Date.now();
+  const { results } = await env.DB.prepare(
+    'SELECT key, locked_until FROM login_attempts WHERE key IN (?, ?)',
+  )
+    .bind(`u:${username}`, `ip:${ip}`)
+    .all<{ key: string; locked_until: number }>();
+
+  let lockedUntil = 0;
+  for (const row of results) {
+    if (row.locked_until > now) lockedUntil = Math.max(lockedUntil, row.locked_until);
+    if (row.locked_until > 0 && row.locked_until <= now) {
+      await env.DB.prepare(
+        'UPDATE login_attempts SET failures = 0, locked_until = 0 WHERE key = ?',
+      )
+        .bind(row.key)
+        .run();
+    }
+  }
+  return lockedUntil;
+}
+
+async function bumpLoginFailure(
+  env: Env,
+  key: string,
+  limit: number,
+  lockMs: number,
+): Promise<void> {
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    'SELECT failures FROM login_attempts WHERE key = ?',
+  )
+    .bind(key)
+    .first<{ failures: number }>();
+  const failures = (row?.failures ?? 0) + 1;
+  const lockedUntil = failures >= limit ? now + lockMs : 0;
+  await env.DB.prepare(
+    `INSERT INTO login_attempts (key, failures, locked_until, updated_at)
+     VALUES (?, ?, ?, ?)
+     ON CONFLICT(key) DO UPDATE SET
+       failures = excluded.failures,
+       locked_until = excluded.locked_until,
+       updated_at = excluded.updated_at`,
+  )
+    .bind(key, failures, lockedUntil, now)
+    .run();
+}
+
+async function recordLoginFailure(
+  env: Env,
+  username: string,
+  ip: string,
+): Promise<void> {
+  await Promise.all([
+    bumpLoginFailure(env, `u:${username}`, USER_FAILURE_LIMIT, USER_LOCK_MS),
+    bumpLoginFailure(env, `ip:${ip}`, IP_FAILURE_LIMIT, IP_LOCK_MS),
+  ]);
+}
+
+async function clearLoginFailures(
+  env: Env,
+  username: string,
+  ip: string,
+): Promise<void> {
+  await env.DB.prepare('DELETE FROM login_attempts WHERE key IN (?, ?)')
+    .bind(`u:${username}`, `ip:${ip}`)
+    .run();
 }
 
 /** HLC 是定长格式，字典序就是时间序，直接比字符串。 */
@@ -301,16 +697,25 @@ async function handleStatus(env: Env, spaceId: string): Promise<Response> {
 }
 
 /**
- * POST /space/create —— 新用户开一个空间。
+ * POST /space/create —— 老接口：不用账号，直接开一个空间。
  *
- * 这是唯一不需要同步码的写接口，所以配了 `INVITE_CODE` 就必须带邀请码，
- * 否则任何人都能刷你的 D1 存储额度。
+ * 新客户端都走 `/account/register`，这个接口留给旧版本。关闭公开注册后，
+ * 它同样只认一次性邀请码，避免绕开账号体系刷额度。
  */
 async function handleCreateSpace(req: Request, env: Env): Promise<Response> {
-  const invite = env.INVITE_CODE;
-  if (invite) {
-    const provided = req.headers.get('x-invite-code') ?? '';
-    if (provided !== invite) return json({ error: 'invite required' }, 403);
+  let inviteHash: string | null = null;
+  if (!registrationOpen(env)) {
+    const outcome = await consumeInvite(
+      env,
+      req.headers.get('x-invite-code') ?? '',
+    );
+    if (!outcome.ok) {
+      return json(
+        { error: 'invite_required', message: outcome.message },
+        outcome.status,
+      );
+    }
+    inviteHash = outcome.codeHash;
   }
 
   let name = '我的待办';
@@ -325,11 +730,21 @@ async function handleCreateSpace(req: Request, env: Env): Promise<Response> {
   const token = randomToken();
   const hash = await sha256Hex(token);
   const spaceId = crypto.randomUUID();
-  await env.DB.prepare(
-    'INSERT INTO spaces (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)',
-  )
-    .bind(spaceId, name, hash, Date.now())
-    .run();
+
+  try {
+    await env.DB.prepare(
+      'INSERT INTO spaces (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)',
+    )
+      .bind(spaceId, name, hash, Date.now())
+      .run();
+  } catch (error) {
+    if (inviteHash) await releaseInvite(env, inviteHash);
+    throw error;
+  }
+
+  if (inviteHash) {
+    await bindInviteToSpace(env, inviteHash, spaceId);
+  }
 
   return json({ version: 1, token, spaceId, name });
 }
@@ -339,6 +754,8 @@ async function handleCreateSpace(req: Request, env: Env): Promise<Response> {
  *
  * 同一空间只保留最新的一个码：用户重新点「显示二维码」时，旧码立刻作废，
  * 免得屏幕上出现好几个码不知道扫哪个。
+ *
+ * 码里**不再带同步码**：claim 时给扫码设备签发它自己的 token（一设备一 token）。
  */
 async function handlePairCreate(
   req: Request,
@@ -354,7 +771,7 @@ async function handlePairCreate(
   await env.DB.prepare(
     'INSERT INTO pair_codes (code, space_id, token, expires_at) VALUES (?, ?, ?, ?)',
   )
-    .bind(code, auth.spaceId, auth.token, expiresAt)
+    .bind(code, auth.spaceId, '', expiresAt)
     .run();
 
   const here = new URL(req.url);
@@ -366,17 +783,15 @@ async function handlePairCreate(
   });
 }
 
-/** POST /pair/claim —— 新设备拿配对码换同步码。一次性，用过即焚。 */
+/**
+ * POST /pair/claim —— 新设备拿配对码换一枚自己的 token。一次性，用过即焚。
+ *
+ * 兼容两种码：新式码的 `token` 是空串（签发新的），旧式码里是明文同步码
+ * （原样返回）。旧式码只是为了让已经装在别人手机上的老版本还能配对。
+ */
 async function handlePairClaim(req: Request, env: Env): Promise<Response> {
-  let code = '';
-  try {
-    const body = (await req.json()) as { code?: string };
-    code = String(body.code ?? '')
-      .trim()
-      .toUpperCase();
-  } catch {
-    return json({ error: 'invalid json' }, 400);
-  }
+  const body = await readBody(req);
+  const code = text(body.code).trim().toUpperCase();
   if (!code) return json({ error: 'code required' }, 400);
 
   const row = await env.DB.prepare(
@@ -393,7 +808,1160 @@ async function handlePairClaim(req: Request, env: Env): Promise<Response> {
 
   // 一次性凭据：换出去就删，防止同一个码被重复使用。
   await env.DB.prepare('DELETE FROM pair_codes WHERE code = ?').bind(code).run();
-  return json({ version: 1, token: row.token, spaceId: row.space_id });
+
+  if (row.token) {
+    return json({ version: 1, token: row.token, spaceId: row.space_id });
+  }
+
+  const token = await issueToken(
+    env,
+    row.space_id,
+    text(body.deviceId),
+    text(body.deviceName),
+  );
+  return json({ version: 1, token, spaceId: row.space_id });
+}
+
+// ---------------------------------------------------------------- 账号接口
+
+/**
+ * 账号体系的三条不变量：
+ *
+ * 1. **一个账号一个 space**。注册 = 建空间，登录 = 拿回这个空间的 token。
+ *    以后要做「一个账号多个空间」，把 accounts.space_id 拆成 memberships 表即可。
+ * 2. **一设备一 token**。登录 / 注册 / 扫码都签发新 token，同设备旧的自动
+ *    置 revoked。好处是丢一台手机只吊销那一枚。
+ * 3. **密码只存派生值**。任何接口都不回传 password_hash / salt。
+ */
+interface AccountRow {
+  id: string;
+  username: string;
+  password_hash: string;
+  salt: string;
+  iterations: number;
+  space_id: string;
+}
+
+interface AccountBody {
+  username?: unknown;
+  password?: unknown;
+  oldPassword?: unknown;
+  newPassword?: unknown;
+  deviceId?: unknown;
+  deviceName?: unknown;
+  code?: unknown;
+  email?: unknown;
+  emailCode?: unknown;
+}
+
+/** 用户名不存在时也拿它跑一遍 PBKDF2，让响应时间不泄露「这个名字没注册」。 */
+const DUMMY_SALT = 'AAAAAAAAAAAAAAAAAAAAAA==';
+
+async function readBody(req: Request): Promise<AccountBody> {
+  try {
+    const data = await req.json();
+    return data && typeof data === 'object' ? (data as AccountBody) : {};
+  } catch {
+    return {};
+  }
+}
+
+function text(value: unknown): string {
+  return typeof value === 'string' ? value : '';
+}
+
+/** 今天（UTC）已经注册了多少个账号。 */
+async function signupsToday(env: Env): Promise<number> {
+  const start = new Date();
+  start.setUTCHours(0, 0, 0, 0);
+  const row = await env.DB.prepare(
+    'SELECT COUNT(*) AS n FROM accounts WHERE created_at >= ?',
+  )
+    .bind(start.getTime())
+    .first<{ n: number }>();
+  return row?.n ?? 0;
+}
+
+function dailySignupLimit(env: Env): number {
+  const raw = Number(env.MAX_DAILY_SIGNUPS ?? '');
+  if (!Number.isFinite(raw) || raw <= 0) return 20;
+  return Math.min(Math.floor(raw), 1000);
+}
+
+/**
+ * 注册是否开放。不配置时默认开放 —— 老部署升级上来行为不变。
+ *
+ * 关掉（"0"）不等于完全拒客：公开注册关闭，但持一次性邀请码的人
+ * 仍然能创建同步空间，见 [consumeInvite]。
+ */
+function registrationOpen(env: Env): boolean {
+  const raw = (env.REGISTRATION_OPEN ?? '').trim().toLowerCase();
+  if (!raw) return true;
+  return !['0', 'false', 'off', 'no', 'closed'].includes(raw);
+}
+
+/** 邀请码统一成大写、去掉用户顺手打的横线和空格，再做摘要。 */
+function normalizeInvite(raw: string): string {
+  return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+}
+
+type InviteOutcome =
+  | { ok: true; codeHash: string }
+  | { ok: false; status: number; message: string };
+
+/**
+ * 检查并「领走」一个一次性邀请码。
+ *
+ * 用条件更新（`WHERE used_at IS NULL`）来抢：D1 对同一个库是串行写，
+ * 两个请求同时拿同一个码，只有一个能把 changes 变成 1，另一个拿到 0，
+ * 于是「一个码只能建一个空间」在并发下也成立。
+ *
+ * 领走之后如果建号失败，调用方要用 [releaseInvite] 把码放回去。
+ */
+async function consumeInvite(env: Env, raw: string): Promise<InviteOutcome> {
+  const code = normalizeInvite(raw);
+  if (code.length < 8) {
+    return {
+      ok: false,
+      status: 403,
+      message: '需要邀请码才能创建同步空间',
+    };
+  }
+
+  const codeHash = await sha256Hex(code);
+  const row = await env.DB.prepare(
+    'SELECT used_at FROM invite_codes WHERE code_hash = ?',
+  )
+    .bind(codeHash)
+    .first<{ used_at: number | null }>();
+
+  if (!row) {
+    return { ok: false, status: 403, message: '邀请码无效' };
+  }
+  if (row.used_at) {
+    return { ok: false, status: 409, message: '这个邀请码已经用过了' };
+  }
+
+  const claimed = await env.DB.prepare(
+    'UPDATE invite_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL',
+  )
+    .bind(Date.now(), codeHash)
+    .run();
+  if ((claimed.meta?.changes ?? 0) !== 1) {
+    return { ok: false, status: 409, message: '这个邀请码已经用过了' };
+  }
+
+  return { ok: true, codeHash };
+}
+
+/** 建号失败时把刚领走的码放回去，别让用户白丢一个码。 */
+async function releaseInvite(env: Env, codeHash: string): Promise<void> {
+  await env.DB.prepare(
+    'UPDATE invite_codes SET used_at = NULL WHERE code_hash = ?',
+  )
+    .bind(codeHash)
+    .run();
+}
+
+/** 记下这个码最终建出了哪个空间，方便日后追溯。 */
+async function bindInviteToSpace(
+  env: Env,
+  codeHash: string,
+  spaceId: string,
+): Promise<void> {
+  await env.DB.prepare(
+    'UPDATE invite_codes SET used_space_id = ? WHERE code_hash = ?',
+  )
+    .bind(spaceId, codeHash)
+    .run();
+}
+
+/** 建空间 + 建账号 + 发第一枚 token。三步同一个 batch，不会建出半个账号。 */
+async function createAccount(
+  env: Env,
+  username: string,
+  password: string,
+  deviceId: string,
+  deviceName: string,
+  email: string | null = null,
+): Promise<{ token: string; spaceId: string }> {
+  const iterations = await passwordIterations(env);
+  const salt = randomSalt();
+  const passwordHash = await derivePassword(password, salt, iterations);
+
+  const spaceId = crypto.randomUUID();
+  const accountId = crypto.randomUUID();
+  const token = randomToken();
+  const tokenHash = await sha256Hex(token);
+  const now = Date.now();
+  const device = deviceId.trim() || `anon-${crypto.randomUUID()}`;
+
+  await env.DB.batch([
+    // token_hash 放 'acct:<spaceId>' 而不是空串：这一列有 UNIQUE 约束，
+    // 空串只能容纳一个 space。这个前缀也保证它永远不会被当成同步码摘要命中。
+    env.DB.prepare(
+      'INSERT INTO spaces (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)',
+    ).bind(spaceId, username.slice(0, 40), `acct:${spaceId}`, now),
+    // recovery_hash 是恢复码时代留下的列：机制已经下架，但老库还需要这一列，
+    // 所以统一写空串占位（它永远不会再被读到）。
+    env.DB.prepare(
+      `INSERT INTO accounts (id, username, password_hash, salt, iterations, recovery_hash, space_id, created_at, email, email_verified)
+       VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?)`,
+    ).bind(
+      accountId,
+      username,
+      passwordHash,
+      salt,
+      iterations,
+      spaceId,
+      now,
+      email,
+      email ? 1 : 0,
+    ),
+    env.DB.prepare(
+      `INSERT INTO tokens (id, space_id, device_id, device_name, token_hash, revoked, created_at, last_used_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+    ).bind(
+      crypto.randomUUID(),
+      spaceId,
+      device,
+      deviceName.trim().slice(0, 60),
+      tokenHash,
+      now,
+      now,
+    ),
+  ]);
+
+  return { token, spaceId };
+}
+
+/**
+ * POST /account/register —— 注册账号 = 开通一份同步空间。
+ *
+ * 公开注册还开着时谁都能注册；设了 `REGISTRATION_OPEN=0` 之后，必须带
+ * 一个还没用过的一次性邀请码（请求头 `x-invite-code`），一个码只能用一次。
+ * 另外每天有注册上限（默认 20），兜住 D1 写额度。
+ *
+ * 新客户端会在 body 里带 `email` + `emailCode`：验证码由
+ * `/account/signup/code` 提前发到邮箱，这里只核对，不通过就不建号 ——
+ * 也就是说「发验证码」阶段不产生账号和同步空间，邮箱绑定和建号是同一步。
+ * 两个字段都没带（旧版本客户端）时保持原来的行为，不绑邮箱。
+ */
+async function handleRegister(req: Request, env: Env): Promise<Response> {
+  const body = await readBody(req);
+  const username = normalizeUsername(text(body.username));
+  const password = text(body.password);
+  const formatError = validateCredentials(username, password);
+  if (formatError) {
+    return json({ error: 'invalid_input', message: formatError }, 400);
+  }
+
+  if ((await signupsToday(env)) >= dailySignupLimit(env)) {
+    return json(
+      { error: 'signup_closed', message: '今天注册的人有点多，明天再试' },
+      429,
+    );
+  }
+
+  const existing = await env.DB.prepare(
+    'SELECT id FROM accounts WHERE username = ?',
+  )
+    .bind(username)
+    .first<{ id: string }>();
+  if (existing) {
+    return json(
+      { error: 'username_taken', message: '这个用户名已经被占用了' },
+      409,
+    );
+  }
+
+  // 邮箱验证码：先核对，不通过就不往下建号。码本身留到建号成功才作废，
+  // 用户名 / 邀请码之类的问题不会让用户白等一封新邮件。
+  const rawEmail = text(body.email);
+  const rawEmailCode = text(body.emailCode);
+  let email: string | null = null;
+  let signupCodeId: string | null = null;
+  if (rawEmail || rawEmailCode) {
+    email = normalizeEmail(rawEmail);
+    if (!EMAIL_RE.test(email)) {
+      return json({ error: 'invalid_input', message: '邮箱格式不对' }, 400);
+    }
+    const code = rawEmailCode.replace(/\s/g, '');
+    if (!/^\d{6}$/.test(code)) {
+      return json({ error: 'invalid_input', message: '验证码是 6 位数字' }, 400);
+    }
+
+    const taken = await env.DB.prepare(
+      'SELECT id FROM accounts WHERE email = ? AND email_verified = 1',
+    )
+      .bind(email)
+      .first<{ id: string }>();
+    if (taken) {
+      return json(
+        { error: 'email_taken', message: '这个邮箱已经绑定了别的账号' },
+        409,
+      );
+    }
+
+    const row = await env.DB.prepare(
+      `SELECT id, code_hash, attempts
+         FROM signup_codes
+        WHERE email = ? AND used = 0 AND expires_at > ?
+        ORDER BY created_at DESC LIMIT 1`,
+    )
+      .bind(email, Date.now())
+      .first<{ id: string; code_hash: string; attempts: number }>();
+
+    if (!row) {
+      return json(
+        { error: 'code_expired', message: '验证码过期了，重新发送一次' },
+        400,
+      );
+    }
+    if (row.attempts >= EMAIL_CODE_MAX_ATTEMPTS) {
+      await env.DB.prepare('UPDATE signup_codes SET used = 1 WHERE id = ?')
+        .bind(row.id)
+        .run();
+      return json(
+        { error: 'too_many_attempts', message: '验证码错太多次，重新发送一次' },
+        400,
+      );
+    }
+    const hash = await sha256Hex(code);
+    if (!constantTimeEqual(hash, row.code_hash)) {
+      await env.DB.prepare(
+        'UPDATE signup_codes SET attempts = attempts + 1 WHERE id = ?',
+      )
+        .bind(row.id)
+        .run();
+      return json({ error: 'invalid_code', message: '验证码不对' }, 400);
+    }
+    signupCodeId = row.id;
+  }
+
+  // 关闭公开注册时，必须持一个还没用过的一次性邀请码。
+  let inviteHash: string | null = null;
+  if (!registrationOpen(env)) {
+    const outcome = await consumeInvite(
+      env,
+      req.headers.get('x-invite-code') ?? '',
+    );
+    if (!outcome.ok) {
+      return json(
+        { error: 'invite_required', message: outcome.message },
+        outcome.status,
+      );
+    }
+    inviteHash = outcome.codeHash;
+  }
+
+  try {
+    const created = await createAccount(
+      env,
+      username,
+      password,
+      text(body.deviceId),
+      text(body.deviceName),
+      email,
+    );
+    if (inviteHash) {
+      await bindInviteToSpace(env, inviteHash, created.spaceId);
+    }
+    if (signupCodeId) {
+      await env.DB.prepare('UPDATE signup_codes SET used = 1 WHERE id = ?')
+        .bind(signupCodeId)
+        .run();
+    }
+    return json({
+      version: 1,
+      username,
+      spaceId: created.spaceId,
+      token: created.token,
+    });
+  } catch (error) {
+    // 建号失败就把码放回去，别让用户白丢一个邀请码。
+    if (inviteHash) await releaseInvite(env, inviteHash);
+    // 并发注册撞上 UNIQUE：当重名处理，别把 500 甩给用户。
+    if (`${error}`.toUpperCase().includes('UNIQUE')) {
+      return json(
+        { error: 'username_taken', message: '这个用户名已经被占用了' },
+        409,
+      );
+    }
+    throw error;
+  }
+}
+
+/**
+ * POST /account/login —— 换一枚本设备的 token。
+ *
+ * 失败一律回同一句「用户名或密码不正确」：回「用户不存在」等于送攻击者
+ * 一个用户名枚举接口。
+ */
+async function handleLogin(req: Request, env: Env): Promise<Response> {
+  const body = await readBody(req);
+  const username = normalizeUsername(text(body.username));
+  const password = text(body.password);
+  const deviceId = text(body.deviceId);
+  const deviceName = text(body.deviceName);
+  const ip = clientIp(req);
+
+  const lockedUntil = await checkLoginGate(env, username, ip);
+  if (lockedUntil > Date.now()) {
+    const minutes = Math.max(1, Math.ceil((lockedUntil - Date.now()) / 60000));
+    return json(
+      {
+        error: 'too_many_attempts',
+        message: `密码错太多次，${minutes} 分钟后再试`,
+      },
+      429,
+    );
+  }
+
+  const account = await env.DB.prepare(
+    `SELECT id, username, password_hash, salt, iterations, space_id
+       FROM accounts WHERE username = ?`,
+  )
+    .bind(username)
+    .first<AccountRow>();
+
+  // 用户名不存在也照跑一遍 PBKDF2：快速失败等于告诉对方这个名字没注册。
+  const iterations = account?.iterations ?? (await passwordIterations(env));
+  const salt = account?.salt ?? DUMMY_SALT;
+  const computed = await derivePassword(password, salt, iterations);
+  const ok = !!account && constantTimeEqual(computed, account.password_hash);
+
+  if (!ok) {
+    await recordLoginFailure(env, username, ip);
+    return json(
+      { error: 'invalid_credentials', message: '用户名或密码不正确' },
+      401,
+    );
+  }
+
+  await clearLoginFailures(env, username, ip);
+  const token = await issueToken(env, account!.space_id, deviceId, deviceName);
+  return json({
+    version: 1,
+    username: account!.username,
+    spaceId: account!.space_id,
+    token,
+  });
+}
+
+/**
+ * POST /account/bind —— 老空间补绑账号（迁移用）。
+ *
+ * 老用户升级时 App 里还存着旧同步码，账号表里却没有记录。这个接口用
+ * 「当前 token」证明身份，补一个账号，并把旧同步码转正成 tokens 表里的一行。
+ * 转正的副作用是：以后吊销 token 才真的能吊销 —— 旧路径 `spaces.token_hash`
+ * 会被抹成 `acct:<spaceId>`。
+ */
+async function handleBind(
+  req: Request,
+  env: Env,
+  auth: Auth,
+): Promise<Response> {
+  const existing = await env.DB.prepare(
+    'SELECT username FROM accounts WHERE space_id = ?',
+  )
+    .bind(auth.spaceId)
+    .first<{ username: string }>();
+  if (existing) {
+    return json(
+      {
+        error: 'already_bound',
+        message: `这个空间已经绑定了账号 ${existing.username}`,
+        username: existing.username,
+      },
+      409,
+    );
+  }
+
+  const body = await readBody(req);
+  const username = normalizeUsername(text(body.username));
+  const password = text(body.password);
+  const formatError = validateCredentials(username, password);
+  if (formatError) {
+    return json({ error: 'invalid_input', message: formatError }, 400);
+  }
+
+  const taken = await env.DB.prepare(
+    'SELECT id FROM accounts WHERE username = ?',
+  )
+    .bind(username)
+    .first<{ id: string }>();
+  if (taken) {
+    return json(
+      { error: 'username_taken', message: '这个用户名已经被占用了' },
+      409,
+    );
+  }
+
+  const iterations = await passwordIterations(env);
+  const salt = randomSalt();
+  const passwordHash = await derivePassword(password, salt, iterations);
+  const now = Date.now();
+  const deviceId = text(body.deviceId).trim() || `anon-${crypto.randomUUID()}`;
+  const deviceName = text(body.deviceName).trim().slice(0, 60);
+  const tokenHash = await sha256Hex(auth.token);
+
+  await env.DB.batch([
+    // recovery_hash 已废弃，写空串占位（列还在，老库不用改结构）。
+    env.DB.prepare(
+      `INSERT INTO accounts (id, username, password_hash, salt, iterations, recovery_hash, space_id, created_at)
+       VALUES (?, ?, ?, ?, ?, '', ?, ?)`,
+    ).bind(
+      crypto.randomUUID(),
+      username,
+      passwordHash,
+      salt,
+      iterations,
+      auth.spaceId,
+      now,
+    ),
+    // 旧同步码转正：登记进 tokens，并把 legacy hash 抹掉。
+    env.DB.prepare('UPDATE spaces SET token_hash = ? WHERE id = ?').bind(
+      `acct:${auth.spaceId}`,
+      auth.spaceId,
+    ),
+    env.DB.prepare(
+      `INSERT OR IGNORE INTO tokens (id, space_id, device_id, device_name, token_hash, revoked, created_at, last_used_at)
+       VALUES (?, ?, ?, ?, ?, 0, ?, ?)`,
+    ).bind(
+      crypto.randomUUID(),
+      auth.spaceId,
+      deviceId,
+      deviceName,
+      tokenHash,
+      now,
+      now,
+    ),
+  ]);
+
+  return json({
+    version: 1,
+    username,
+    spaceId: auth.spaceId,
+    token: auth.token,
+  });
+}
+
+/**
+ * POST /account/recover —— 已停用：恢复码机制下架。
+ *
+ * 恢复码是「用户自己保管的一次性钥匙」，丢了就是死路；邮箱能随时重发，
+ * 少一条链路反而少一个死角。现在找回密码只走邮箱
+ * （`/account/password/forgot` + `/account/password/reset`）。
+ *
+ * 路由保留是为了让还没升级的老客户端收到一句人话，而不是 404
+ * 「找不到同步接口」——那看起来像服务地址填错了。
+ */
+function handleRecoverDisabled(): Response {
+  return json(
+    {
+      error: 'recovery_disabled',
+      message: '恢复码已经停用，请用绑定的邮箱找回密码',
+    },
+    410,
+  );
+}
+
+/**
+ * POST /account/password —— 改密码。
+ *
+ * **已登录设备不需要旧密码**：持有有效 token 就等于拥有这个空间的全权，
+ * 再要求旧密码只会制造「密码忘了 + 邮箱也没绑」的死局。
+ *
+ * 如果传了 `oldPassword` 就顺手校验一下（换密码时的习惯动作），填错直接拒。
+ */
+async function handleChangePassword(
+  req: Request,
+  env: Env,
+  auth: Auth,
+): Promise<Response> {
+  const body = await readBody(req);
+  const newPassword = text(body.newPassword);
+  const oldPassword = text(body.oldPassword);
+
+  const account = await env.DB.prepare(
+    `SELECT id, username, password_hash, salt, iterations, space_id
+       FROM accounts WHERE space_id = ?`,
+  )
+    .bind(auth.spaceId)
+    .first<AccountRow>();
+
+  if (!account) {
+    return json(
+      { error: 'no_account', message: '这个空间还没绑定账号，先绑定再用账号功能' },
+      400,
+    );
+  }
+
+  const passwordError = validatePassword(newPassword);
+  if (passwordError) {
+    return json({ error: 'invalid_input', message: passwordError }, 400);
+  }
+
+  if (oldPassword) {
+    const computed = await derivePassword(
+      oldPassword,
+      account.salt,
+      account.iterations,
+    );
+    if (!constantTimeEqual(computed, account.password_hash)) {
+      return json(
+        { error: 'invalid_credentials', message: '旧密码不正确' },
+        401,
+      );
+    }
+  }
+
+  const iterations = await passwordIterations(env);
+  const salt = randomSalt();
+  const passwordHash = await derivePassword(newPassword, salt, iterations);
+  await env.DB.prepare(
+    'UPDATE accounts SET password_hash = ?, salt = ?, iterations = ? WHERE id = ?',
+  )
+    .bind(passwordHash, salt, iterations, account.id)
+    .run();
+
+  return json({ version: 1, ok: true, username: account.username });
+}
+
+/**
+ * POST /account/recovery/rotate —— 已停用，和 `/account/recover` 一起下架。
+ *
+ * 保留路由只为老客户端能得到「恢复码已停用」这句人话，而不是 404。
+ */
+function handleRotateRecoveryDisabled(): Response {
+  return json(
+    {
+      error: 'recovery_disabled',
+      message: '恢复码已经停用，不需要再保存或重新生成',
+    },
+    410,
+  );
+}
+
+// ---------------------------------------------------------------- 邮箱接口
+
+/**
+ * POST /account/signup/code —— 注册前给邮箱发验证码。
+ *
+ * 这时还没有账号：验证码只用来证明「这个邮箱是用户的」，和同步空间
+ * 没有关系。建号时 `/account/register` 带着 email + emailCode 一起来，
+ * 核过才创建账号，失败就什么都不留。
+ */
+async function handleSignupCode(
+  req: Request,
+  env: Env,
+): Promise<Response> {
+  const body = await readBody(req);
+  const email = normalizeEmail(text(body.email));
+  if (!EMAIL_RE.test(email)) {
+    return json({ error: 'invalid_input', message: '邮箱格式不对' }, 400);
+  }
+
+  const taken = await env.DB.prepare(
+    'SELECT id FROM accounts WHERE email = ? AND email_verified = 1',
+  )
+    .bind(email)
+    .first<{ id: string }>();
+  if (taken) {
+    return json(
+      { error: 'email_taken', message: '这个邮箱已经绑定了别的账号' },
+      409,
+    );
+  }
+
+  // 同一邮箱每小时最多 5 封。
+  const since = Date.now() - 60 * 60 * 1000;
+  const recent = await env.DB.prepare(
+    'SELECT COUNT(*) AS n FROM signup_codes WHERE email = ? AND created_at >= ?',
+  )
+    .bind(email, since)
+    .first<{ n: number }>();
+  if ((recent?.n ?? 0) >= 5) {
+    return json(
+      { error: 'too_many_requests', message: '验证码发得太频繁，过一会儿再试' },
+      429,
+    );
+  }
+
+  const code = randomEmailCode();
+  const codeHash = await sha256Hex(code);
+  const now = Date.now();
+  await env.DB.batch([
+    env.DB.prepare(
+      'UPDATE signup_codes SET used = 1 WHERE email = ? AND used = 0',
+    ).bind(email),
+    env.DB.prepare(
+      `INSERT INTO signup_codes (id, email, code_hash, expires_at, attempts, used, created_at)
+       VALUES (?, ?, ?, ?, 0, 0, ?)`,
+    ).bind(
+      crypto.randomUUID(),
+      email,
+      codeHash,
+      now + EMAIL_CODE_TTL_MS,
+      now,
+    ),
+  ]);
+
+  try {
+    await sendMail(env, email, '朝暮Todo 注册验证码', emailCodeHtml(code));
+  } catch (error) {
+    if (error instanceof MailError) {
+      return json({ error: 'mail_failed', message: error.message }, error.status);
+    }
+    throw error;
+  }
+
+  return json({ version: 1, ok: true });
+}
+
+/** POST /account/email —— 设置 / 更换邮箱，给这个邮箱发验证码。 */
+async function handleSetEmail(
+  req: Request,
+  env: Env,
+  auth: Auth,
+): Promise<Response> {
+  const body = await readBody(req);
+  const email = normalizeEmail(text(body.email));
+  if (!EMAIL_RE.test(email)) {
+    return json({ error: 'invalid_input', message: '邮箱格式不对' }, 400);
+  }
+
+  const account = await env.DB.prepare(
+    'SELECT id, email FROM accounts WHERE space_id = ?',
+  )
+    .bind(auth.spaceId)
+    .first<{ id: string; email: string | null }>();
+  if (!account) {
+    return json(
+      { error: 'no_account', message: '这个空间还没绑定账号，先绑定再用邮箱' },
+      400,
+    );
+  }
+
+  // 同一账号每小时最多 5 封，别让这里变成邮件轰炸机。
+  const since = Date.now() - 60 * 60 * 1000;
+  const recent = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM email_codes WHERE account_id = ? AND purpose = 'verify' AND created_at >= ?",
+  )
+    .bind(account.id, since)
+    .first<{ n: number }>();
+  if ((recent?.n ?? 0) >= 5) {
+    return json(
+      { error: 'too_many_requests', message: '验证码发得太频繁，过一会儿再试' },
+      429,
+    );
+  }
+
+  const taken = await env.DB.prepare(
+    'SELECT id FROM accounts WHERE email = ? AND id != ?',
+  )
+    .bind(email, account.id)
+    .first<{ id: string }>();
+  if (taken) {
+    return json(
+      { error: 'email_taken', message: '这个邮箱已经绑定了别的账号' },
+      409,
+    );
+  }
+
+  try {
+    await sendEmailCode(env, account.id, email, 'verify');
+  } catch (error) {
+    if (error instanceof MailError) {
+      return json({ error: 'mail_failed', message: error.message }, error.status);
+    }
+    throw error;
+  }
+
+  return json({ version: 1, ok: true });
+}
+
+/** POST /account/email/verify —— 提交 6 位验证码，邮箱绑定生效。 */
+async function handleVerifyEmail(
+  req: Request,
+  env: Env,
+  auth: Auth,
+): Promise<Response> {
+  const body = await readBody(req);
+  const code = text(body.code).replace(/\s/g, '');
+  if (!/^\d{6}$/.test(code)) {
+    return json(
+      { error: 'invalid_input', message: '验证码是 6 位数字' },
+      400,
+    );
+  }
+
+  const account = await env.DB.prepare(
+    'SELECT id FROM accounts WHERE space_id = ?',
+  )
+    .bind(auth.spaceId)
+    .first<{ id: string }>();
+  if (!account) {
+    return json(
+      { error: 'no_account', message: '这个空间还没绑定账号' },
+      400,
+    );
+  }
+
+  const row = await env.DB.prepare(
+    `SELECT id, email, code_hash, attempts
+       FROM email_codes
+      WHERE account_id = ? AND purpose = 'verify' AND used = 0 AND expires_at > ?
+      ORDER BY created_at DESC LIMIT 1`,
+  )
+    .bind(account.id, Date.now())
+    .first<{
+      id: string;
+      email: string;
+      code_hash: string;
+      attempts: number;
+    }>();
+
+  if (!row) {
+    return json(
+      { error: 'code_expired', message: '验证码过期了，重新发送一次' },
+      400,
+    );
+  }
+  if (row.attempts >= EMAIL_CODE_MAX_ATTEMPTS) {
+    await env.DB.prepare('UPDATE email_codes SET used = 1 WHERE id = ?')
+      .bind(row.id)
+      .run();
+    return json(
+      { error: 'too_many_attempts', message: '验证码错太多次，重新发送一次' },
+      400,
+    );
+  }
+
+  const hash = await sha256Hex(code);
+  if (!constantTimeEqual(hash, row.code_hash)) {
+    await env.DB.prepare(
+      'UPDATE email_codes SET attempts = attempts + 1 WHERE id = ?',
+    )
+      .bind(row.id)
+      .run();
+    return json({ error: 'invalid_code', message: '验证码不对' }, 400);
+  }
+
+  await env.DB.batch([
+    env.DB.prepare('UPDATE email_codes SET used = 1 WHERE id = ?').bind(row.id),
+    env.DB.prepare(
+      'UPDATE accounts SET email = ?, email_verified = 1 WHERE id = ?',
+    ).bind(row.email, account.id),
+  ]);
+
+  return json({ version: 1, ok: true, email: row.email });
+}
+
+/**
+ * POST /account/password/forgot —— 发重置验证码。
+ *
+ * **永远返回同一句**：邮箱没绑定、邮箱不存在、发得太频繁，都不给区分，
+ * 否则这就是一个现成的邮箱枚举接口。
+ */
+async function handleForgotPassword(
+  req: Request,
+  env: Env,
+): Promise<Response> {
+  const body = await readBody(req);
+  const email = normalizeEmail(text(body.email));
+  const generic = json({
+    version: 1,
+    ok: true,
+    message: '如果这个邮箱绑定了账号，验证码已经发出',
+  });
+
+  if (!EMAIL_RE.test(email)) return generic;
+
+  // 同一个邮箱每小时最多 3 封。超了也静默返回，不暴露。
+  const since = Date.now() - 60 * 60 * 1000;
+  const recent = await env.DB.prepare(
+    "SELECT COUNT(*) AS n FROM email_codes WHERE email = ? AND purpose = 'reset' AND created_at >= ?",
+  )
+    .bind(email, since)
+    .first<{ n: number }>();
+  if ((recent?.n ?? 0) >= 3) return generic;
+
+  const account = await env.DB.prepare(
+    'SELECT id FROM accounts WHERE email = ? AND email_verified = 1',
+  )
+    .bind(email)
+    .first<{ id: string }>();
+  if (!account) return generic;
+
+  try {
+    await sendEmailCode(env, account.id, email, 'reset');
+  } catch (error) {
+    // 发信失败是全局问题（没配 Key / 服务挂了），不构成邮箱枚举。
+    if (error instanceof MailError) {
+      return json({ error: 'mail_failed', message: error.message }, error.status);
+    }
+    throw error;
+  }
+
+  return generic;
+}
+
+/** POST /account/password/reset —— 邮箱 + 验证码 + 新密码，重置并登录。 */
+async function handleResetPassword(
+  req: Request,
+  env: Env,
+): Promise<Response> {
+  const body = await readBody(req);
+  const email = normalizeEmail(text(body.email));
+  const code = text(body.code).replace(/\s/g, '');
+  const newPassword = text(body.newPassword);
+
+  if (!EMAIL_RE.test(email)) {
+    return json(
+      { error: 'invalid_reset', message: '邮箱或验证码不正确' },
+      401,
+    );
+  }
+  const passwordError = validatePassword(newPassword);
+  if (passwordError) {
+    return json({ error: 'invalid_input', message: passwordError }, 400);
+  }
+  if (!/^\d{6}$/.test(code)) {
+    return json(
+      { error: 'invalid_reset', message: '邮箱或验证码不正确' },
+      401,
+    );
+  }
+
+  const account = await env.DB.prepare(
+    'SELECT id, username, space_id FROM accounts WHERE email = ? AND email_verified = 1',
+  )
+    .bind(email)
+    .first<{ id: string; username: string; space_id: string }>();
+  if (!account) {
+    return json(
+      { error: 'invalid_reset', message: '邮箱或验证码不正确' },
+      401,
+    );
+  }
+
+  const row = await env.DB.prepare(
+    `SELECT id, code_hash, attempts
+       FROM email_codes
+      WHERE account_id = ? AND purpose = 'reset' AND used = 0 AND expires_at > ?
+      ORDER BY created_at DESC LIMIT 1`,
+  )
+    .bind(account.id, Date.now())
+    .first<{ id: string; code_hash: string; attempts: number }>();
+
+  if (!row) {
+    return json(
+      { error: 'code_expired', message: '验证码过期了，重新发一封' },
+      400,
+    );
+  }
+  if (row.attempts >= EMAIL_CODE_MAX_ATTEMPTS) {
+    await env.DB.prepare('UPDATE email_codes SET used = 1 WHERE id = ?')
+      .bind(row.id)
+      .run();
+    return json(
+      { error: 'too_many_attempts', message: '验证码错太多次，重新发一封' },
+      400,
+    );
+  }
+
+  const hash = await sha256Hex(code);
+  if (!constantTimeEqual(hash, row.code_hash)) {
+    await env.DB.prepare(
+      'UPDATE email_codes SET attempts = attempts + 1 WHERE id = ?',
+    )
+      .bind(row.id)
+      .run();
+    return json(
+      { error: 'invalid_reset', message: '邮箱或验证码不正确' },
+      401,
+    );
+  }
+
+  const iterations = await passwordIterations(env);
+  const salt = randomSalt();
+  const passwordHash = await derivePassword(newPassword, salt, iterations);
+
+  await env.DB.batch([
+    env.DB.prepare('UPDATE email_codes SET used = 1 WHERE id = ?').bind(row.id),
+    env.DB.prepare(
+      'UPDATE accounts SET password_hash = ?, salt = ?, iterations = ? WHERE id = ?',
+    ).bind(passwordHash, salt, iterations, account.id),
+  ]);
+
+  const token = await issueToken(
+    env,
+    account.space_id,
+    text(body.deviceId),
+    text(body.deviceName),
+  );
+  return json({
+    version: 1,
+    username: account.username,
+    spaceId: account.space_id,
+    token,
+  });
+}
+
+/**
+ * POST /account/delete —— 注销账号：确认密码后，把这个账号连同它的同步空间
+ * 一起删除。
+ *
+ * 这是唯一能真正销毁同步空间的入口。「退出登录」只吊销当前这枚 token，
+ * 云端数据还在；注销才会把空间从服务端抹掉。
+ *
+ * 三条约束：
+ *
+ * 1. **只删自己**。所有 DELETE 都带 `space_id` / `account_id` 条件；没有
+ *    账号的空间（老式手填同步码）一律拒绝，别让一次误点带走别人的数据。
+ * 2. **要密码**。能碰到这台设备的人不该一键删掉账号；忘了密码就先走
+ *    邮箱验证码重设，再回来注销。
+ * 3. **一个 batch**。D1 的 batch 是事务，要么全删要么全不删，不会留下
+ *    孤儿 space 或半个账号。
+ *
+ * 邀请码只把 `used_space_id` 置空、保留 `used_at`：码已经被用掉了，不该
+ * 因为账号注销又变回可用（那等于白送一次注册）。用户名删完立刻释放，
+ * 可以重新注册同名账号。
+ */
+async function handleDeleteAccount(
+  req: Request,
+  env: Env,
+  auth: Auth,
+): Promise<Response> {
+  const account = await env.DB.prepare(
+    'SELECT id, username, password_hash, salt, iterations FROM accounts WHERE space_id = ?',
+  )
+    .bind(auth.spaceId)
+    .first<{
+      id: string;
+      username: string;
+      password_hash: string;
+      salt: string;
+      iterations: number;
+    }>();
+  if (!account) {
+    return json(
+      {
+        error: 'not_an_account',
+        message: '这个同步空间还没有绑定账号，用「断开连接」就行',
+      },
+      409,
+    );
+  }
+
+  const body = await readBody(req);
+  const password = text(body.password);
+  if (!password) {
+    return json(
+      { error: 'needs_password', message: '请输入账号密码确认' },
+      400,
+    );
+  }
+
+  const ip = clientIp(req);
+  const lockedUntil = await checkLoginGate(env, account.username, ip);
+  if (lockedUntil > Date.now()) {
+    const minutes = Math.max(1, Math.ceil((lockedUntil - Date.now()) / 60000));
+    return json(
+      {
+        error: 'too_many_attempts',
+        message: `密码错太多次，${minutes} 分钟后再试`,
+      },
+      429,
+    );
+  }
+
+  const hash = await derivePassword(password, account.salt, account.iterations);
+  if (!constantTimeEqual(hash, account.password_hash)) {
+    // 和登录共用同一套失败计数：注销不能变成绕过限流的撞库入口。
+    await recordLoginFailure(env, account.username, ip);
+    return json(
+      { error: 'invalid_password', message: '密码不正确，账号没有被删除' },
+      401,
+    );
+  }
+
+  await env.DB.batch([
+    env.DB.prepare('DELETE FROM tokens WHERE space_id = ?').bind(auth.spaceId),
+    env.DB.prepare('DELETE FROM records WHERE space_id = ?').bind(auth.spaceId),
+    env.DB.prepare('DELETE FROM changes WHERE space_id = ?').bind(auth.spaceId),
+    env.DB.prepare('DELETE FROM devices WHERE space_id = ?').bind(auth.spaceId),
+    env.DB.prepare('DELETE FROM pair_codes WHERE space_id = ?').bind(
+      auth.spaceId,
+    ),
+    env.DB.prepare('DELETE FROM email_codes WHERE account_id = ?').bind(
+      account.id,
+    ),
+    // 邀请码：只断开追溯引用，保留「已使用」状态。
+    env.DB.prepare(
+      'UPDATE invite_codes SET used_space_id = NULL WHERE used_space_id = ?',
+    ).bind(auth.spaceId),
+    env.DB.prepare('DELETE FROM accounts WHERE id = ?').bind(account.id),
+    env.DB.prepare('DELETE FROM spaces WHERE id = ?').bind(auth.spaceId),
+    // 只清这个用户名自己的失败计数；`ip:*` 是其他用户共用的，别动。
+    env.DB.prepare('DELETE FROM login_attempts WHERE key = ?').bind(
+      `u:${account.username}`,
+    ),
+  ]);
+
+  return json({ version: 1, ok: true, username: account.username });
+}
+
+/** POST /account/logout —— 吊销当前这枚 token，其它设备不受影响。 */
+async function handleLogout(env: Env, auth: Auth): Promise<Response> {
+  if (auth.tokenId) {
+    await env.DB.prepare('UPDATE tokens SET revoked = 1 WHERE id = ?')
+      .bind(auth.tokenId)
+      .run();
+  }
+  // 旧同步码（tokenId 为 null）没法单独吊销：此时空间还没绑账号，抹掉
+  // spaces.token_hash 会让这个空间的所有设备一起掉线。留给 bind 去转正。
+  return json({ version: 1, ok: true });
+}
+
+/** GET /account/me —— 账号信息 + 设备列表。 */
+async function handleMe(env: Env, auth: Auth): Promise<Response> {
+  const account = await env.DB.prepare(
+    'SELECT username, email, email_verified FROM accounts WHERE space_id = ?',
+  )
+    .bind(auth.spaceId)
+    .first<{ username: string; email: string | null; email_verified: number }>();
+
+  const { results } = await env.DB.prepare(
+    `SELECT id, device_id, device_name, created_at, revoked
+       FROM tokens WHERE space_id = ?
+      ORDER BY created_at DESC`,
+  )
+    .bind(auth.spaceId)
+    .all<{
+      id: string;
+      device_id: string;
+      device_name: string;
+      created_at: number;
+      revoked: number;
+    }>();
+
+  return json({
+    version: 1,
+    spaceId: auth.spaceId,
+    username: account?.username ?? '',
+    email: account?.email ?? '',
+    emailVerified: account?.email_verified === 1,
+    devices: results.map((row) => ({
+      deviceId: row.device_id,
+      deviceName: row.device_name,
+      createdAt: row.created_at,
+      revoked: row.revoked === 1,
+      current: auth.tokenId != null && row.id === auth.tokenId,
+    })),
+  });
 }
 
 /** payload 存的是 JSON 字符串；解析失败就原样返回，别让一行坏数据拖垮整次拉取。 */
@@ -422,7 +1990,27 @@ export default {
       });
     }
 
-    // 这两个入口不需要同步码：一个用来建空间，一个用来拿配对码换同步码。
+    // 账号入口：注册、登录、找回密码都不需要先有同步码。
+    if (req.method === 'POST' && url.pathname === '/account/signup/code') {
+      return handleSignupCode(req, env);
+    }
+    if (req.method === 'POST' && url.pathname === '/account/register') {
+      return handleRegister(req, env);
+    }
+    if (req.method === 'POST' && url.pathname === '/account/login') {
+      return handleLogin(req, env);
+    }
+    if (req.method === 'POST' && url.pathname === '/account/recover') {
+      return handleRecoverDisabled();
+    }
+    if (req.method === 'POST' && url.pathname === '/account/password/forgot') {
+      return handleForgotPassword(req, env);
+    }
+    if (req.method === 'POST' && url.pathname === '/account/password/reset') {
+      return handleResetPassword(req, env);
+    }
+
+    // 这三个入口不需要同步码：建空间、扫配对码、还有个只读的健康检查。
     if (req.method === 'POST' && url.pathname === '/space/create') {
       return handleCreateSpace(req, env);
     }
@@ -433,6 +2021,30 @@ export default {
     const auth = await authenticate(req, env);
     if (!auth) return json({ error: 'unauthorized' }, 401);
 
+    if (req.method === 'POST' && url.pathname === '/account/bind') {
+      return handleBind(req, env, auth);
+    }
+    if (req.method === 'POST' && url.pathname === '/account/password') {
+      return handleChangePassword(req, env, auth);
+    }
+    if (req.method === 'POST' && url.pathname === '/account/email') {
+      return handleSetEmail(req, env, auth);
+    }
+    if (req.method === 'POST' && url.pathname === '/account/email/verify') {
+      return handleVerifyEmail(req, env, auth);
+    }
+    if (req.method === 'POST' && url.pathname === '/account/recovery/rotate') {
+      return handleRotateRecoveryDisabled();
+    }
+    if (req.method === 'POST' && url.pathname === '/account/logout') {
+      return handleLogout(env, auth);
+    }
+    if (req.method === 'POST' && url.pathname === '/account/delete') {
+      return handleDeleteAccount(req, env, auth);
+    }
+    if (req.method === 'GET' && url.pathname === '/account/me') {
+      return handleMe(env, auth);
+    }
     if (req.method === 'POST' && url.pathname === '/pair/create') {
       return handlePairCreate(req, env, auth);
     }

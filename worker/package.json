@@ -7,6 +7,14 @@
     "deploy": "wrangler deploy",
     "db:init": "wrangler d1 execute qingdan-sync --remote --file=./schema.sql",
     "db:init:local": "wrangler d1 execute qingdan-sync --local --file=./schema.sql",
+    "db:migrate": "wrangler d1 execute qingdan-sync --remote --file=./migrations/0002_accounts.sql",
+    "db:migrate:local": "wrangler d1 execute qingdan-sync --local --file=./migrations/0002_accounts.sql",
+    "db:migrate:email": "wrangler d1 execute qingdan-sync --remote --file=./migrations/0003_email.sql",
+    "db:migrate:email:local": "wrangler d1 execute qingdan-sync --local --file=./migrations/0003_email.sql",
+    "db:migrate:invite": "wrangler d1 execute qingdan-sync --remote --file=./migrations/0004_invite_codes.sql",
+    "db:migrate:invite:local": "wrangler d1 execute qingdan-sync --local --file=./migrations/0004_invite_codes.sql",
+    "db:migrate:signup": "wrangler d1 execute qingdan-sync --remote --file=./migrations/0005_signup_codes.sql",
+    "db:migrate:signup:local": "wrangler d1 execute qingdan-sync --local --file=./migrations/0005_signup_codes.sql",
     "typecheck": "tsc --noEmit"
   },
   "devDependencies": {

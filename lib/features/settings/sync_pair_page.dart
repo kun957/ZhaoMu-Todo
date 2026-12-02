@@ -8,10 +8,11 @@ import '../../data/sync_client.dart';
 import '../../data/sync_controller.dart';
 import '../../data/sync_pair.dart';
 
-/// 显示配对二维码，让另一台设备扫码接手同一个同步码。
+/// 显示配对二维码，让另一台设备完成「扫码登录」。
 ///
 /// 二维码里只有「服务地址 + 一次性配对码」，5 分钟有效、用过即焚。
-/// 真正的同步码不会出现在屏幕上 —— 拍照、投屏、截图都不至于泄漏长期凭据。
+/// 扫码的设备会向服务端换到**它自己的**一枚同步凭据 —— 二维码里不含
+/// 任何长期凭据，拍照、投屏、截图都不至于泄漏。
 class SyncPairPage extends ConsumerStatefulWidget {
   const SyncPairPage({super.key});
 
@@ -75,7 +76,7 @@ class _SyncPairPageState extends ConsumerState<SyncPairPage> {
     final theme = Theme.of(context);
     return Scaffold(
       appBar: AppBar(
-        title: const Text('配对二维码'),
+        title: const Text('扫码登录'),
         actions: [
           IconButton(
             onPressed: _loading ? null : _load,
@@ -166,8 +167,8 @@ class _SyncPairPageState extends ConsumerState<SyncPairPage> {
         ),
         const SizedBox(height: 20),
         Text(
-          '在另一台设备上打开「设置 → 云同步 → 扫码加入」，'
-          '对着上面这个二维码扫一下。',
+          '在另一台设备上打开「设置 → 云同步 → 连接设置」，'
+          '点「扫码接手另一台设备」，对着上面这个二维码扫一下。',
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,
@@ -177,7 +178,8 @@ class _SyncPairPageState extends ConsumerState<SyncPairPage> {
         const SizedBox(height: 8),
         Text(
           '配对码 5 分钟内有效，用过一次就作废。'
-          '二维码里不含同步码本身，截图外传也不会泄露长期凭据。',
+          '扫码的设备会拿到属于它自己的同步凭据，'
+          '二维码里不含长期凭据，截图外传也不会泄漏。',
           textAlign: TextAlign.center,
           style: theme.textTheme.bodySmall?.copyWith(
             color: theme.colorScheme.onSurfaceVariant,

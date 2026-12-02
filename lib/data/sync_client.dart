@@ -154,6 +154,106 @@ class ClaimedSpace {
   final String spaceId;
 }
 
+/// 账号登录 / 注册 / 绑定 / 找回密码的结果。
+///
+/// `token` 是这台设备自己的同步凭据（服务端一设备一 token）。以后调
+/// `/sync/*` 就用它，和旧版手填的同步码是同一种东西 —— 所以同步引擎
+/// 完全不用改，存进 [SyncStore] 就能接着跑。
+class AccountSession {
+  const AccountSession({
+    required this.username,
+    required this.spaceId,
+    required this.token,
+  });
+
+  final String username;
+  final String spaceId;
+  final String token;
+
+  static AccountSession fromJson(Map<String, dynamic> data) {
+    final username = '${data['username'] ?? ''}'.trim();
+    final token = '${data['token'] ?? ''}'.trim();
+    if (username.isEmpty || token.isEmpty) {
+      throw const SyncApiException('服务端没有返回账号信息，确认地址指向的是同步服务');
+    }
+    return AccountSession(
+      username: username,
+      spaceId: '${data['spaceId'] ?? ''}',
+      token: token,
+    );
+  }
+}
+
+/// 账号下的一台设备。
+class AccountDevice {
+  const AccountDevice({
+    required this.deviceName,
+    required this.createdAt,
+    required this.current,
+    required this.revoked,
+  });
+
+  final String deviceName;
+  final DateTime? createdAt;
+
+  /// 是不是当前这台设备。
+  final bool current;
+
+  /// 已经退出登录 / 被吊销的凭据。
+  final bool revoked;
+
+  static AccountDevice fromJson(Map<String, dynamic> data) {
+    final rawMs = data['createdAt'];
+    final ms = rawMs is int
+        ? rawMs
+        : (rawMs is num
+            ? rawMs.toInt()
+            : int.tryParse('${rawMs ?? ''}') ?? 0);
+    return AccountDevice(
+      deviceName: '${data['deviceName'] ?? ''}'.trim(),
+      createdAt: ms > 0 ? DateTime.fromMillisecondsSinceEpoch(ms) : null,
+      current: data['current'] == true,
+      revoked: data['revoked'] == true,
+    );
+  }
+}
+
+/// `/account/me` 的结果。
+class AccountInfo {
+  const AccountInfo({
+    required this.username,
+    required this.spaceId,
+    required this.devices,
+    this.email = '',
+    this.emailVerified = false,
+  });
+
+  final String username;
+  final String spaceId;
+  final List<AccountDevice> devices;
+
+  /// 已绑定的邮箱；空串表示还没绑。
+  final String email;
+
+  /// 邮箱是否已验证过。未验证的邮箱不能用来找回密码。
+  final bool emailVerified;
+
+  static AccountInfo fromJson(Map<String, dynamic> data) {
+    final raw = data['devices'];
+    return AccountInfo(
+      username: '${data['username'] ?? ''}'.trim(),
+      spaceId: '${data['spaceId'] ?? ''}',
+      email: '${data['email'] ?? ''}'.trim(),
+      emailVerified: data['emailVerified'] == true,
+      devices: <AccountDevice>[
+        if (raw is List)
+          for (final item in raw)
+            if (item is Map) AccountDevice.fromJson(Map<String, dynamic>.from(item)),
+      ],
+    );
+  }
+}
+
 /// 同步接口调用失败。
 ///
 /// [retryable] 区分「网络抖动、稍后重试可能成功」和「地址错了、token 不对，
@@ -172,6 +272,10 @@ class SyncApiException implements Exception {
   @override
   String toString() => message;
 }
+
+/// 创建 [SyncClient] 的工厂。测试里换成带 MockClient 的版本；生产环境
+/// 不传，走默认实现。
+typedef SyncClientFactory = SyncClient Function(String baseUrl, String token);
 
 /// 极简的同步 HTTP 客户端。
 ///
@@ -224,7 +328,7 @@ class SyncClient {
   /// 新建一个空间，拿回同步码。
   ///
   /// 这是不需要现有同步码的接口，所以 [inviteCode] 是给自建服务端留的口子：
-  /// 只要服务端配了 `INVITE_CODE`，没带对的邀请码就会被拒。
+  /// 服务端开启邀请制后，没带有效的一次性邀请码就会被拒。
   Future<CreatedSpace> createSpace({
     String name = '',
     String inviteCode = '',
@@ -269,10 +373,16 @@ class SyncClient {
     );
   }
 
-  /// 用配对码换同步码。不需要现有凭据，所以是静态方法：新设备还没配置。
+  /// 用配对码换一枚本设备的 token。不需要现有凭据，所以是静态方法：
+  /// 新设备还没配置。
+  ///
+  /// [deviceId] / [deviceName] 传了的话，服务端会把新 token 记在这台设备
+  /// 名下 —— 一设备一 token，以后可以单独吊销。
   static Future<ClaimedSpace> claimPairCode({
     required String baseUrl,
     required String code,
+    String deviceId = '',
+    String deviceName = '',
   }) async {
     final client = SyncClient(baseUrl: baseUrl, token: '');
     try {
@@ -283,7 +393,11 @@ class SyncClient {
             'Content-Type': 'application/json; charset=utf-8',
             'Accept': 'application/json',
           },
-          body: utf8.encode(jsonEncode(<String, String>{'code': code})),
+          body: utf8.encode(jsonEncode(<String, String>{
+            'code': code,
+            if (deviceId.trim().isNotEmpty) 'deviceId': deviceId.trim(),
+            if (deviceName.trim().isNotEmpty) 'deviceName': deviceName.trim(),
+          })),
         ),
       );
       final token = '${data['token'] ?? ''}'.trim();
@@ -297,6 +411,180 @@ class SyncClient {
     } finally {
       client.close();
     }
+  }
+
+  // ---------------------------------------------------------------- 账号
+
+  /// 注册新账号。服务端会把「建空间 + 建账号 + 发第一枚 token」一次做完。
+  ///
+  /// [inviteCode] 只在服务端配了 `INVITE_CODE` 时才需要。
+  ///
+  /// [email] / [emailCode] 是注册前通过 [sendSignupCode] 发到邮箱的验证码：
+  /// 服务端核过才建号，并把邮箱一起绑上；核不过就什么都不留。绑上的邮箱
+  /// 也是以后忘记密码时唯一的找回途径。
+  Future<AccountSession> register({
+    required String username,
+    required String password,
+    required String deviceId,
+    required String deviceName,
+    String inviteCode = '',
+    String email = '',
+    String emailCode = '',
+  }) async {
+    final data = await _send(
+      () => _client.post(
+        _uri('/account/register'),
+        headers: <String, String>{
+          'Content-Type': 'application/json; charset=utf-8',
+          'Accept': 'application/json',
+          if (inviteCode.trim().isNotEmpty) 'x-invite-code': inviteCode.trim(),
+        },
+        body: utf8.encode(jsonEncode(<String, String>{
+          'username': username,
+          'password': password,
+          'deviceId': deviceId,
+          'deviceName': deviceName,
+          if (email.trim().isNotEmpty) 'email': email.trim(),
+          if (emailCode.trim().isNotEmpty) 'emailCode': emailCode.trim(),
+        })),
+      ),
+    );
+    return AccountSession.fromJson(data);
+  }
+
+  /// 注册前给邮箱发 6 位验证码。
+  ///
+  /// 不建账号、不动同步空间：服务端只记下这次验证码，等注册时和
+  /// email + code 一起核验。
+  Future<void> sendSignupCode(String email) async {
+    await _post('/account/signup/code', <String, dynamic>{'email': email});
+  }
+
+  /// 登录：换一枚本设备的 token，同一设备之前那枚会被服务端作废。
+  Future<AccountSession> login({
+    required String username,
+    required String password,
+    required String deviceId,
+    required String deviceName,
+  }) async {
+    final data = await _send(
+      () => _client.post(
+        _uri('/account/login'),
+        headers: <String, String>{
+          'Content-Type': 'application/json; charset=utf-8',
+          'Accept': 'application/json',
+        },
+        body: utf8.encode(jsonEncode(<String, String>{
+          'username': username,
+          'password': password,
+          'deviceId': deviceId,
+          'deviceName': deviceName,
+        })),
+      ),
+    );
+    return AccountSession.fromJson(data);
+  }
+
+  /// 把当前这台设备连着的空间绑定到账号（老用户迁移）。
+  ///
+  /// 用的是**现有的同步码**做认证，所以不需要先登录。账号建好后请立刻
+  /// 验证邮箱（[setEmail] + [verifyEmail]）—— 邮箱是忘记密码时唯一的找回
+  /// 途径，绑不上就等于少一条后路。
+  Future<AccountSession> bindAccount({
+    required String username,
+    required String password,
+    required String deviceId,
+    required String deviceName,
+  }) async {
+    final data = await _post('/account/bind', <String, dynamic>{
+      'username': username,
+      'password': password,
+      'deviceId': deviceId,
+      'deviceName': deviceName,
+    });
+    return AccountSession.fromJson(data);
+  }
+
+  /// 吊销当前这枚 token。服务端失败也不该拦住本地退出。
+  Future<void> logout() async {
+    await _post('/account/logout', const <String, dynamic>{});
+  }
+
+  /// 注销账号：连同它的同步空间一起从服务端删掉。
+  ///
+  /// 这是唯一能销毁云端空间的入口，所以要求再输一次密码。成功后服务端
+  /// 立刻释放用户名，本地登录状态由调用方清（见账号安全页）。
+  Future<void> deleteAccount({required String password}) async {
+    await _post('/account/delete', <String, dynamic>{'password': password});
+  }
+
+  /// 账号信息和设备列表。
+  Future<AccountInfo> me() async {
+    final data = await _get('/account/me');
+    return AccountInfo.fromJson(data);
+  }
+
+  /// 改密码。
+  ///
+  /// 已登录设备**不需要**旧密码：手上这枚 token 已经是全权凭据。传了
+  /// [oldPassword] 就会顺手校验一次，填错直接报「旧密码不正确」。
+  Future<void> changePassword({
+    required String newPassword,
+    String oldPassword = '',
+  }) async {
+    await _post('/account/password', <String, dynamic>{
+      'newPassword': newPassword,
+      if (oldPassword.trim().isNotEmpty) 'oldPassword': oldPassword,
+    });
+  }
+
+  /// 设置 / 更换邮箱。服务端会往这个邮箱发一封 6 位验证码。
+  Future<void> setEmail(String email) async {
+    await _post('/account/email', <String, dynamic>{'email': email});
+  }
+
+  /// 提交邮箱验证码，绑定正式生效。
+  Future<void> verifyEmail(String code) async {
+    await _post('/account/email/verify', <String, dynamic>{'code': code});
+  }
+
+  /// 发送密码重置验证码。
+  ///
+  /// 服务端不管邮箱存不存在都回同一句，这里把这句话原样带出去即可。
+  Future<String> forgotPassword(String email) async {
+    final data = await _post(
+      '/account/password/forgot',
+      <String, dynamic>{'email': email},
+    );
+    final message = '${data['message'] ?? ''}'.trim();
+    return message.isEmpty ? '如果这个邮箱绑定了账号，验证码已经发出' : message;
+  }
+
+  /// 邮箱 + 验证码 + 新密码 → 重设密码，并给这台设备发一枚新 token。
+  Future<AccountSession> resetPassword({
+    required String email,
+    required String code,
+    required String newPassword,
+    required String deviceId,
+    required String deviceName,
+  }) async {
+    final data = await _send(
+      () => _client.post(
+        _uri('/account/password/reset'),
+        headers: <String, String>{
+          'Content-Type': 'application/json; charset=utf-8',
+          'Accept': 'application/json',
+        },
+        body: utf8.encode(jsonEncode(<String, String>{
+          'email': email,
+          'code': code,
+          'newPassword': newPassword,
+          'deviceId': deviceId,
+          'deviceName': deviceName,
+        })),
+      ),
+    );
+    return AccountSession.fromJson(data);
   }
 
   /// 拉增量。
@@ -396,9 +684,11 @@ class SyncClient {
 
     final code = response.statusCode;
     if (code == 401 || code == 403) {
-      throw const SyncApiException(
-        '同步码不正确或已失效，请重新填写',
-        statusCode: 401,
+      // 账号接口会带一句人话（「用户名或密码不正确」）；同步接口没有，
+      // 就退回「同步码不正确」。两个场景别共用一句文案。
+      throw SyncApiException(
+        _serverMessage(response) ?? '同步码不正确或已失效，请重新填写',
+        statusCode: code,
       );
     }
     if (code == 404) {
@@ -409,7 +699,7 @@ class SyncClient {
     }
     if (code < 200 || code >= 300) {
       throw SyncApiException(
-        '服务端返回 $code',
+        _serverMessage(response) ?? '服务端返回 $code',
         statusCode: code,
         retryable: code >= 500,
       );
@@ -426,6 +716,21 @@ class SyncClient {
         '服务端返回的内容无法解析，确认地址指向的是同步服务',
       );
     }
+  }
+
+  /// 取服务端返回的 `message` 字段（给用户看的人话）。没有就返回 null，
+  /// 由调用方决定兜底文案。
+  static String? _serverMessage(http.Response response) {
+    try {
+      final decoded = jsonDecode(utf8.decode(response.bodyBytes));
+      if (decoded is Map) {
+        final message = '${decoded['message'] ?? ''}'.trim();
+        if (message.isNotEmpty) return message;
+      }
+    } catch (_) {
+      // 不是 JSON 或解析失败：交给调用方的兜底文案。
+    }
+    return null;
   }
 
   static int _asInt(Object? value, {int fallback = 0}) {

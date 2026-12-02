@@ -4,14 +4,14 @@
 
 <h1>朝暮Todo</h1>
 
-<p><strong>本地优先、离线可用的跨平台待办与专注应用</strong><br>
-手机随手记，电脑上看板。一套 Flutter 代码，数据存在自己的设备里。</p>
+<p><strong>本地优先、云同步可选的跨平台待办与专注应用</strong><br>
+手机随手记，电脑上看板。数据默认存在自己的设备里，需要多设备时再开云同步。</p>
 
 <p>
   <img src="https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white" alt="Flutter">
   <img src="https://img.shields.io/badge/Dart-3.6+-0175C2?logo=dart&logoColor=white" alt="Dart">
   <img src="https://img.shields.io/badge/Android%20%7C%20Windows-verified-2E7D6B" alt="Platform">
-  <img src="https://img.shields.io/badge/version-0.16.2-2E7D6B" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.16.22-2E7D6B" alt="Version">
   <img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL-3.0">
   <a href="https://github.com/kun957/ZhaoMu-Todo/releases/latest"><img src="https://img.shields.io/badge/Download-APK-2E7D6B?logo=android&logoColor=white" alt="下载 APK"></a>
 </p>
@@ -19,23 +19,23 @@
 </div>
 
 <p align="center">
-  <a href="https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.2/chaomu-promo-720p.mp4"><img src="docs/video/chaomu-promo-preview.gif" width="640" alt="朝暮Todo 演示：开场、首页、笔记、收尾"></a>
+  <a href="https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.22/chaomu-promo-720p.mp4"><img src="docs/video/chaomu-promo-preview.gif" width="640" alt="朝暮Todo 演示：开场、首页、笔记、云同步、收尾"></a>
 </p>
 
 ## 下载
 
-- **Android 安装包**：[chaomu-todo-0.16.2.apk](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.2/chaomu-todo-0.16.2.apk) — arm64 单架构，约 38 MB，可直接覆盖安装旧版本，装好后的应用名是「朝暮Todo」
-- **Windows 安装包**：[chaomu-todo-0.16.2-windows-setup.exe](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.2/chaomu-todo-0.16.2-windows-setup.exe) — 64 位安装程序，约 31 MB，装完带开始菜单和桌面快捷方式；数据库和备份都在「文档」目录，覆盖升级不会动数据
-- **完整演示视频**：[chaomu-promo-720p.mp4](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.2/chaomu-promo-720p.mp4) — 61 秒 / 720p / 带声音 / 4.7 MB
+- **Android 安装包**：[chaomu-todo-0.16.22.apk](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.22/chaomu-todo-0.16.22.apk) — arm64 单架构，约 45 MB，可直接覆盖安装旧版本，装好后的应用名是「朝暮Todo」
+- **Windows 安装包**：[chaomu-todo-0.16.22-windows-setup.exe](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.22/chaomu-todo-0.16.22-windows-setup.exe) — 64 位安装程序，约 31 MB，装完带开始菜单和桌面快捷方式；数据库和备份都在「文档」目录，覆盖升级不会动数据
+- **完整演示视频**：[chaomu-promo-720p.mp4](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.16.22/chaomu-promo-720p.mp4) — 68 秒 / 720p / 带声音 / 约 5.2 MB
 - **历史版本**：[Releases](https://github.com/kun957/ZhaoMu-Todo/releases)
 
 ## 这是什么
 
 朝暮Todo 是一款参考「Todo清单」形态的待办应用：日期条管今天的事，月视图管这个月的事，番茄钟管专注，统计管回顾，每一条待办里还能写一整页 Markdown 笔记。
 
-和云同步类待办最大的不同是**它不联网**：没有账号、没有服务器，所有数据都在本机 SQLite 里，release 包甚至没有申请 `INTERNET` 权限。想换设备时导出一个 `.json` 文件搬过去即可。
+它默认不依赖服务器：任务、笔记、专注记录都写在本机 SQLite 里，不登录、不联网也能完整使用。从 0.16.4 起多了一个**可选的云同步**——注册一个账号（或在「连接设置」里填入自己部署的服务地址），手机和电脑登录同一个账号就能共用一份待办；不开云同步，它和纯单机版没有区别。
 
-当前处于 **MVP 单机阶段**，功能完整可用，云同步尚未实现。
+同步服务端是一个独立的 Cloudflare Worker，代码在 [`worker/`](worker/) 里，可以自己部署；不想用就去「设置 → 云同步」里退出登录，本机数据一条不动。
 
 ## 界面
 
@@ -73,11 +73,12 @@
 
 <p align="center">
   <img src="docs/screenshots/android-catch-up.png" width="236">
+  <img src="docs/screenshots/android-sync.png" width="236">
   <img src="docs/screenshots/android-dark.png" width="236">
 </p>
 
 <p align="center">
-  <sub><b>跨天遗留提醒</b>　昨天没做完的一键移到今天　·　<b>深色模式</b>　跟随系统</sub>
+  <sub><b>跨天遗留提醒</b>　昨天没做完的一键移到今天　·　<b>云同步（可选）</b>　登录账号，手机电脑共用一份　·　<b>深色模式</b>　跟随系统</sub>
 </p>
 
 <p align="center">
@@ -93,8 +94,9 @@
 - **日期条**：首页顶部一周 7 天，左右滑动翻周、点哪天看哪天；滑到别的周后左下角浮出「今天」钮，一键回到今天
 - **收件箱**：没排日期的任务收在首页右上角，不占列表视线
 - **全部待办**：一屏按日期分组看完所有未完成的事
-- **一次填完**：右下角「+」打开完整表单——标题、备注、日期、重复、优先级当场填好再添加；打开面板不会自动弹输入法
+- **边填边存**：右下角「+」打开完整表单——标题、备注、日期、重复、优先级边填边自动保存，写一半直接关掉也不会丢；底部只留一个「完成」负责关面板。打开面板不会自动弹输入法
 - **勾选动画**：勾完不是瞬间消失，而是先下沉再淡出，可撤销恢复
+- **回收站**：删掉的待办先进回收站，可逐条恢复或一次清空；删除后底部浮出「撤销」，4 秒后自己收掉
 - **排序**：时间 / 优先级 / 自定义三种方式，自定义下可长按拖拽（手机）或拖手柄（桌面），顺序写入数据库
 - **重复任务**：每天 / 工作日 / 每周指定几天 / 每月几号，完成时按规则生成下一次
 - **优先级**：卡片左侧竖线按档位着色；已完成的任务是软删除，可恢复
@@ -108,9 +110,9 @@
 - **入口**：点开待办，备注下面多一行「笔记」，旁边标着图片数和待勾数；写过笔记的卡片右下角带一个小文档图标，列表里一眼能看出来
 - **Markdown**：标题、粗体 / 斜体 / 删除线、有序 / 无序列表、勾选清单、表格、引用、代码块、链接、图片都认，渲染按 App 自己的字号和行高层次来
 - **先读后改**：进去默认是阅读态，点右上角铅笔才进编辑态；编辑时停手 900ms 自动存一次，返回时再补一次，不用手动点保存
-- **插图**：选一张照片自动压到长边 1600px、JPEG 质量 85 再落盘，存在私有目录 `attachments/` 下，点图片全屏看大图
+- **插图**：选一张照片或直接拍一张，自动压到长边 1600px、JPEG 质量 85 再落盘，存在私有目录 `attachments/` 下，点图片全屏看大图
 - **列表预览**：卡片上只显示笔记开头一小段纯文本（图片折成 `[图片]`），不打开也知道写了什么
-- **迁移**：导出的 `.json` 带笔记正文；图片不在里面，换机时要把 `attachments/` 一起拷过去
+- **备份**：导出的 `.json` 带笔记正文；图片会自动备份到「文档/朝暮Todo/attachments」，恢复时一起回来
 
 ### 日程与日历
 
@@ -127,13 +129,32 @@
 - **到点提醒**：开始专注时把结束时刻预定进系统闹钟，切后台、锁屏也会响
 - **专注统计**：今日番茄个数与累计专注分钟，随数据库实时刷新
 
+### 统计与数据视图
+
+- **按周统计**：每天完成几条、日均多少、哪几天没落下，柱子高低比数字更直观
+- **数据视图**：按日期（今天 / 本周 / 本月 / 全部 / 自选）生成 Markdown 清单，可复制或另存 `.md`
+
+### 云同步（可选）
+
+「设置 → 云同步」默认是空的，不登录什么都不发生；要用多设备时：
+
+- **一个账号一份数据**：注册一个账号就等于开通一份同步空间，手机、电脑登录同一个账号，自动对上同一份待办，不用再手抄同步码
+- **自动同步**：改完过几秒自动推到云端；打开 App 或切回前台自动拉一次（30 秒内不重复请求），也可以手动点「立即同步」
+- **扫码接手**：另一台设备已经连着的，在云同步页点「显示配对二维码」，新设备扫一下就能接手；配对码 5 分钟有效、只能用一次，二维码里不放长期凭据
+- **换设备只登录**：重装 App 或换手机，登录同一个账号就能接上；不用恢复码
+- **忘记密码**：绑定邮箱后用邮箱验证码重设密码；还有设备登录着的话，也能直接在「账号安全」里改密码
+- **账号安全**：绑定 / 更换邮箱、改密码、退出登录、注销账号都在这里；注销会连同云端同步空间一起删除，本机任务不受影响
+- **本地永远优先**：任务始终存在这台设备上，云同步只是让另一台设备也能看到同一份；没网、退出登录都不影响已经记下的内容
+- **自己选的服务器**：App 不内置服务地址，在「连接设置」里填自己部署的（服务端代码在 [`worker/`](worker/)，可以部署到自己的 Cloudflare 账号）
+
+> 笔记正文会跟着任务一起同步；笔记里的图片（附件文件）暂不同步，仍走本地备份。
+
 ### 数据
 
 - **离线优先**：drift + SQLite，响应式查询，改一处界面自动刷新；数据库操作跑在独立 isolate，不阻塞 UI
 - **自动备份**：数据一改就写一份 `qingdan-autosave.json` 到卸载不删的公共目录（Android 走 SAF 或 MediaStore，桌面端写「文档/朝暮Todo」）；切后台时强制补写一次
 - **手动迁移**：导出 / 导入单个 `.json`，一个文件搬到新设备
-- **数据视图**：按日期（今天 / 本周 / 本月 / 全部 / 自选）生成 Markdown 清单，可复制或另存 `.md`
-- **明文存储**：不加密，靠系统沙箱隔离；release 包无网络权限，数据不离开设备
+- **明文存储**：不加密，靠系统沙箱隔离；不想联网就完全不登录，数据不会离开设备
 
 ### 外观与桌面
 
@@ -148,7 +169,7 @@
 
 | 平台 | 状态 | 说明 |
 |---|---|---|
-| **Android** | ✅ 已验证 | 只出 arm64 单架构包，约 38 MB；minSdk 24 / targetSdk 36 |
+| **Android** | ✅ 已验证 | 只出 arm64 单架构包，约 45 MB；minSdk 24 / targetSdk 36 |
 | **Windows** | ✅ 已验证 | 需要 Visual Studio「使用 C++ 的桌面开发」；托盘与全局快捷键可用；安装包见 Releases |
 | **iOS / macOS** | 🌱 骨架就绪 | 工程目录已生成，需在 Mac + Xcode 上构建，尚未验证 |
 | **Linux** | 🌱 骨架就绪 | 工程目录已生成，需在 Linux 上构建，尚未验证 |
@@ -166,6 +187,7 @@
 | 通知 | flutter_local_notifications + timezone | 番茄钟到点提醒 |
 | 桌面 | tray_manager / window_manager / hotkey_manager / launch_at_startup | 托盘、关窗拦截、全局快捷键、自启 |
 | 日历 | device_calendar | 只读系统日历（含两个 Android 端缺陷的本地修补） |
+| 同步 | http + Cloudflare Workers + D1 | 客户端只发 JSON 增量，服务端裁决冲突（LWW）；扫码用 mobile_scanner / qr_flutter |
 
 三个依赖用 `dependency_overrides` 指向 `third_party/` 下的修补副本，原因写在 `pubspec.yaml` 的注释里：`window_manager` 的 Web 编译问题、`device_calendar` 的权限与 NULL 列崩溃、`file_picker` 在 AGP 9+ 下的 Kotlin 插件问题。上游修好后删掉 override 即可。
 
@@ -191,7 +213,7 @@ $env:FLUTTER_STORAGE_BASE_URL="https://storage.flutter-io.cn"
 ### 构建
 
 ```bash
-flutter build apk --release       # Android，arm64 单架构，约 38 MB
+flutter build apk --release       # Android，arm64 单架构，约 45 MB
 flutter build windows --release   # Windows
 ```
 
@@ -209,8 +231,23 @@ powershell -ExecutionPolicy Bypass -File tool/build_windows_installer.ps1
 ```
 
 > Android 只出 arm64 单架构：`android/app/build.gradle.kts` 的 `packaging.jniLibs.excludes`
-> 在打包阶段排掉 `armeabi-v7a` / `x86` / `x86_64`，包体从 79 MB 降到 38 MB。
+> 在打包阶段排掉 `armeabi-v7a` / `x86` / `x86_64`，包体从 79 MB 降到 45 MB。
 > 代价是 x86_64 模拟器装不上，只能装 arm64 真机。
+
+### 云同步服务端（可选）
+
+不想用现成服务、想自己部署的，代码在 [`worker/`](worker/)，是一个 Cloudflare Worker + D1：
+
+```bash
+cd worker
+cp wrangler.example.toml wrangler.toml   # 填自己的域名和 D1 id，这个文件不会入库
+npm install
+npx wrangler d1 create qingdan-sync
+npm run db:init                          # 全新库；已部署过的用 npm run db:migrate
+npx wrangler deploy
+```
+
+部署和接口细节见 [`worker/README.md`](worker/README.md)。编译好的 App 里不内置任何地址，装好后在「设置 → 云同步 → 连接设置」里填你自己的 `https://` 地址即可。
 
 ### 验证
 
@@ -245,7 +282,7 @@ lib/
 │   ├── desktop_shell.dart        托盘、全局快捷键、开机自启
 │   └── theme*.dart               配色、主题预设与主题控制器
 ├── data/
-│   ├── database.dart             drift 表定义（含同步预留字段）
+│   ├── database.dart             drift 表定义（含同步用的 updatedAt / 墓碑字段）
 │   ├── task_repository.dart      任务读写收口
 │   ├── focus_repository.dart     专注记录写入与今日汇总
 │   ├── note_attachments.dart     笔记插图落盘、压缩与回收
@@ -254,16 +291,22 @@ lib/
 │   ├── auto_backup.dart          数据一改就自动写公共目录
 │   ├── public_backup_exporter.dart  写「文档/朝暮Todo」（卸载不丢）
 │   ├── device_calendar_service.dart 系统日历只读读取
-│   └── markdown_renderer.dart    数据视图的 Markdown 渲染（纯函数）
+│   ├── markdown_renderer.dart    数据视图的 Markdown 渲染（纯函数）
+│   ├── sync_client.dart          同步 / 账号接口的 HTTP 客户端
+│   ├── sync_codec.dart           增量与变更的编解码
+│   ├── sync_controller.dart      自动推送、回前台拉取的节奏控制
+│   ├── sync_pair.dart            配对二维码的载荷编解码
+│   ├── sync_service.dart         同步编排（推本地变更、拉云端增量）
+│   └── sync_store.dart           服务地址、令牌、账号信息的本地存储
 └── features/
     ├── tasks/                    首页、收件箱、全部待办、日期条、任务卡片、面板与笔记页
     ├── calendar/                 月视图、当日安排、日程详情
     ├── focus/                    番茄钟界面、纯逻辑状态机、控制器
     ├── stats/                    按周的完成统计
-    └── settings/                 设置、数据视图、更新日志
+    └── settings/                 设置、云同步、账号安全、回收站、数据视图、更新日志
 ```
 
-测试分两类：`test/` 下是行为测试（重复规则、番茄钟状态机、排序、热力图、笔记渲染与自动保存等），`test/preview/` 是离屏渲染脚本，把页面画成 PNG 存进 `goldens/`。README 顶部的动图由 Remotion 拍的宣传片压出来，压片命令见 [`docs/video/README.md`](docs/video/README.md)。
+测试分两类：`test/` 下是行为测试（重复规则、番茄钟状态机、排序、热力图、笔记渲染与自动保存、同步与账号等），`test/preview/` 是离屏渲染脚本，把页面画成 PNG 存进 `goldens/`。README 顶部的动图由 Remotion 拍的宣传片压出来，压片命令见 [`docs/video/README.md`](docs/video/README.md)。
 
 ## 数据存在哪
 
@@ -283,6 +326,8 @@ lib/
 > Android 11+ 卸载时会把公共文件的归属包名清成 NULL，重装后新安装被 MediaStore 挡在外面。
 > 所以重装后第一次打开会提示「授权目录并恢复」，授权一次即可读回备份。
 
+云同步打开的账号，云端会额外存一份「已推送过的记录 + 变更流」，用来给其他设备拉增量；注销账号会把它一起删掉。服务端只存令牌的 SHA-256，不存明文同步码。
+
 ## 更新日志约定
 
 App 里「设置 → 更新日志」读的是 `lib/core/changelog.dart` 的 `kChangelog`。
@@ -296,9 +341,11 @@ App 里「设置 → 更新日志」读的是 `lib/core/changelog.dart` 的 `kCh
 - [x] 农历、节气、法定节假日、系统日历只读叠加
 - [x] 自动备份与 `.json` 迁移
 - [x] 每条待办的 Markdown 笔记（格式、插图、自动保存）
-- [ ] 账号 + 云同步：`updated_at` 与墓碑字段已预留，按「推送本地变更 → 拉取增量 → 字段级 LWW 合并」实现
-- [ ] 归档与回收站
-- [ ] 笔记插图进备份（现在只备份正文）
+- [x] 回收站与删除撤销
+- [x] 账号 + 云同步：注册 / 登录、扫码配对、邮箱找回密码、账号注销（0.16.4–0.16.22）
+- [ ] 笔记插图同步到云端（现在只同步任务与专注记录）
+- [ ] 一个账号多份空间（工作 / 生活分开）
+- [ ] 归档
 - [ ] iOS / macOS / Linux 实际构建验证
 
 ## 许可

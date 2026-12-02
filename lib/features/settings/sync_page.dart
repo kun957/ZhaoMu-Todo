@@ -8,14 +8,20 @@ import '../../data/sync_client.dart';
 import '../../data/sync_controller.dart';
 import '../../data/sync_pair.dart';
 import '../../data/sync_store.dart';
+import 'account_page.dart';
+import 'account_security_page.dart';
 import 'sync_pair_page.dart';
 import 'sync_scan_page.dart';
 
 /// 云同步设置页。
 ///
-/// 这一版只做「客户端」：服务端（Cloudflare Worker）要用户自己部署，
-/// 地址和同步码都填在这里。所以页面的重点是**把失败原因说清楚** ——
-/// 地址写错、同步码不对、网络不通，三种错误的表现完全不同。
+/// 给用户看的只有一件事：**登录账号**。登录同一个账号就是同一份待办，
+/// 不需要知道同步码、设备名、服务地址这些词 —— 它们只在部署和排查时有用，
+/// 所以全部收进底部的「连接设置」折叠区：老用户和自建服务的人仍然找得到，
+/// 普通用户不会在主路径上撞见。
+///
+/// 三个状态各说一句话：
+/// 没连上 → 登录 / 注册；已登录 → 账号和同步状态；旧连接 → 引导绑账号。
 class SyncPage extends ConsumerStatefulWidget {
   const SyncPage({super.key});
 
@@ -26,13 +32,15 @@ class SyncPage extends ConsumerStatefulWidget {
 class _SyncPageState extends ConsumerState<SyncPage> {
   final TextEditingController _urlController = TextEditingController();
   final TextEditingController _tokenController = TextEditingController();
-  final TextEditingController _deviceController = TextEditingController();
 
   bool _loading = true;
   bool _busy = false;
   bool _showToken = false;
 
-  /// 测试连接的结果，成功时显示云端规模。
+  /// 已登录的账号名；空串表示这台设备是手填同步码连上的。
+  String _accountName = '';
+
+  /// 测试连接的结果，成功时只报云端有多少条记录。
   SyncServerStatus? _serverStatus;
   String? _testError;
 
@@ -46,7 +54,6 @@ class _SyncPageState extends ConsumerState<SyncPage> {
   void dispose() {
     _urlController.dispose();
     _tokenController.dispose();
-    _deviceController.dispose();
     super.dispose();
   }
 
@@ -55,30 +62,30 @@ class _SyncPageState extends ConsumerState<SyncPage> {
     final config = await store.load();
     _urlController.text = config.baseUrl;
     _tokenController.text = config.token;
-    _deviceController.text =
-        config.deviceName.isEmpty ? _defaultDeviceName() : config.deviceName;
+    _accountName = config.accountName;
     if (!mounted) return;
     setState(() => _loading = false);
   }
 
-  static String _defaultDeviceName() {
-    if (kIsWeb) return '浏览器';
-    if (Platform.isAndroid) return 'Android 手机';
-    if (Platform.isIOS) return 'iPhone';
-    if (Platform.isWindows) return 'Windows 电脑';
-    if (Platform.isMacOS) return 'Mac';
-    return 'Linux 电脑';
-  }
-
-  Future<void> _save() async {
+  /// 保存「连接设置」里手填的地址和同步码。
+  ///
+  /// 已登录时只更新地址，**绝不动 token**：那份 token 是账号登录换来的，
+  /// 覆盖成空串等于把用户退出登录了。
+  Future<void> _saveManual() async {
     final store = ref.read(syncStoreProvider);
+    final config = await store.load();
+    final typedToken = _tokenController.text.trim();
     await store.saveEndpoint(
       baseUrl: _urlController.text,
-      token: _tokenController.text,
+      token: typedToken.isEmpty ? config.token : typedToken,
     );
-    await store.saveDeviceName(_deviceController.text);
-    final config = await store.load();
-    _urlController.text = config.baseUrl;
+    // 设备名只在服务端的设备列表里出现，用户不用管：第一次连上时自动取一个。
+    if (config.deviceName.trim().isEmpty) {
+      await store.saveDeviceName(defaultDeviceName());
+    }
+    final saved = await store.load();
+    _urlController.text = saved.baseUrl;
+    _tokenController.text = saved.token;
     if (!mounted) return;
     ref.read(syncControllerProvider.notifier).refresh();
   }
@@ -91,7 +98,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
       _serverStatus = null;
     });
     try {
-      await _save();
+      await _saveManual();
       final status =
           await ref.read(syncControllerProvider.notifier).testConnection();
       if (!mounted) return;
@@ -106,7 +113,6 @@ class _SyncPageState extends ConsumerState<SyncPage> {
 
   Future<void> _syncNow() async {
     if (_busy) return;
-    await _save();
     setState(() {
       _busy = true;
       _testError = null;
@@ -119,13 +125,17 @@ class _SyncPageState extends ConsumerState<SyncPage> {
   }
 
   Future<void> _disconnect() async {
+    final hasAccount = _accountName.trim().isNotEmpty;
     final confirmed = await showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
-        title: const Text('断开云同步？'),
-        content: const Text(
-          '只清除这台设备上的地址和同步码，本地任务不会受影响。\n\n'
-          '云端的数据仍然保留，重新填回同样的地址和同步码就能接上。',
+        title: Text(hasAccount ? '退出登录？' : '断开连接？'),
+        content: Text(
+          hasAccount
+              ? '这台设备会退出登录，本机任务和专注记录都还在。\n\n'
+                  '云端数据也还在，换设备重新登录同一个账号就能接上。'
+              : '这台设备不再和云端同步，本机已经记下的内容不会变。\n\n'
+                  '以后想同步，重新登录账号就行。',
         ),
         actions: [
           TextButton(
@@ -134,12 +144,27 @@ class _SyncPageState extends ConsumerState<SyncPage> {
           ),
           FilledButton(
             onPressed: () => Navigator.of(context).pop(true),
-            child: const Text('断开'),
+            child: Text(hasAccount ? '退出登录' : '断开'),
           ),
         ],
       ),
     );
     if (confirmed != true) return;
+
+    // 已登录的话顺手把这枚 token 吊销掉。别的设备各有各的 token，
+    // 不受影响；吊销失败也不该拦住本地退出。
+    if (hasAccount) {
+      final config = await ref.read(syncStoreProvider).load();
+      final client = SyncClient(baseUrl: config.baseUrl, token: config.token);
+      try {
+        await client.logout();
+      } catch (_) {
+        // 网络不通也继续：本地清掉之后，这枚 token 下次登录时会被轮换掉。
+      } finally {
+        client.close();
+      }
+    }
+
     await ref.read(syncStoreProvider).clearEndpoint();
     await _load();
     if (!mounted) return;
@@ -151,45 +176,29 @@ class _SyncPageState extends ConsumerState<SyncPage> {
     });
   }
 
-  /// 新用户：让服务端开一个空间，把返回的同步码直接存好。
+  /// 打开登录 / 注册 / 绑定页面。
   ///
-  /// 地址优先用输入框里的，其次是内置默认地址。两边都没有就提示先填地址 ——
-  /// 这一步说明「普通用户不需要知道服务地址」的前提是开发者把常量填了。
-  Future<void> _createSpace() async {
-    if (_busy) return;
-    final typed = _urlController.text.trim();
-    final baseUrl = SyncStore.normalizeBaseUrl(
-      typed.isEmpty ? kDefaultSyncBaseUrl : typed,
+  /// 成功后重读配置：账号页写的是 SharedPreferences，本页的输入框和
+  /// 状态卡都要跟着刷新。
+  Future<void> _openAccount({AccountMode mode = AccountMode.login}) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(
+        builder: (_) => AccountPage(
+          mode: mode,
+          baseUrl: _urlController.text,
+        ),
+      ),
     );
-    if (baseUrl.isEmpty) {
-      setState(() => _testError = '请先填写服务地址');
-      return;
-    }
-
-    setState(() {
-      _busy = true;
-      _testError = null;
-      _serverStatus = null;
-    });
-    SyncClient? client;
-    try {
-      client = SyncClient(baseUrl: baseUrl, token: '');
-      final created = await client.createSpace(name: '我的待办');
-      _urlController.text = baseUrl;
-      _tokenController.text = created.token;
-      await _save();
-      if (!mounted) return;
-      await _test();
-    } catch (error) {
-      if (!mounted) return;
-      setState(() => _testError = '$error');
-    } finally {
-      client?.close();
-      if (mounted) setState(() => _busy = false);
-    }
+    if (changed != true || !mounted) return;
+    await _load();
+    if (!mounted) return;
+    await ref.read(syncControllerProvider.notifier).refresh();
+    // 登录成功后账号名已经有了，界面直接进「已登录」形态；
+    // 不在这里顺手测一次连接 —— 那会在登录成功后再打一次网，且失败时
+    // 错误提示没有地方显示（主界面已经不渲染测试结果了）。
   }
 
-  /// 第二台设备：扫另一台设备的二维码，用配对码换同步码。
+  /// 第二台设备：扫另一台设备的二维码，用配对码换这枚设备自己的 token。
   Future<void> _scanToJoin() async {
     if (_busy) return;
     final payload = await Navigator.of(context).push<PairPayload>(
@@ -203,13 +212,36 @@ class _SyncPageState extends ConsumerState<SyncPage> {
       _serverStatus = null;
     });
     try {
+      // 一设备一 token：服务端会把新 token 记在这台设备名下。
+      final config = await ref.read(syncStoreProvider).load();
       final claimed = await SyncClient.claimPairCode(
         baseUrl: payload.baseUrl,
         code: payload.code,
+        deviceId: config.deviceId,
+        deviceName: config.deviceName.trim().isEmpty
+            ? defaultDeviceName()
+            : config.deviceName.trim(),
       );
       _urlController.text = payload.baseUrl;
       _tokenController.text = claimed.token;
-      await _save();
+      await _saveManual();
+
+      // 顺带问一句这个空间绑没绑账号：绑了就把账号名也记下来，
+      // 界面直接显示「已登录」，没绑就保留「绑定账号」的入口。
+      final probe = SyncClient(baseUrl: payload.baseUrl, token: claimed.token);
+      try {
+        final info = await probe.me();
+        if (info.username.isNotEmpty) {
+          await ref.read(syncStoreProvider).saveAccountName(info.username);
+        }
+      } catch (_) {
+        // 探测失败不影响加入：同步照样能跑。
+      } finally {
+        probe.close();
+      }
+
+      if (!mounted) return;
+      await _load();
       if (!mounted) return;
       await _test();
     } catch (error) {
@@ -227,170 +259,237 @@ class _SyncPageState extends ConsumerState<SyncPage> {
     );
   }
 
+  /// 打开账号安全页：邮箱、改密码、退出登录、注销账号都在那边。
+  Future<void> _openSecurity() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const AccountSecurityPage()),
+    );
+    if (!mounted) return;
+    await _load();
+    if (!mounted) return;
+    await ref.read(syncControllerProvider.notifier).refresh();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final state = ref.watch(syncControllerProvider);
+    final hasAccount = _accountName.trim().isNotEmpty;
+    final canScan = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
 
     return Scaffold(
       appBar: AppBar(title: const Text('云同步')),
       body: _loading
           ? const Center(child: CircularProgressIndicator())
           : ListView(
-              padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
+              padding: const EdgeInsets.fromLTRB(18, 8, 18, 32),
               children: [
-                _StatusCard(state: state),
-                if (!state.configured) ...[
-                  const SizedBox(height: 16),
-                  _OnboardingCard(
-                    canScan: !kIsWeb && (Platform.isAndroid || Platform.isIOS),
+                if (!state.configured)
+                  _ConnectCard(
                     busy: _busy,
-                    onCreate: _createSpace,
-                    onScan: _scanToJoin,
-                  ),
+                    onLogin: () => _openAccount(),
+                    onRegister: () => _openAccount(mode: AccountMode.register),
+                  )
+                else ...[
+                  _StatusBar(state: state),
+                  const SizedBox(height: 14),
+                  if (hasAccount)
+                    _AccountCard(
+                      username: _accountName,
+                      syncing: state.syncing,
+                      pending: state.pending,
+                      busy: _busy,
+                      onSync: _syncNow,
+                      onSecurity: _openSecurity,
+                      onLogout: _disconnect,
+                    )
+                  else
+                    _BindCard(
+                      busy: _busy,
+                      onBind: () => _openAccount(mode: AccountMode.bind),
+                      onDisconnect: _disconnect,
+                    ),
                 ],
-                const SizedBox(height: 16),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('服务地址', style: theme.textTheme.titleSmall),
-                        const SizedBox(height: 6),
-                        TextField(
-                          controller: _urlController,
-                          keyboardType: TextInputType.url,
-                          autocorrect: false,
-                          decoration: const InputDecoration(
-                            hintText: 'https://sync.example.com',
-                            helperText: '自己部署的同步服务地址，不用带结尾的斜杠',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Text('同步码', style: theme.textTheme.titleSmall),
-                        const SizedBox(height: 6),
-                        TextField(
-                          controller: _tokenController,
-                          obscureText: !_showToken,
-                          autocorrect: false,
-                          enableSuggestions: false,
-                          decoration: InputDecoration(
-                            hintText: '服务端签发的访问码',
-                            helperText: '手机和电脑填同一个同步码，才会同步到同一份数据',
-                            border: const OutlineInputBorder(),
-                            suffixIcon: IconButton(
-                              icon: Icon(
-                                _showToken
-                                    ? Icons.visibility_off_outlined
-                                    : Icons.visibility_outlined,
-                              ),
-                              onPressed: () =>
-                                  setState(() => _showToken = !_showToken),
-                            ),
-                          ),
-                        ),
-                        const SizedBox(height: 16),
-                        Text('设备名称', style: theme.textTheme.titleSmall),
-                        const SizedBox(height: 6),
-                        TextField(
-                          controller: _deviceController,
-                          decoration: const InputDecoration(
-                            hintText: '给这台设备起个名字',
-                            helperText: '只用来在同步状态里区分是哪台设备',
-                            border: OutlineInputBorder(),
-                          ),
-                        ),
-                        const SizedBox(height: 20),
-                        Wrap(
-                          spacing: 12,
-                          runSpacing: 8,
-                          children: [
-                            FilledButton.icon(
-                              onPressed: _busy ? null : _test,
-                              icon: const Icon(Icons.wifi_tethering),
-                              label: const Text('保存并测试'),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: _busy || !state.configured
-                                  ? null
-                                  : _syncNow,
-                              icon: const Icon(Icons.sync),
-                              label: const Text('立即同步'),
-                            ),
-                          ],
-                        ),
-                        if (state.configured) ...[
-                          const SizedBox(height: 8),
-                          OutlinedButton.icon(
-                            onPressed: _busy ? null : _showPairCode,
-                            icon: const Icon(Icons.qr_code_2),
-                            label: const Text('显示配对二维码'),
-                          ),
-                        ],
-                        const SizedBox(height: 8),
-                        if (_testError != null) ...[
-                          const SizedBox(height: 8),
-                          _Notice(
-                            icon: Icons.error_outline,
-                            color: theme.colorScheme.error,
-                            text: _testError!,
-                          ),
-                        ],
-                        if (_serverStatus != null) ...[
-                          const SizedBox(height: 8),
-                          _Notice(
-                            icon: Icons.cloud_done_outlined,
-                            color: theme.colorScheme.primary,
-                            text: '连接正常：云端有 ${_serverStatus!.records} 条记录、'
-                                '${_serverStatus!.devices} 台设备',
-                          ),
-                        ],
-                        const SizedBox(height: 12),
-                      ],
-                    ),
-                  ),
+                const SizedBox(height: 14),
+                _connectionCard(
+                  theme,
+                  configured: state.configured,
+                  hasAccount: hasAccount,
+                  canScan: canScan,
                 ),
                 const SizedBox(height: 16),
-                Card(
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text('工作原理', style: theme.textTheme.titleSmall),
-                        const SizedBox(height: 8),
-                        Text(
-                          '数据仍然存在本机，云端只是另一份副本。'
-                          '每次改动后会自动把变化推上去，打开 App 或手动同步时再把云端的拉下来。\n\n'
-                          '两端同时改了同一条任务时，以最后修改的那一次为准。',
-                          style: theme.textTheme.bodySmall?.copyWith(
-                            color: theme.colorScheme.onSurfaceVariant,
-                            height: 1.6,
-                          ),
-                        ),
-                        if (state.configured) ...[
-                          const SizedBox(height: 16),
-                          TextButton.icon(
-                            onPressed: _busy ? null : _disconnect,
-                            icon: const Icon(Icons.link_off),
-                            label: const Text('断开云同步'),
-                          ),
-                        ],
-                      ],
-                    ),
-                  ),
-                ),
+                _footnote(theme),
               ],
             ),
     );
   }
+
+  /// 部署与排查用的连接设置。默认收起，主路径上不出现。
+  Widget _connectionCard(
+    ThemeData theme, {
+    required bool configured,
+    required bool hasAccount,
+    required bool canScan,
+  }) {
+    final scheme = theme.colorScheme;
+    final url = _urlController.text.trim();
+
+    return _cardSurface(
+      scheme,
+      Theme(
+        data: theme.copyWith(dividerColor: Colors.transparent),
+        child: ExpansionTile(
+          shape: const Border(),
+          collapsedShape: const Border(),
+          tilePadding: const EdgeInsets.fromLTRB(18, 4, 12, 4),
+          childrenPadding: const EdgeInsets.fromLTRB(18, 0, 18, 18),
+          title: Text(
+            '连接设置',
+            style: theme.textTheme.titleMedium?.copyWith(fontSize: 15),
+          ),
+          subtitle: Padding(
+            padding: const EdgeInsets.only(top: 2),
+            child: Text(
+              hasAccount
+                  ? '这台设备连着的同步服务'
+                  : configured
+                      ? '地址和同步码在这里改'
+                      : '自己部署的同步服务：手动填地址和同步码',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+              ),
+            ),
+          ),
+          children: [
+            if (hasAccount)
+              Align(
+                alignment: Alignment.centerLeft,
+                child: SelectableText(
+                  url.isEmpty ? '还没有填写' : url,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    height: 1.6,
+                  ),
+                ),
+              )
+            else ...[
+              TextField(
+                controller: _urlController,
+                keyboardType: TextInputType.url,
+                autocorrect: false,
+                decoration: const InputDecoration(
+                  labelText: '服务地址',
+                  hintText: 'https://你的服务地址',
+                  helperText: '自己部署的同步服务，不用带结尾的斜杠',
+                  border: OutlineInputBorder(),
+                ),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: _tokenController,
+                obscureText: !_showToken,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  labelText: '同步码',
+                  hintText: '老版本剩下的那串连接码',
+                  helperText: '只在没有账号时用；有账号就直接登录',
+                  border: const OutlineInputBorder(),
+                  suffix: TextButton(
+                    onPressed: () => setState(() => _showToken = !_showToken),
+                    child: Text(
+                      _showToken ? '隐藏' : '显示',
+                      style: const TextStyle(fontSize: 13),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 16),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton.tonal(
+                  onPressed: _busy ? null : _test,
+                  child: const Text('保存并测试'),
+                ),
+              ),
+              if (_testError != null) ...[
+                const SizedBox(height: 12),
+                _Notice(color: scheme.error, text: _testError!),
+              ],
+              if (_serverStatus != null) ...[
+                const SizedBox(height: 12),
+                _Notice(
+                  color: scheme.primary,
+                  text: '连接成功，云端已有 ${_serverStatus!.records} 条记录',
+                ),
+              ],
+              const SizedBox(height: 12),
+              Wrap(
+                spacing: 8,
+                runSpacing: 4,
+                children: [
+                  if (canScan)
+                    TextButton(
+                      onPressed: _busy ? null : _scanToJoin,
+                      child: const Text('扫码接手另一台设备'),
+                    ),
+                  if (configured)
+                    TextButton(
+                      onPressed: _busy ? null : _showPairCode,
+                      child: const Text('显示配对二维码'),
+                    ),
+                ],
+              ),
+            ],
+          ],
+        ),
+      ),
+    );
+  }
+
+  /// 页脚：一句「数据还在本机」，压住用户对云的顾虑。
+  Widget _footnote(ThemeData theme) {
+    final scheme = theme.colorScheme;
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 6),
+      child: Text(
+        '任务始终存在这台设备上。云同步只是让另一台设备也能看到同一份；'
+        '没网、退出登录都不会影响已经记下的内容。',
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: scheme.onSurfaceVariant,
+          height: 1.6,
+        ),
+      ),
+    );
+  }
 }
 
-/// 顶部状态卡：待上传条数、上次同步时间、最近一条提示。
-class _StatusCard extends StatelessWidget {
-  const _StatusCard({required this.state});
+/// 卡片外观：无投影、20 圆角、一条极淡的边。
+///
+/// 用 [Material] 而不是 [Container]：ListTile 的水波纹画在最近的 Material
+/// 上，外面套一层带底色的 BoxDecoration 会把波纹和背景一起盖掉。
+Widget _cardSurface(
+  ColorScheme scheme,
+  Widget child, {
+  Color? color,
+  double radius = 20,
+  EdgeInsetsGeometry? padding,
+}) {
+  final borderRadius = BorderRadius.circular(radius);
+  return Material(
+    color: color ?? scheme.surface,
+    clipBehavior: Clip.antiAlias,
+    shape: RoundedRectangleBorder(
+      borderRadius: borderRadius,
+      side: BorderSide(color: scheme.outlineVariant.withValues(alpha: 0.5)),
+    ),
+    child: padding == null ? child : Padding(padding: padding, child: child),
+  );
+}
+
+/// 同步状态：一条轻量的状态条，只在已连接时出现。
+class _StatusBar extends StatelessWidget {
+  const _StatusBar({required this.state});
 
   final SyncState state;
 
@@ -399,93 +498,418 @@ class _StatusCard extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
 
-    final (String title, String subtitle, IconData icon, Color color) = switch (state) {
+    final (String title, String subtitle, Color color) = switch (state) {
       SyncState(configured: false) => (
           '还没有连接',
-          '填好下面的地址和同步码，就能在手机和电脑之间同步',
-          Icons.cloud_off_outlined,
+          '登录账号就能开始同步',
           scheme.onSurfaceVariant,
         ),
       SyncState(syncing: true) => (
           '正在同步…',
           '正在核对两边的数据',
-          Icons.cloud_sync_outlined,
           scheme.primary,
         ),
       SyncState(error: final error?) => (
-          '同步失败',
+          '同步没成功',
           error,
-          Icons.error_outline,
           scheme.error,
         ),
       SyncState(pending: final pending) when pending > 0 => (
-          '$pending 条待上传',
-          _lastSyncedLabel(state.lastSyncedAt),
-          Icons.cloud_upload_outlined,
+          '$pending 条改动等待上传',
+          _whenLabel(state.lastSyncedAt),
           scheme.primary,
         ),
       _ => (
-          '已连接',
-          state.message ?? _lastSyncedLabel(state.lastSyncedAt),
-          Icons.cloud_done_outlined,
+          state.lastSyncedAt == null ? '连接正常' : '已同步',
+          state.message ?? _whenLabel(state.lastSyncedAt),
           scheme.primary,
         ),
     };
 
-    return Card(
-      color: color.withValues(alpha: 0.08),
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Row(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Icon(icon, color: color),
-            const SizedBox(width: 12),
-            Expanded(
-              child: Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    title,
-                    style: theme.textTheme.titleMedium?.copyWith(color: color),
+    return Container(
+      padding: const EdgeInsets.fromLTRB(16, 13, 16, 13),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.07),
+        borderRadius: BorderRadius.circular(18),
+        border: Border.all(color: color.withValues(alpha: 0.16)),
+      ),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.center,
+        children: [
+          // 一条竖色条代替图标：状态还是能一眼分开，但没有多余的图形。
+          Container(
+            width: 3,
+            height: 30,
+            decoration: BoxDecoration(
+              color: color,
+              borderRadius: BorderRadius.circular(2),
+            ),
+          ),
+          const SizedBox(width: 12),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Text(
+                  title,
+                  style: TextStyle(
+                    fontSize: 14.5,
+                    fontWeight: FontWeight.w600,
+                    color: color,
+                    height: 1.35,
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    subtitle,
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: scheme.onSurfaceVariant,
-                      height: 1.5,
+                ),
+                const SizedBox(height: 2),
+                Text(
+                  subtitle,
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color:
+                        state.error == null ? scheme.onSurfaceVariant : color,
+                    height: 1.45,
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 已登录：账号本身 + 三件事（同步、账号安全、退出登录）。
+class _AccountCard extends StatelessWidget {
+  const _AccountCard({
+    required this.username,
+    required this.syncing,
+    required this.pending,
+    required this.busy,
+    required this.onSync,
+    required this.onSecurity,
+    required this.onLogout,
+  });
+
+  final String username;
+  final bool syncing;
+  final int pending;
+  final bool busy;
+  final VoidCallback onSync;
+  final VoidCallback onSecurity;
+  final VoidCallback onLogout;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final initial =
+        username.isEmpty ? '?' : username.substring(0, 1).toUpperCase();
+    final syncSubtitle = syncing
+        ? '正在同步…'
+        : pending > 0
+            ? '$pending 条改动等待上传'
+            : '把两边的改动对齐';
+
+    return _cardSurface(
+      scheme,
+      Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+            child: Row(
+              children: [
+                Container(
+                  width: 52,
+                  height: 52,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        scheme.primary,
+                        Color.lerp(scheme.primary, Colors.black, 0.22)!,
+                      ],
+                    ),
+                    boxShadow: [
+                      BoxShadow(
+                        color: scheme.primary.withValues(alpha: 0.24),
+                        blurRadius: 14,
+                        offset: const Offset(0, 5),
+                      ),
+                    ],
+                  ),
+                  child: Text(
+                    initial,
+                    style: const TextStyle(
+                      color: Colors.white,
+                      fontSize: 20,
+                      fontWeight: FontWeight.w600,
                     ),
                   ),
-                ],
-              ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        username,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontSize: 17,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        '已登录 · 手机和电脑共用一份待办',
+                        style: theme.textTheme.bodySmall,
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ),
-          ],
+          ),
+          Divider(
+            height: 1,
+            indent: 18,
+            endIndent: 18,
+            color: scheme.outlineVariant.withValues(alpha: 0.5),
+          ),
+          _ActionTile(
+            title: '立即同步',
+            subtitle: syncSubtitle,
+            onTap: busy ? null : onSync,
+            busy: busy,
+          ),
+          Divider(
+            height: 1,
+            indent: 18,
+            endIndent: 18,
+            color: scheme.outlineVariant.withValues(alpha: 0.5),
+          ),
+          _ActionTile(
+            title: '账号安全',
+            subtitle: '邮箱、密码、注销账号',
+            onTap: busy ? null : onSecurity,
+          ),
+          Divider(
+            height: 1,
+            indent: 18,
+            endIndent: 18,
+            color: scheme.outlineVariant.withValues(alpha: 0.5),
+          ),
+          _ActionTile(
+            title: '退出登录',
+            subtitle: '只清这台设备，任务不受影响',
+            color: scheme.error,
+            onTap: busy ? null : onLogout,
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 账号卡里的一行操作。
+class _ActionTile extends StatelessWidget {
+  const _ActionTile({
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.color,
+    this.busy = false,
+  });
+
+  final String title;
+  final String subtitle;
+  final VoidCallback? onTap;
+  final Color? color;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListTile(
+      contentPadding: const EdgeInsets.symmetric(horizontal: 18),
+      title: Text(
+        title,
+        style: theme.textTheme.titleMedium?.copyWith(
+          fontSize: 15,
+          color: color,
+        ),
+      ),
+      subtitle: Text(subtitle, style: theme.textTheme.bodySmall),
+      trailing: busy
+          ? const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : null,
+      onTap: onTap,
+    );
+  }
+}
+
+/// 旧连接：用同步码连上的，引导绑定账号。
+class _BindCard extends StatelessWidget {
+  const _BindCard({
+    required this.busy,
+    required this.onBind,
+    required this.onDisconnect,
+  });
+
+  final bool busy;
+  final VoidCallback onBind;
+  final VoidCallback onDisconnect;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return _cardSurface(
+      scheme,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Text(
+            '给这台设备绑一个账号',
+            style: theme.textTheme.titleMedium?.copyWith(fontSize: 16),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            '现在这台设备是用旧版同步码连上的。绑上账号以后，换手机、重装 App '
+            '只要登录就行，也不怕那串码丢了找不回来。',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.6,
+            ),
+          ),
+          const SizedBox(height: 16),
+          Wrap(
+            spacing: 12,
+            runSpacing: 4,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              FilledButton(
+                onPressed: busy ? null : onBind,
+                child: const Text('绑定账号'),
+              ),
+              TextButton(
+                onPressed: busy ? null : onDisconnect,
+                child: const Text('断开连接'),
+              ),
+            ],
+          ),
+        ],
+      ),
+      padding: const EdgeInsets.all(18),
+    );
+  }
+}
+
+/// 未连接时的主卡：只给「登录」和「注册」两个选择。
+class _ConnectCard extends StatelessWidget {
+  const _ConnectCard({
+    required this.busy,
+    required this.onLogin,
+    required this.onRegister,
+  });
+
+  final bool busy;
+  final VoidCallback onLogin;
+  final VoidCallback onRegister;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+
+    return Material(
+      color: Colors.transparent,
+      clipBehavior: Clip.antiAlias,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(24),
+      ),
+      child: Ink(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(24),
+          gradient: LinearGradient(
+            begin: Alignment.topCenter,
+            end: Alignment.bottomCenter,
+            colors: [
+              scheme.primaryContainer.withValues(alpha: 0.85),
+              scheme.surface,
+            ],
+          ),
+          border: Border.all(color: scheme.primary.withValues(alpha: 0.14)),
+        ),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(22, 28, 22, 20),
+          child: Column(
+            children: [
+              Text(
+                '手机和电脑，共用一份待办',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.titleMedium?.copyWith(fontSize: 18),
+              ),
+              const SizedBox(height: 8),
+              Text(
+                '登录同一个账号就行：换手机、重装 App，再登录一次，'
+                '任务和专注记录都还在。',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  height: 1.7,
+                ),
+              ),
+              const SizedBox(height: 22),
+              SizedBox(
+                width: double.infinity,
+                child: FilledButton(
+                  onPressed: busy ? null : onLogin,
+                  child: const Text('登录账号'),
+                ),
+              ),
+              const SizedBox(height: 10),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: busy ? null : onRegister,
+                  style: OutlinedButton.styleFrom(
+                    foregroundColor: scheme.primary,
+                    side: BorderSide(
+                      color: scheme.primary.withValues(alpha: 0.35),
+                    ),
+                  ),
+                  child: const Text('注册新账号'),
+                ),
+              ),
+              const SizedBox(height: 14),
+              Text(
+                '第一次用？注册一个账号就等于开通一份同步空间。',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.labelSmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
   }
-
-  static String _lastSyncedLabel(DateTime? time) {
-    if (time == null) return '还没有同步过';
-    final diff = DateTime.now().difference(time);
-    if (diff.inMinutes < 1) return '刚刚同步';
-    if (diff.inHours < 1) return '${diff.inMinutes} 分钟前同步';
-    if (diff.inDays < 1) return '${diff.inHours} 小时前同步';
-    if (diff.inDays < 30) return '${diff.inDays} 天前同步';
-    return '很久没有同步了';
-  }
 }
 
-/// 一行带图标的提示。
+/// 一行带颜色的提示文字（不用图标，靠颜色和缩进区分）。
 class _Notice extends StatelessWidget {
-  const _Notice({
-    required this.icon,
-    required this.color,
-    required this.text,
-  });
+  const _Notice({required this.color, required this.text});
 
-  final IconData icon;
   final Color color;
   final String text;
 
@@ -495,12 +919,21 @@ class _Notice extends StatelessWidget {
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        Icon(icon, size: 18, color: color),
-        const SizedBox(width: 8),
+        Container(
+          width: 3,
+          height: 16,
+          margin: const EdgeInsets.only(top: 2),
+          decoration: BoxDecoration(
+            color: color,
+            borderRadius: BorderRadius.circular(2),
+          ),
+        ),
+        const SizedBox(width: 10),
         Expanded(
           child: Text(
             text,
-            style: theme.textTheme.bodySmall?.copyWith(color: color, height: 1.5),
+            style:
+                theme.textTheme.bodySmall?.copyWith(color: color, height: 1.5),
           ),
         ),
       ],
@@ -508,89 +941,13 @@ class _Notice extends StatelessWidget {
   }
 }
 
-/// 未配置时的引导卡：新用户建空间、老用户扫码加入、或者直接手填。
-///
-/// 这一段是「普通用户能不能自己把云同步跑起来」的关键 —— 以前他们卡在
-/// 「同步码从哪来」，现在点一下按钮就有了。
-class _OnboardingCard extends StatelessWidget {
-  const _OnboardingCard({
-    required this.canScan,
-    required this.busy,
-    required this.onCreate,
-    required this.onScan,
-  });
-
-  /// 桌面端没有相机，扫码按钮直接不出现。
-  final bool canScan;
-  final bool busy;
-  final VoidCallback onCreate;
-  final VoidCallback onScan;
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return Card(
-      child: Padding(
-        padding: const EdgeInsets.all(16),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
-          children: [
-            Text('第一次使用', style: theme.textTheme.titleSmall),
-            const SizedBox(height: 8),
-            Text(
-              '新用户点第一个按钮，会自动开通一个同步空间并填好同步码；'
-              '已经有一台设备在同步的，用第二个按钮把它接过来。',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-                height: 1.6,
-              ),
-            ),
-            const SizedBox(height: 14),
-            SizedBox(
-              width: double.infinity,
-              child: FilledButton.icon(
-                onPressed: busy ? null : onCreate,
-                icon: const Icon(Icons.add_circle_outline),
-                label: const Text('创建新的同步空间'),
-              ),
-            ),
-            if (canScan) ...[
-              const SizedBox(height: 10),
-              SizedBox(
-                width: double.infinity,
-                child: OutlinedButton.icon(
-                  onPressed: busy ? null : onScan,
-                  icon: const Icon(Icons.qr_code_scanner),
-                  label: const Text('扫码加入已有的空间'),
-                ),
-              ),
-            ],
-            const SizedBox(height: 14),
-            Row(
-              children: [
-                const Expanded(child: Divider()),
-                Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 10),
-                  child: Text(
-                    '已有同步码',
-                    style: theme.textTheme.bodySmall?.copyWith(
-                      color: theme.colorScheme.onSurfaceVariant,
-                    ),
-                  ),
-                ),
-                const Expanded(child: Divider()),
-              ],
-            ),
-            const SizedBox(height: 6),
-            Text(
-              '在下面直接填服务地址和同步码。',
-              style: theme.textTheme.bodySmall?.copyWith(
-                color: theme.colorScheme.onSurfaceVariant,
-              ),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
+/// 「多久以前同步的」——只在用户能理解的时间尺度上说。
+String _whenLabel(DateTime? time) {
+  if (time == null) return '还没有同步过';
+  final diff = DateTime.now().difference(time);
+  if (diff.inMinutes < 1) return '刚刚同步';
+  if (diff.inHours < 1) return '${diff.inMinutes} 分钟前同步';
+  if (diff.inDays < 1) return '${diff.inHours} 小时前同步';
+  if (diff.inDays < 30) return '${diff.inDays} 天前同步';
+  return '很久没有同步了';
 }

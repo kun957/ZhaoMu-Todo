@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
@@ -5,14 +7,24 @@ import '../../../core/day.dart';
 import '../../../core/recurrence_rule.dart';
 import '../../../data/database.dart';
 import '../../../data/note_attachments.dart';
+import '../../../data/task_repository.dart';
 import '../task_note_page.dart';
 import '../task_providers.dart';
 import 'delete_feedback.dart';
 
 /// 任务编辑 / 新建面板：底部弹层与对话框共用同一套内容。
 ///
-/// [task] 为 null 时是「新建」模式：各字段从默认值开始，底部是「取消 / 添加」；
-/// 传了 [task] 就是编辑已有任务，底部是「删除 / 保存」。
+/// [task] 为 null 时是「新建」模式：各字段从默认值开始；传了 [task] 就是
+/// 编辑已有任务。
+///
+/// **不用点保存**：标题、备注、日期、优先级、重复改完之后停顿一下就会自动
+/// 落库，面板被下滑、返回键或点遮罩关掉时也会把最后一笔补上。所以底部那个
+/// 按钮只是「完成」——关面板，不是唯一的保存入口；写了一堆才发现要退出，
+/// 内容也不会丢。
+///
+/// 新建时第一笔内容落库之后，面板就从「新建」变成在这条任务上继续编辑：
+/// 标题被清空，这条自动建出来的任务会被收回去；按「取消」则整条丢弃，
+/// 回收站里不留残渣。
 ///
 /// 两种模式打开时都不自动聚焦标题：面板弹出来就顶起输入法会挡住下面的
 /// 日期、重复、优先级，用户点了输入框才弹。
@@ -37,19 +49,74 @@ class TaskEditorPanel extends ConsumerStatefulWidget {
   ConsumerState<TaskEditorPanel> createState() => _TaskEditorPanelState();
 }
 
-class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
-  late final Task? _task = widget.task;
-  late final TextEditingController _title =
-      TextEditingController(text: _task?.title ?? '');
-  late final TextEditingController _notes =
-      TextEditingController(text: _task?.notes ?? '');
-  final FocusNode _titleFocus = FocusNode();
-  late DateTime? _dueAt = _task?.dueAt ?? widget.initialDueAt;
-  late int _priority = _task?.priority ?? 1;
-  late String _recurrence = _task?.recurrence ?? '';
-  bool _saving = false;
+/// 面板里「待保存」的那份内容。
+///
+/// 单独抽出来是为了能把它带过 `await`：写库的时候输入框可能已经变了，
+/// 甚至这个面板已经被关掉（dispose 之后不能再去读 controller）。
+class _Draft {
+  const _Draft({
+    required this.title,
+    required this.notes,
+    required this.dueAt,
+    required this.priority,
+    required this.recurrence,
+  });
 
-  bool get _creating => _task == null;
+  final String title;
+  final String notes;
+  final DateTime? dueAt;
+  final int priority;
+  final String recurrence;
+
+  @override
+  bool operator ==(Object other) =>
+      other is _Draft &&
+      other.title == title &&
+      other.notes == notes &&
+      other.dueAt == dueAt &&
+      other.priority == priority &&
+      other.recurrence == recurrence;
+
+  @override
+  int get hashCode => Object.hash(title, notes, dueAt, priority, recurrence);
+}
+
+class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
+  /// 自动保存的防抖窗口：敲字时别每个字符都写一次库。
+  static const Duration _autosaveDelay = Duration(milliseconds: 350);
+
+  /// 当前这条任务。新建模式下先是 null，第一笔内容写进去之后变成新任务。
+  late Task? _current = widget.task;
+  late final TextEditingController _title =
+      TextEditingController(text: _current?.title ?? '');
+  late final TextEditingController _notes =
+      TextEditingController(text: _current?.notes ?? '');
+  final FocusNode _titleFocus = FocusNode();
+  late DateTime? _dueAt = _current?.dueAt ?? widget.initialDueAt;
+  late int _priority = _current?.priority ?? 1;
+  late String _recurrence = _current?.recurrence ?? '';
+
+  late final TaskRepository _repo;
+
+  Timer? _debounce;
+
+  /// 串行写库队列：防抖到期、点「完成」、面板被关掉都可能发起写入，
+  /// 排队执行才不会把同一份内容并发写成两条任务。
+  Future<void> _queue = Future<void>.value();
+
+  /// 有还没落库的改动。关面板时据此决定要不要补一笔。
+  bool _dirty = false;
+
+  /// 本次打开面板后至少写过一次库（底部「已自动保存」那行小字的依据）。
+  bool _written = false;
+
+  /// 面板正在关闭：别再 setState，也别再补写。
+  bool _closing = false;
+
+  /// 这条任务是本面板自动建出来的（按「取消」要整条收回）。
+  bool _createdHere = false;
+
+  bool get _creating => widget.task == null;
 
   /// 重复规则的候选值：每周/每月跟着当前日期走，不另开选择器。
   static List<({String label, String value})> _recurrenceOptions(
@@ -64,62 +131,174 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
       ];
 
   @override
+  void initState() {
+    super.initState();
+    // 存一份引用：dispose 时还要靠它补写最后一笔，那时候别再去碰 ref。
+    _repo = ref.read(taskRepositoryProvider);
+  }
+
+  @override
   void dispose() {
+    _debounce?.cancel();
+    // 面板被下滑、返回键或点遮罩关掉时，把还没写的那一笔补上。
+    // 这里不能等：仓储和数据库都是全局单例，写入不依赖这个 State 还活着，
+    // 所以 fire-and-forget 就够了，用户退出后内容照样进库。
+    if (_dirty && !_closing) {
+      final draft = _draft(); // controller 还活着，先把值取出来
+      _dirty = false;
+      unawaited(_enqueue(draft));
+    }
+    _closing = true;
     _title.dispose();
     _notes.dispose();
     _titleFocus.dispose();
     super.dispose();
   }
 
-  Future<void> _save() async {
-    if (await _persist()) {
-      if (!mounted) return;
-      Navigator.of(context).pop();
-    }
+  _Draft _draft() => _Draft(
+        title: _title.text,
+        notes: _notes.text,
+        dueAt: _dueAt,
+        priority: _priority,
+        recurrence: _recurrence,
+      );
+
+  /// 用户改了点东西：记账并排一次自动保存。
+  void _touch() {
+    if (_closing) return;
+    _dirty = true;
+    if (mounted) setState(() {});
+    _debounce?.cancel();
+    _debounce = Timer(_autosaveDelay, () {
+      _debounce = null;
+      unawaited(_enqueue(_draft()));
+    });
   }
 
-  /// 把面板里的改动写进数据库，但**不关闭**面板。
+  /// 把一份内容排进写库队列。
   ///
-  /// 拆出来是给「进笔记页」用的：进之前得先把标题、日期这些落库，
-  /// 否则用户在笔记页里看到的是旧标题，返回后改动还悬在输入框里。
-  /// 标题为空时返回 false（跟保存按钮灰掉的条件保持一致）。
-  Future<bool> _persist() async {
-    final text = _title.text.trim();
-    if (text.isEmpty || _saving) return false;
-    setState(() => _saving = true);
-    final repo = ref.read(taskRepositoryProvider);
-    final task = _task;
-    try {
-      if (task == null) {
-        await repo.create(
-          title: text,
-          notes: _notes.text,
-          dueAt: _dueAt,
-          priority: _priority,
-          recurrence: _recurrence,
-        );
-      } else {
-        await repo.updateDetails(
-          task,
-          title: text,
-          notes: _notes.text,
-          dueAt: _dueAt,
-          priority: _priority,
-          recurrence: _recurrence,
-        );
+  /// 返回的 Future 完成时这份内容已经落库，给「完成」和「取消」等待用。
+  Future<void> _enqueue(_Draft draft) {
+    final next = _queue.then((_) => _apply(draft));
+    // 写库失败不该把整条队列卡死；错误由调用方决定怎么处理。
+    _queue = next.catchError((Object _) {});
+    return next;
+  }
+
+  /// 真正写库。只在 [_queue] 里串行执行。
+  Future<void> _apply(_Draft draft) async {
+    final text = draft.title.trim();
+    final current = _current;
+
+    // 标题清空：本轮自动建出来的那条跟着收回，别在列表里留个空壳。
+    if (text.isEmpty) {
+      if (current != null && _createdHere) {
+        _createdHere = false;
+        _current = null;
+        await _repo.discard(current.id);
+        _settle(draft);
       }
-    } finally {
-      if (mounted) setState(() => _saving = false);
+      return;
     }
-    return true;
+
+    if (current == null) {
+      final created = await _repo.create(
+        title: text,
+        notes: draft.notes,
+        dueAt: draft.dueAt,
+        priority: draft.priority,
+        recurrence: draft.recurrence,
+      );
+      if (created == null) return;
+      _createdHere = true;
+      _current = created;
+      _settle(draft);
+      return;
+    }
+
+    final updated = await _repo.updateDetails(
+      current,
+      title: text,
+      notes: draft.notes,
+      dueAt: draft.dueAt,
+      priority: draft.priority,
+      recurrence: draft.recurrence,
+    );
+    // 快照跟上刚写进去的值：下一次判断「优先级/日期变没变」要看最新的，
+    // 不能还拿打开面板那一刻的旧数据。
+    _current = updated ?? current;
+    _settle(draft);
+  }
+
+  /// 一次写库收尾：内容还是最新的就记成「已保存」，否则保持「保存中」，
+  /// 等后面那次写入。
+  void _settle(_Draft written) {
+    if (_closing) return;
+    if (!mounted) {
+      _dirty = false;
+      return;
+    }
+    if (_draft() == written) _dirty = false;
+    _written = true;
+    setState(() {});
+  }
+
+  /// 底部「完成」：补写最后一笔再关面板。
+  Future<void> _finish() async {
+    _closing = true;
+    _debounce?.cancel();
+    try {
+      if (_dirty) await _enqueue(_draft());
+    } catch (_) {
+      // 写库失败也别把人困在面板里。
+    }
+    if (!mounted) return;
+    Navigator.of(context).pop();
+  }
+
+  /// 新建模式的「取消」：把这条自动建出来的任务整条丢掉再关面板。
+  Future<void> _cancel() async {
+    _closing = true;
+    _debounce?.cancel();
+    try {
+      // 先等排队中的写入落地，才知道到底建没建出来。
+      if (_dirty) {
+        _dirty = false;
+        await _enqueue(_draft());
+      } else {
+        await _queue;
+      }
+    } catch (_) {
+      // 上面那次写没成功，就没有要收的东西。
+    }
+    final current = _current;
+    if (current != null && _createdHere) {
+      _createdHere = false;
+      _current = null;
+      try {
+        await _repo.discard(current.id);
+      } catch (_) {
+        // 收不回来也不该挡住关闭；最多回收站/列表里留一条。
+      }
+    }
+    if (!mounted) return;
+    Navigator.of(context).pop();
   }
 
   /// 进笔记页。先把面板里的改动落库，再 push。
   Future<void> _openNote() async {
-    final task = _task;
-    if (task == null) return;
-    await _persist();
-    if (!mounted) return;
+    if (_current == null) return;
+    _debounce?.cancel();
+    try {
+      if (_dirty) {
+        _dirty = false;
+        await _enqueue(_draft());
+      }
+    } catch (_) {
+      // 落库失败也还能进笔记页，笔记是另一份内容。
+    }
+    final task = _current;
+    if (task == null || !mounted) return;
 
     // 优先用实时流里的内容：用户可能刚在笔记页里存过（比如从别处返回），
     // 手里的 task 是打开面板那一刻的快照，可能已经旧了。
@@ -138,9 +317,11 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
   }
 
   Future<void> _delete() async {
-    final task = _task;
+    final task = _current;
     if (task == null) return;
-    final repository = ref.read(taskRepositoryProvider);
+    _closing = true;
+    _debounce?.cancel();
+    final repository = _repo;
     // 先拿到 messenger：面板 pop 之后 context 就不可用了，
     // 但根 ScaffoldMessenger 还在，提示条照样能弹在列表页上。
     final messenger = ScaffoldMessenger.of(context);
@@ -163,6 +344,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
     );
     if (picked == null) return;
     setState(() => _dueAt = startOfDay(picked));
+    _touch();
   }
 
   @override
@@ -173,7 +355,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
     final recurrence = RecurrenceRule.parse(_recurrence);
 
     // 笔记内容和这条任务的实时状态：存完笔记退回来，这里的摘要就是新的。
-    final task = _task;
+    final task = _current;
     final liveTask = task == null
         ? null
         : ref.watch(taskByIdProvider(task.id)).valueOrNull;
@@ -194,7 +376,8 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
             controller: _title,
             focusNode: _titleFocus,
             textInputAction: TextInputAction.done,
-            onSubmitted: (_) => _save(),
+            onChanged: (_) => _touch(),
+            onSubmitted: (_) => _finish(),
             decoration: InputDecoration(hintText: widget.titleHint),
             style: theme.textTheme.titleMedium,
           ),
@@ -204,10 +387,11 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
             controller: _notes,
             minLines: 2,
             maxLines: 5,
+            onChanged: (_) => _touch(),
             decoration: const InputDecoration(hintText: '备注（可选）'),
           ),
-          // 笔记是另一份东西，只在这里给个入口。新建时不显示：
-          // 任务还没 id，进去写完再点「取消」就落空了。
+          // 笔记是另一份东西，只在这里给个入口。任务还没 id 时不显示：
+          // 输入框一有内容就会自动建出任务，入口随之出现。
           if (task != null) ...[
             const SizedBox(height: 4),
             _NoteEntry(
@@ -227,17 +411,17 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
               ChoiceChip(
                 label: const Text('今天'),
                 selected: _dueAt != null && isSameDay(_dueAt!, today),
-                onSelected: (_) => setState(() => _dueAt = today),
+                onSelected: (_) => _selectDue(today),
               ),
               ChoiceChip(
                 label: const Text('明天'),
                 selected: _dueAt != null && isSameDay(_dueAt!, tomorrow),
-                onSelected: (_) => setState(() => _dueAt = tomorrow),
+                onSelected: (_) => _selectDue(tomorrow),
               ),
               ChoiceChip(
                 label: const Text('收集箱'),
                 selected: _dueAt == null,
-                onSelected: (_) => setState(() => _dueAt = null),
+                onSelected: (_) => _selectDue(null),
               ),
               ActionChip(
                 avatar: const Icon(Icons.calendar_month, size: 16),
@@ -272,7 +456,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
                   label: Text(option.label),
                   selected: recurrence.type ==
                       RecurrenceRule.parse(option.value).type,
-                  onSelected: (_) => setState(() => _recurrence = option.value),
+                  onSelected: (_) => _selectRecurrence(option.value),
                 ),
             ],
           ),
@@ -286,7 +470,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
                 ChoiceChip(
                   label: Text(name),
                   selected: _priority == level,
-                  onSelected: (_) => setState(() => _priority = level),
+                  onSelected: (_) => _selectPriority(level),
                 ),
             ],
           ),
@@ -295,7 +479,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
             children: [
               if (_creating)
                 TextButton(
-                  onPressed: () => Navigator.of(context).pop(),
+                  onPressed: _cancel,
                   child: const Text('取消'),
                 )
               else
@@ -308,21 +492,66 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
                   ),
                 ),
               const Spacer(),
-              ListenableBuilder(
-                listenable: _title,
-                builder: (context, _) {
-                  // 标题空着没什么可存的，按钮直接灰掉，省得点了没反应。
-                  final canSave = !_saving && _title.text.trim().isNotEmpty;
-                  return FilledButton(
-                    onPressed: canSave ? _save : null,
-                    child: Text(_creating ? '添加' : '保存'),
-                  );
-                },
+              // 一句话交代「不用点按钮」：改动停下就已经进库了。
+              if (task != null && (_written || _dirty))
+                _AutoSaveHint(pending: _dirty),
+              const SizedBox(width: 12),
+              FilledButton(
+                onPressed: _finish,
+                child: const Text('完成'),
               ),
             ],
           ),
         ],
       ),
+    );
+  }
+
+  void _selectDue(DateTime? day) {
+    setState(() => _dueAt = day);
+    _touch();
+  }
+
+  void _selectPriority(int level) {
+    setState(() => _priority = level);
+    _touch();
+  }
+
+  void _selectRecurrence(String value) {
+    setState(() => _recurrence = value);
+    _touch();
+  }
+}
+
+/// 底部那行小字：告诉用户改动已经进库，直接退出也不会丢。
+class _AutoSaveHint extends StatelessWidget {
+  const _AutoSaveHint({required this.pending});
+
+  /// 还有改动没写完。
+  final bool pending;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final color = pending ? scheme.outline : scheme.primary;
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        Icon(
+          pending ? Icons.cloud_upload_outlined : Icons.cloud_done_outlined,
+          size: 14,
+          color: color,
+        ),
+        const SizedBox(width: 4),
+        Text(
+          pending ? '自动保存中' : '已自动保存',
+          style: theme.textTheme.labelSmall?.copyWith(
+            fontSize: 11,
+            color: color,
+          ),
+        ),
+      ],
     );
   }
 }

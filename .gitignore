@@ -64,7 +64,8 @@ build_apk.log
 __pycache__/
 *.py[cod]
 
-# Cloudflare Worker（worker/ 目录）
+# Cloudflare 本地状态：.wrangler/cache/wrangler-account.json 里含账号 id 与账号名
+/.wrangler/
 /worker/node_modules/
 /worker/.wrangler/
 /worker/.dev.vars

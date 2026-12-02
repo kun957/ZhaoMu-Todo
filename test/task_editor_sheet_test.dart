@@ -1,13 +1,17 @@
 // 任务编辑面板的交互回归测试。
 //
 // 背景：新建面板打开时弹输入法的问题修好之后，点开已有待办编辑也别再自动弹；
-// 这里守住「点开 → 不弹输入法 → 点标题才弹 → 改完保存落库」这条路径。
+// 这里守住「点开 → 不弹输入法 → 点标题才弹 → 改完自动落库」这条路径。
+// 从「必须点保存」改成自动保存之后，重点盯两件事：
+//   * 改完不点任何按钮，停下就已经写进库；
+//   * 直接关面板也不会把改动丢掉。
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:todo/data/database.dart';
 import 'package:todo/features/tasks/task_providers.dart';
+import 'package:todo/features/tasks/widgets/task_editor_sheet.dart';
 import 'package:todo/features/tasks/widgets/task_tile.dart';
 
 void main() {
@@ -79,11 +83,13 @@ void main() {
     await tester.pump(const Duration(milliseconds: 400));
   }
 
+  Finder doneButton() => find.widgetWithText(FilledButton, '完成');
+
   testWidgets('点开已有待办时不自动弹输入法，点标题才弹', (tester) async {
     final h = makeHarness();
     await openEditor(tester, h.container, h.db);
 
-    expect(find.text('保存'), findsOneWidget, reason: '编辑模式底部是保存');
+    expect(find.text('完成'), findsOneWidget, reason: '底部是「完成」，不是「保存」');
 
     final title = tester.widget<TextField>(find.byType(TextField).at(0));
     expect(title.autofocus, isFalse, reason: '编辑面板打开时不该自动聚焦标题');
@@ -98,19 +104,59 @@ void main() {
     expect(tester.testTextInput.isVisible, isTrue);
   });
 
-  testWidgets('改完标题点保存：落库并关闭面板', (tester) async {
+  testWidgets('改完标题不点按钮也会自动落库', (tester) async {
     final h = makeHarness();
     await openEditor(tester, h.container, h.db);
 
     await tester.enterText(find.byType(TextField).at(0), '买豆浆');
     await tester.pump();
-    await tester.tap(find.text('保存'));
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.pump();
+
+    final tasks = await h.db.select(h.db.tasks).get();
+    expect(tasks.single.title, '买豆浆', reason: '停下就已经写进库，不用点按钮');
+    expect(tasks.single.notes, '低脂的', reason: '没动备注就不该丢');
+  });
+
+  testWidgets('直接关面板，改动不会丢', (tester) async {
+    final h = makeHarness();
+    await openEditor(tester, h.container, h.db);
+
+    await tester.enterText(find.byType(TextField).at(0), '买豆浆');
+    // 不等防抖窗口，紧接着就关掉面板。
+    Navigator.of(tester.element(find.byType(TaskEditorPanel))).pop();
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 400));
 
-    expect(find.text('保存'), findsNothing, reason: '保存后面板应该关闭');
+    final tasks = await h.db.select(h.db.tasks).get();
+    expect(tasks.single.title, '买豆浆', reason: '关面板时要补写最后一笔');
+  });
+
+  testWidgets('点「完成」：落库并关闭面板', (tester) async {
+    final h = makeHarness();
+    await openEditor(tester, h.container, h.db);
+
+    await tester.enterText(find.byType(TextField).at(0), '买豆浆');
+    await tester.pump();
+    await tester.tap(doneButton());
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    expect(find.text('完成'), findsNothing, reason: '完成后编辑面板应该关闭');
     final tasks = await h.db.select(h.db.tasks).get();
     expect(tasks.single.title, '买豆浆');
-    expect(tasks.single.notes, '低脂的', reason: '没动备注就不该丢');
+  });
+
+  testWidgets('什么都没改就关面板：不写库', (tester) async {
+    final h = makeHarness();
+    await openEditor(tester, h.container, h.db);
+
+    final before = (await h.db.select(h.db.tasks).getSingle()).updatedAt;
+    Navigator.of(tester.element(find.byType(TaskEditorPanel))).pop();
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 400));
+
+    final after = (await h.db.select(h.db.tasks).getSingle()).updatedAt;
+    expect(after, before, reason: '没改内容就不该白写一次 updatedAt');
   });
 }
