@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/day.dart';
 import '../../core/recurrence_rule.dart';
 import '../../core/theme.dart';
+import '../../data/attachment_sync.dart';
 import '../../data/database.dart';
 import '../../data/note_attachments.dart';
 import 'task_providers.dart';
@@ -67,6 +68,12 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
 
   Directory? _attachmentsDir;
 
+  /// 图片文件的版本号，变化时让 [NoteView] 重建 Image。
+  ///
+  /// 文件「先不存在、后下载完成」时，只调 setState 是不够的：FileImage 的
+  /// `==` 只比 path 和 scale，Image 会认为 provider 没变而不重新读盘。
+  int _revision = 0;
+
   Timer? _debounce;
 
   /// 上一次写进数据库的内容，用来判断「真的变了没有」。
@@ -81,6 +88,7 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
     _controller.addListener(_onChanged);
     _loadAttachmentsDir();
     _recoverLostImage();
+    _pullMissingImages();
   }
 
   @override
@@ -95,6 +103,48 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
   Future<void> _loadAttachmentsDir() async {
     final dir = await ref.read(attachmentsDirProvider.future);
     if (mounted) setState(() => _attachmentsDir = dir);
+  }
+
+  /// 打开笔记时，把正文引用着、但本机还没有的图拉下来。
+  ///
+  /// 每张落地就 +1 版本号，让 [NoteView] 重建对应的 Image，图片逐张出现。
+  /// 失败静默：拿不到就显示占位，不该影响读文字。
+  Future<void> _pullMissingImages() async {
+    final AttachmentSync sync;
+    try {
+      sync = ref.read(attachmentSyncProvider);
+    } catch (_) {
+      // 拿不到同步配置（测试环境没有 SharedPreferences）时直接跳过：
+      // 图片同步是增强功能，缺了它笔记页照常工作。
+      return;
+    }
+    try {
+      await sync.ensureLocalAll(
+        _controller.text,
+        onProgress: (_) {
+          if (mounted) setState(() => _revision++);
+        },
+      );
+    } catch (_) {
+      // 尽力而为：下次打开笔记会再试一次。
+    }
+  }
+
+  /// 触发一轮后台上传。失败不打扰用户，队列里留着下次重试。
+  void _kickUpload() {
+    final AttachmentSync sync;
+    try {
+      sync = ref.read(attachmentSyncProvider);
+    } catch (_) {
+      return;
+    }
+    unawaited(() async {
+      try {
+        await sync.drain();
+      } catch (_) {
+        // 认证/网络问题由队列退避处理。
+      }
+    }());
   }
 
   void _onChanged() {
@@ -245,6 +295,19 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
       '\n![图片](attachments/${saved.fileName})\n',
     );
     if (mounted) setState(() => _attachmentsDir = dir);
+
+    // 云同步：图落盘就入队，不等用户保存正文 —— 用户改完又取消时，
+    // 图也已经安全地在云上了（多一个无害的孤儿对象，比丢图好）。
+    try {
+      await ref.read(attachmentSyncProvider).enqueue(
+            id: saved.id,
+            fileName: saved.fileName,
+            byteSize: saved.byteSize,
+          );
+      _kickUpload();
+    } catch (_) {
+      // 入队失败不影响插图本身，下次会经由重试补上。
+    }
     _queueSave();
   }
 
@@ -359,6 +422,7 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
                           attachmentsDir: _attachmentsDir,
                           onTapImage: _openImage,
                           imageProviderBuilder: widget.imageProviderBuilder,
+                          revision: _revision,
                         )
                       : _EmptyNote(onStartWriting: _toggleEditing),
             ),

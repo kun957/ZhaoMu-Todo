@@ -1588,6 +1588,400 @@ class AttachmentsCompanion extends UpdateCompanion<Attachment> {
   }
 }
 
+class $AttachmentUploadsTable extends AttachmentUploads
+    with TableInfo<$AttachmentUploadsTable, AttachmentUpload> {
+  @override
+  final GeneratedDatabase attachedDatabase;
+  final String? _alias;
+  $AttachmentUploadsTable(this.attachedDatabase, [this._alias]);
+  static const VerificationMeta _idMeta = const VerificationMeta('id');
+  @override
+  late final GeneratedColumn<String> id = GeneratedColumn<String>(
+      'id', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _fileNameMeta =
+      const VerificationMeta('fileName');
+  @override
+  late final GeneratedColumn<String> fileName = GeneratedColumn<String>(
+      'file_name', aliasedName, false,
+      type: DriftSqlType.string, requiredDuringInsert: true);
+  static const VerificationMeta _byteSizeMeta =
+      const VerificationMeta('byteSize');
+  @override
+  late final GeneratedColumn<int> byteSize = GeneratedColumn<int>(
+      'byte_size', aliasedName, false,
+      type: DriftSqlType.int, requiredDuringInsert: true);
+  static const VerificationMeta _attemptsMeta =
+      const VerificationMeta('attempts');
+  @override
+  late final GeneratedColumn<int> attempts = GeneratedColumn<int>(
+      'attempts', aliasedName, false,
+      type: DriftSqlType.int,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(0));
+  static const VerificationMeta _nextTryAtMeta =
+      const VerificationMeta('nextTryAt');
+  @override
+  late final GeneratedColumn<DateTime> nextTryAt = GeneratedColumn<DateTime>(
+      'next_try_at', aliasedName, false,
+      type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _queuedAtMeta =
+      const VerificationMeta('queuedAt');
+  @override
+  late final GeneratedColumn<DateTime> queuedAt = GeneratedColumn<DateTime>(
+      'queued_at', aliasedName, false,
+      type: DriftSqlType.dateTime, requiredDuringInsert: true);
+  static const VerificationMeta _lastErrorMeta =
+      const VerificationMeta('lastError');
+  @override
+  late final GeneratedColumn<String> lastError = GeneratedColumn<String>(
+      'last_error', aliasedName, false,
+      type: DriftSqlType.string,
+      requiredDuringInsert: false,
+      defaultValue: const Constant(''));
+  @override
+  List<GeneratedColumn> get $columns =>
+      [id, fileName, byteSize, attempts, nextTryAt, queuedAt, lastError];
+  @override
+  String get aliasedName => _alias ?? actualTableName;
+  @override
+  String get actualTableName => $name;
+  static const String $name = 'attachment_uploads';
+  @override
+  VerificationContext validateIntegrity(Insertable<AttachmentUpload> instance,
+      {bool isInserting = false}) {
+    final context = VerificationContext();
+    final data = instance.toColumns(true);
+    if (data.containsKey('id')) {
+      context.handle(_idMeta, id.isAcceptableOrUnknown(data['id']!, _idMeta));
+    } else if (isInserting) {
+      context.missing(_idMeta);
+    }
+    if (data.containsKey('file_name')) {
+      context.handle(_fileNameMeta,
+          fileName.isAcceptableOrUnknown(data['file_name']!, _fileNameMeta));
+    } else if (isInserting) {
+      context.missing(_fileNameMeta);
+    }
+    if (data.containsKey('byte_size')) {
+      context.handle(_byteSizeMeta,
+          byteSize.isAcceptableOrUnknown(data['byte_size']!, _byteSizeMeta));
+    } else if (isInserting) {
+      context.missing(_byteSizeMeta);
+    }
+    if (data.containsKey('attempts')) {
+      context.handle(_attemptsMeta,
+          attempts.isAcceptableOrUnknown(data['attempts']!, _attemptsMeta));
+    }
+    if (data.containsKey('next_try_at')) {
+      context.handle(
+          _nextTryAtMeta,
+          nextTryAt.isAcceptableOrUnknown(
+              data['next_try_at']!, _nextTryAtMeta));
+    } else if (isInserting) {
+      context.missing(_nextTryAtMeta);
+    }
+    if (data.containsKey('queued_at')) {
+      context.handle(_queuedAtMeta,
+          queuedAt.isAcceptableOrUnknown(data['queued_at']!, _queuedAtMeta));
+    } else if (isInserting) {
+      context.missing(_queuedAtMeta);
+    }
+    if (data.containsKey('last_error')) {
+      context.handle(_lastErrorMeta,
+          lastError.isAcceptableOrUnknown(data['last_error']!, _lastErrorMeta));
+    }
+    return context;
+  }
+
+  @override
+  Set<GeneratedColumn> get $primaryKey => {id};
+  @override
+  AttachmentUpload map(Map<String, dynamic> data, {String? tablePrefix}) {
+    final effectivePrefix = tablePrefix != null ? '$tablePrefix.' : '';
+    return AttachmentUpload(
+      id: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}id'])!,
+      fileName: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}file_name'])!,
+      byteSize: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}byte_size'])!,
+      attempts: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}attempts'])!,
+      nextTryAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}next_try_at'])!,
+      queuedAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}queued_at'])!,
+      lastError: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}last_error'])!,
+    );
+  }
+
+  @override
+  $AttachmentUploadsTable createAlias(String alias) {
+    return $AttachmentUploadsTable(attachedDatabase, alias);
+  }
+}
+
+class AttachmentUpload extends DataClass
+    implements Insertable<AttachmentUpload> {
+  /// 附件 id，同时也是云端对象名。
+  final String id;
+
+  /// `attachments/` 下的文件名（含扩展名）。
+  final String fileName;
+  final int byteSize;
+
+  /// 连续失败次数，用来算指数退避。
+  final int attempts;
+
+  /// 早于这一刻不重试。
+  final DateTime nextTryAt;
+  final DateTime queuedAt;
+
+  /// 最近一次失败原因，设置页展示一行。
+  final String lastError;
+  const AttachmentUpload(
+      {required this.id,
+      required this.fileName,
+      required this.byteSize,
+      required this.attempts,
+      required this.nextTryAt,
+      required this.queuedAt,
+      required this.lastError});
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    map['id'] = Variable<String>(id);
+    map['file_name'] = Variable<String>(fileName);
+    map['byte_size'] = Variable<int>(byteSize);
+    map['attempts'] = Variable<int>(attempts);
+    map['next_try_at'] = Variable<DateTime>(nextTryAt);
+    map['queued_at'] = Variable<DateTime>(queuedAt);
+    map['last_error'] = Variable<String>(lastError);
+    return map;
+  }
+
+  AttachmentUploadsCompanion toCompanion(bool nullToAbsent) {
+    return AttachmentUploadsCompanion(
+      id: Value(id),
+      fileName: Value(fileName),
+      byteSize: Value(byteSize),
+      attempts: Value(attempts),
+      nextTryAt: Value(nextTryAt),
+      queuedAt: Value(queuedAt),
+      lastError: Value(lastError),
+    );
+  }
+
+  factory AttachmentUpload.fromJson(Map<String, dynamic> json,
+      {ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return AttachmentUpload(
+      id: serializer.fromJson<String>(json['id']),
+      fileName: serializer.fromJson<String>(json['fileName']),
+      byteSize: serializer.fromJson<int>(json['byteSize']),
+      attempts: serializer.fromJson<int>(json['attempts']),
+      nextTryAt: serializer.fromJson<DateTime>(json['nextTryAt']),
+      queuedAt: serializer.fromJson<DateTime>(json['queuedAt']),
+      lastError: serializer.fromJson<String>(json['lastError']),
+    );
+  }
+  @override
+  Map<String, dynamic> toJson({ValueSerializer? serializer}) {
+    serializer ??= driftRuntimeOptions.defaultSerializer;
+    return <String, dynamic>{
+      'id': serializer.toJson<String>(id),
+      'fileName': serializer.toJson<String>(fileName),
+      'byteSize': serializer.toJson<int>(byteSize),
+      'attempts': serializer.toJson<int>(attempts),
+      'nextTryAt': serializer.toJson<DateTime>(nextTryAt),
+      'queuedAt': serializer.toJson<DateTime>(queuedAt),
+      'lastError': serializer.toJson<String>(lastError),
+    };
+  }
+
+  AttachmentUpload copyWith(
+          {String? id,
+          String? fileName,
+          int? byteSize,
+          int? attempts,
+          DateTime? nextTryAt,
+          DateTime? queuedAt,
+          String? lastError}) =>
+      AttachmentUpload(
+        id: id ?? this.id,
+        fileName: fileName ?? this.fileName,
+        byteSize: byteSize ?? this.byteSize,
+        attempts: attempts ?? this.attempts,
+        nextTryAt: nextTryAt ?? this.nextTryAt,
+        queuedAt: queuedAt ?? this.queuedAt,
+        lastError: lastError ?? this.lastError,
+      );
+  AttachmentUpload copyWithCompanion(AttachmentUploadsCompanion data) {
+    return AttachmentUpload(
+      id: data.id.present ? data.id.value : this.id,
+      fileName: data.fileName.present ? data.fileName.value : this.fileName,
+      byteSize: data.byteSize.present ? data.byteSize.value : this.byteSize,
+      attempts: data.attempts.present ? data.attempts.value : this.attempts,
+      nextTryAt: data.nextTryAt.present ? data.nextTryAt.value : this.nextTryAt,
+      queuedAt: data.queuedAt.present ? data.queuedAt.value : this.queuedAt,
+      lastError: data.lastError.present ? data.lastError.value : this.lastError,
+    );
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AttachmentUpload(')
+          ..write('id: $id, ')
+          ..write('fileName: $fileName, ')
+          ..write('byteSize: $byteSize, ')
+          ..write('attempts: $attempts, ')
+          ..write('nextTryAt: $nextTryAt, ')
+          ..write('queuedAt: $queuedAt, ')
+          ..write('lastError: $lastError')
+          ..write(')'))
+        .toString();
+  }
+
+  @override
+  int get hashCode => Object.hash(
+      id, fileName, byteSize, attempts, nextTryAt, queuedAt, lastError);
+  @override
+  bool operator ==(Object other) =>
+      identical(this, other) ||
+      (other is AttachmentUpload &&
+          other.id == this.id &&
+          other.fileName == this.fileName &&
+          other.byteSize == this.byteSize &&
+          other.attempts == this.attempts &&
+          other.nextTryAt == this.nextTryAt &&
+          other.queuedAt == this.queuedAt &&
+          other.lastError == this.lastError);
+}
+
+class AttachmentUploadsCompanion extends UpdateCompanion<AttachmentUpload> {
+  final Value<String> id;
+  final Value<String> fileName;
+  final Value<int> byteSize;
+  final Value<int> attempts;
+  final Value<DateTime> nextTryAt;
+  final Value<DateTime> queuedAt;
+  final Value<String> lastError;
+  final Value<int> rowid;
+  const AttachmentUploadsCompanion({
+    this.id = const Value.absent(),
+    this.fileName = const Value.absent(),
+    this.byteSize = const Value.absent(),
+    this.attempts = const Value.absent(),
+    this.nextTryAt = const Value.absent(),
+    this.queuedAt = const Value.absent(),
+    this.lastError = const Value.absent(),
+    this.rowid = const Value.absent(),
+  });
+  AttachmentUploadsCompanion.insert({
+    required String id,
+    required String fileName,
+    required int byteSize,
+    this.attempts = const Value.absent(),
+    required DateTime nextTryAt,
+    required DateTime queuedAt,
+    this.lastError = const Value.absent(),
+    this.rowid = const Value.absent(),
+  })  : id = Value(id),
+        fileName = Value(fileName),
+        byteSize = Value(byteSize),
+        nextTryAt = Value(nextTryAt),
+        queuedAt = Value(queuedAt);
+  static Insertable<AttachmentUpload> custom({
+    Expression<String>? id,
+    Expression<String>? fileName,
+    Expression<int>? byteSize,
+    Expression<int>? attempts,
+    Expression<DateTime>? nextTryAt,
+    Expression<DateTime>? queuedAt,
+    Expression<String>? lastError,
+    Expression<int>? rowid,
+  }) {
+    return RawValuesInsertable({
+      if (id != null) 'id': id,
+      if (fileName != null) 'file_name': fileName,
+      if (byteSize != null) 'byte_size': byteSize,
+      if (attempts != null) 'attempts': attempts,
+      if (nextTryAt != null) 'next_try_at': nextTryAt,
+      if (queuedAt != null) 'queued_at': queuedAt,
+      if (lastError != null) 'last_error': lastError,
+      if (rowid != null) 'rowid': rowid,
+    });
+  }
+
+  AttachmentUploadsCompanion copyWith(
+      {Value<String>? id,
+      Value<String>? fileName,
+      Value<int>? byteSize,
+      Value<int>? attempts,
+      Value<DateTime>? nextTryAt,
+      Value<DateTime>? queuedAt,
+      Value<String>? lastError,
+      Value<int>? rowid}) {
+    return AttachmentUploadsCompanion(
+      id: id ?? this.id,
+      fileName: fileName ?? this.fileName,
+      byteSize: byteSize ?? this.byteSize,
+      attempts: attempts ?? this.attempts,
+      nextTryAt: nextTryAt ?? this.nextTryAt,
+      queuedAt: queuedAt ?? this.queuedAt,
+      lastError: lastError ?? this.lastError,
+      rowid: rowid ?? this.rowid,
+    );
+  }
+
+  @override
+  Map<String, Expression> toColumns(bool nullToAbsent) {
+    final map = <String, Expression>{};
+    if (id.present) {
+      map['id'] = Variable<String>(id.value);
+    }
+    if (fileName.present) {
+      map['file_name'] = Variable<String>(fileName.value);
+    }
+    if (byteSize.present) {
+      map['byte_size'] = Variable<int>(byteSize.value);
+    }
+    if (attempts.present) {
+      map['attempts'] = Variable<int>(attempts.value);
+    }
+    if (nextTryAt.present) {
+      map['next_try_at'] = Variable<DateTime>(nextTryAt.value);
+    }
+    if (queuedAt.present) {
+      map['queued_at'] = Variable<DateTime>(queuedAt.value);
+    }
+    if (lastError.present) {
+      map['last_error'] = Variable<String>(lastError.value);
+    }
+    if (rowid.present) {
+      map['rowid'] = Variable<int>(rowid.value);
+    }
+    return map;
+  }
+
+  @override
+  String toString() {
+    return (StringBuffer('AttachmentUploadsCompanion(')
+          ..write('id: $id, ')
+          ..write('fileName: $fileName, ')
+          ..write('byteSize: $byteSize, ')
+          ..write('attempts: $attempts, ')
+          ..write('nextTryAt: $nextTryAt, ')
+          ..write('queuedAt: $queuedAt, ')
+          ..write('lastError: $lastError, ')
+          ..write('rowid: $rowid')
+          ..write(')'))
+        .toString();
+  }
+}
+
 class $SyncQueueTable extends SyncQueue
     with TableInfo<$SyncQueueTable, SyncQueueData> {
   @override
@@ -2099,14 +2493,22 @@ abstract class _$AppDatabase extends GeneratedDatabase {
   late final $TasksTable tasks = $TasksTable(this);
   late final $FocusSessionsTable focusSessions = $FocusSessionsTable(this);
   late final $AttachmentsTable attachments = $AttachmentsTable(this);
+  late final $AttachmentUploadsTable attachmentUploads =
+      $AttachmentUploadsTable(this);
   late final $SyncQueueTable syncQueue = $SyncQueueTable(this);
   late final $SyncRevisionsTable syncRevisions = $SyncRevisionsTable(this);
   @override
   Iterable<TableInfo<Table, Object?>> get allTables =>
       allSchemaEntities.whereType<TableInfo<Table, Object?>>();
   @override
-  List<DatabaseSchemaEntity> get allSchemaEntities =>
-      [tasks, focusSessions, attachments, syncQueue, syncRevisions];
+  List<DatabaseSchemaEntity> get allSchemaEntities => [
+        tasks,
+        focusSessions,
+        attachments,
+        attachmentUploads,
+        syncQueue,
+        syncRevisions
+      ];
 }
 
 typedef $$TasksTableCreateCompanionBuilder = TasksCompanion Function({
@@ -2842,6 +3244,211 @@ typedef $$AttachmentsTableProcessedTableManager = ProcessedTableManager<
     (Attachment, BaseReferences<_$AppDatabase, $AttachmentsTable, Attachment>),
     Attachment,
     PrefetchHooks Function()>;
+typedef $$AttachmentUploadsTableCreateCompanionBuilder
+    = AttachmentUploadsCompanion Function({
+  required String id,
+  required String fileName,
+  required int byteSize,
+  Value<int> attempts,
+  required DateTime nextTryAt,
+  required DateTime queuedAt,
+  Value<String> lastError,
+  Value<int> rowid,
+});
+typedef $$AttachmentUploadsTableUpdateCompanionBuilder
+    = AttachmentUploadsCompanion Function({
+  Value<String> id,
+  Value<String> fileName,
+  Value<int> byteSize,
+  Value<int> attempts,
+  Value<DateTime> nextTryAt,
+  Value<DateTime> queuedAt,
+  Value<String> lastError,
+  Value<int> rowid,
+});
+
+class $$AttachmentUploadsTableFilterComposer
+    extends Composer<_$AppDatabase, $AttachmentUploadsTable> {
+  $$AttachmentUploadsTableFilterComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnFilters<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get fileName => $composableBuilder(
+      column: $table.fileName, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get byteSize => $composableBuilder(
+      column: $table.byteSize, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get attempts => $composableBuilder(
+      column: $table.attempts, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get nextTryAt => $composableBuilder(
+      column: $table.nextTryAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get queuedAt => $composableBuilder(
+      column: $table.queuedAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get lastError => $composableBuilder(
+      column: $table.lastError, builder: (column) => ColumnFilters(column));
+}
+
+class $$AttachmentUploadsTableOrderingComposer
+    extends Composer<_$AppDatabase, $AttachmentUploadsTable> {
+  $$AttachmentUploadsTableOrderingComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  ColumnOrderings<String> get id => $composableBuilder(
+      column: $table.id, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get fileName => $composableBuilder(
+      column: $table.fileName, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get byteSize => $composableBuilder(
+      column: $table.byteSize, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get attempts => $composableBuilder(
+      column: $table.attempts, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get nextTryAt => $composableBuilder(
+      column: $table.nextTryAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<DateTime> get queuedAt => $composableBuilder(
+      column: $table.queuedAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<String> get lastError => $composableBuilder(
+      column: $table.lastError, builder: (column) => ColumnOrderings(column));
+}
+
+class $$AttachmentUploadsTableAnnotationComposer
+    extends Composer<_$AppDatabase, $AttachmentUploadsTable> {
+  $$AttachmentUploadsTableAnnotationComposer({
+    required super.$db,
+    required super.$table,
+    super.joinBuilder,
+    super.$addJoinBuilderToRootComposer,
+    super.$removeJoinBuilderFromRootComposer,
+  });
+  GeneratedColumn<String> get id =>
+      $composableBuilder(column: $table.id, builder: (column) => column);
+
+  GeneratedColumn<String> get fileName =>
+      $composableBuilder(column: $table.fileName, builder: (column) => column);
+
+  GeneratedColumn<int> get byteSize =>
+      $composableBuilder(column: $table.byteSize, builder: (column) => column);
+
+  GeneratedColumn<int> get attempts =>
+      $composableBuilder(column: $table.attempts, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get nextTryAt =>
+      $composableBuilder(column: $table.nextTryAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get queuedAt =>
+      $composableBuilder(column: $table.queuedAt, builder: (column) => column);
+
+  GeneratedColumn<String> get lastError =>
+      $composableBuilder(column: $table.lastError, builder: (column) => column);
+}
+
+class $$AttachmentUploadsTableTableManager extends RootTableManager<
+    _$AppDatabase,
+    $AttachmentUploadsTable,
+    AttachmentUpload,
+    $$AttachmentUploadsTableFilterComposer,
+    $$AttachmentUploadsTableOrderingComposer,
+    $$AttachmentUploadsTableAnnotationComposer,
+    $$AttachmentUploadsTableCreateCompanionBuilder,
+    $$AttachmentUploadsTableUpdateCompanionBuilder,
+    (
+      AttachmentUpload,
+      BaseReferences<_$AppDatabase, $AttachmentUploadsTable, AttachmentUpload>
+    ),
+    AttachmentUpload,
+    PrefetchHooks Function()> {
+  $$AttachmentUploadsTableTableManager(
+      _$AppDatabase db, $AttachmentUploadsTable table)
+      : super(TableManagerState(
+          db: db,
+          table: table,
+          createFilteringComposer: () =>
+              $$AttachmentUploadsTableFilterComposer($db: db, $table: table),
+          createOrderingComposer: () =>
+              $$AttachmentUploadsTableOrderingComposer($db: db, $table: table),
+          createComputedFieldComposer: () =>
+              $$AttachmentUploadsTableAnnotationComposer(
+                  $db: db, $table: table),
+          updateCompanionCallback: ({
+            Value<String> id = const Value.absent(),
+            Value<String> fileName = const Value.absent(),
+            Value<int> byteSize = const Value.absent(),
+            Value<int> attempts = const Value.absent(),
+            Value<DateTime> nextTryAt = const Value.absent(),
+            Value<DateTime> queuedAt = const Value.absent(),
+            Value<String> lastError = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              AttachmentUploadsCompanion(
+            id: id,
+            fileName: fileName,
+            byteSize: byteSize,
+            attempts: attempts,
+            nextTryAt: nextTryAt,
+            queuedAt: queuedAt,
+            lastError: lastError,
+            rowid: rowid,
+          ),
+          createCompanionCallback: ({
+            required String id,
+            required String fileName,
+            required int byteSize,
+            Value<int> attempts = const Value.absent(),
+            required DateTime nextTryAt,
+            required DateTime queuedAt,
+            Value<String> lastError = const Value.absent(),
+            Value<int> rowid = const Value.absent(),
+          }) =>
+              AttachmentUploadsCompanion.insert(
+            id: id,
+            fileName: fileName,
+            byteSize: byteSize,
+            attempts: attempts,
+            nextTryAt: nextTryAt,
+            queuedAt: queuedAt,
+            lastError: lastError,
+            rowid: rowid,
+          ),
+          withReferenceMapper: (p0) => p0
+              .map((e) => (e.readTable(table), BaseReferences(db, table, e)))
+              .toList(),
+          prefetchHooksCallback: null,
+        ));
+}
+
+typedef $$AttachmentUploadsTableProcessedTableManager = ProcessedTableManager<
+    _$AppDatabase,
+    $AttachmentUploadsTable,
+    AttachmentUpload,
+    $$AttachmentUploadsTableFilterComposer,
+    $$AttachmentUploadsTableOrderingComposer,
+    $$AttachmentUploadsTableAnnotationComposer,
+    $$AttachmentUploadsTableCreateCompanionBuilder,
+    $$AttachmentUploadsTableUpdateCompanionBuilder,
+    (
+      AttachmentUpload,
+      BaseReferences<_$AppDatabase, $AttachmentUploadsTable, AttachmentUpload>
+    ),
+    AttachmentUpload,
+    PrefetchHooks Function()>;
 typedef $$SyncQueueTableCreateCompanionBuilder = SyncQueueCompanion Function({
   required String kind,
   required String rowId,
@@ -3151,6 +3758,8 @@ class $AppDatabaseManager {
       $$FocusSessionsTableTableManager(_db, _db.focusSessions);
   $$AttachmentsTableTableManager get attachments =>
       $$AttachmentsTableTableManager(_db, _db.attachments);
+  $$AttachmentUploadsTableTableManager get attachmentUploads =>
+      $$AttachmentUploadsTableTableManager(_db, _db.attachmentUploads);
   $$SyncQueueTableTableManager get syncQueue =>
       $$SyncQueueTableTableManager(_db, _db.syncQueue);
   $$SyncRevisionsTableTableManager get syncRevisions =>

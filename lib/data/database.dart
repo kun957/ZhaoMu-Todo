@@ -175,8 +175,47 @@ class SyncRevisions extends Table {
   Set<Column<Object>> get primaryKey => {kind, rowId};
 }
 
+/// 待上传到云端的图片。
+///
+/// 不复用 [SyncQueue]：那张表的语义是「业务行变脏了」，同步层按 kind 分发，
+/// 不认识的行会被直接跳过（见 `sync_service.dart` 里收集脏行那段）。图片是
+/// 二进制对象、走独立通道，混进去只会污染「N 条待同步」的计数。
+///
+/// 上传成功后**直接删行**，不保留「已传」记录：云端有没有这张图应该问云端
+/// （HEAD），本地再存一份台账只会和云端漂移。
+class AttachmentUploads extends Table {
+  /// 附件 id，同时也是云端对象名。
+  TextColumn get id => text()();
+
+  /// `attachments/` 下的文件名（含扩展名）。
+  TextColumn get fileName => text()();
+
+  IntColumn get byteSize => integer()();
+
+  /// 连续失败次数，用来算指数退避。
+  IntColumn get attempts => integer().withDefault(const Constant(0))();
+
+  /// 早于这一刻不重试。
+  DateTimeColumn get nextTryAt => dateTime()();
+
+  DateTimeColumn get queuedAt => dateTime()();
+
+  /// 最近一次失败原因，设置页展示一行。
+  TextColumn get lastError => text().withDefault(const Constant(''))();
+
+  @override
+  Set<Column<Object>> get primaryKey => {id};
+}
+
 @DriftDatabase(
-  tables: [Tasks, FocusSessions, Attachments, SyncQueue, SyncRevisions],
+  tables: [
+    Tasks,
+    FocusSessions,
+    Attachments,
+    AttachmentUploads,
+    SyncQueue,
+    SyncRevisions,
+  ],
 )
 class AppDatabase extends _$AppDatabase {
   /// 数据库文件交给 drift_flutter 管理：Android/iOS/Windows/macOS/Linux
@@ -190,7 +229,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 8;
+  int get schemaVersion => 9;
 
   /// 迁移历史：
   /// * v1 → v2：新增专注记录表
@@ -200,6 +239,7 @@ class AppDatabase extends _$AppDatabase {
   /// * v5 → v6：任务表新增 `deleted_at`（删除时间，回收站用）
   /// * v6 → v7：两张业务表新增 `rev`（同步版本戳），新增 `sync_queue` 与脏行触发器
   /// * v7 → v8：重建脏行触发器（改用「不存在才插入」，见 [_createSyncTriggers]）
+  /// * v8 → v9：新增 `attachment_uploads`（图片上传队列），老图片一次性入队
   ///
   /// 一律用 createTable / addColumn，保证老用户升级时不会丢已有任务。
   /// `priority_rank` 是可空列，老数据留空即可——留空就是「组内还没拖过」，
@@ -259,6 +299,32 @@ class AppDatabase extends _$AppDatabase {
             // 表现就是「本地有未推送的改动 + 云端同一条更新」时同步必崩。
             // 改成「不存在才插入」后不再依赖冲突解决算法。
             await _createSyncTriggers(recreate: true);
+          }
+          if (from < 9) {
+            // 先查表在不在：迁移测试是「用当前 schema 建库、再把 user_version
+            // 改回旧版」来伪造老库的，那种情况下表已经存在，直接 createTable
+            // 会撞「table already exists」。真实升级不会命中这条，但检查一下
+            // 成本极低，也让迁移可重入。
+            final existing = await customSelect(
+              'SELECT 1 FROM sqlite_master '
+              "WHERE type = 'table' AND name = 'attachment_uploads'",
+            ).getSingleOrNull();
+            if (existing == null) {
+              await m.createTable(attachmentUploads);
+            }
+            // 老用户升级后要把历史图片补传上去，否则云端永远缺这些图。
+            // 和 v7 把老任务一次性入队是同一个思路。
+            //
+            // 这里用 INSERT OR IGNORE 是安全的：只在迁移时跑一次，不涉及
+            // UPSERT 的 DO UPDATE 分支，不会重现 v8 修掉的那个 1555。
+            final now = DateTime.now().millisecondsSinceEpoch;
+            await customStatement(
+              'INSERT OR IGNORE INTO attachment_uploads '
+              '(id, file_name, byte_size, attempts, next_try_at, queued_at, '
+              'last_error) '
+              "SELECT id, file_name, byte_size, 0, ?, ?, '' FROM attachments",
+              [now, now],
+            );
           }
         },
       );

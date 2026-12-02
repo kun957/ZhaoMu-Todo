@@ -65,6 +65,11 @@ class _HomeShellState extends ConsumerState<HomeShell>
     // 启动自动备份：读一次 provider 就会创建控制器并开始监听数据库。
     // 放在这里而不是设置页，是因为用户可能从来不打开设置。
     ref.read(autoBackupProvider);
+    // 云同步同理，而且它多了两个理由：
+    // 1. 控制器负责「数据一改就自动上传」，晚创建就等于这段时间的改动不上传；
+    // 2. 创建时会做一次启动拉取，把这期间另一端新增的任务拉下来 ——
+    //    冷启动不会触发 resumed 回调，不在这里建就没有别的时机。
+    ref.read(syncControllerProvider);
     _scheduleMidnightRefresh();
     // 等第一帧画完再弹「找到自动备份」的对话框，避免和启动动画抢焦点
     WidgetsBinding.instance.addPostFrameCallback((_) => _offerAutoRestore());

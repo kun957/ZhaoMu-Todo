@@ -10,13 +10,34 @@ import 'package:drift/native.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:todo/core/theme.dart';
 import 'package:todo/core/theme_controller.dart';
+import 'package:todo/data/attachment_blob_client.dart';
+import 'package:todo/data/attachment_sync.dart';
 import 'package:todo/data/database.dart';
+import 'package:todo/data/sync_controller.dart';
 import 'package:todo/features/settings/sync_page.dart';
 import 'package:todo/features/tasks/task_providers.dart';
+
+/// 预览用的假服务端：只把 `/blob` 能力探测答成 supported，其余一律 404。
+///
+/// 预览不连真实服务，但 0.17.0 的云同步页会在初始化时自动同步、并探测图片
+/// 通道。不 mock 就会渲染出「服务端返回 400 / 不支持图片同步」的失败态，
+/// 出图没法用。
+final http.Client _fakeBlobHttp = MockClient((request) async {
+  if (request.url.path.endsWith('/blob')) {
+    return http.Response(
+      '{"blobs":true,"version":1}',
+      200,
+      headers: const {'content-type': 'application/json'},
+    );
+  }
+  return http.Response('{"error":"not_found"}', 404);
+});
 
 Future<void> _loadFonts() async {
   final loader = FontLoader(kAppFontFamily);
@@ -91,6 +112,31 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(shared),
         databaseProvider.overrideWith((ref) => db),
+        // syncControllerProvider 一被读到就会 startWatching（含一次启动同步），
+        // 预览里改成「只 refresh 本地配置」，不发真实请求。
+        syncControllerProvider.overrideWith((ref) {
+          final controller = SyncController(
+            service: ref.watch(syncServiceProvider),
+            store: ref.watch(syncStoreProvider),
+            db: ref.watch(databaseProvider),
+          );
+          Future<void>.microtask(controller.refresh);
+          return controller;
+        }),
+        // 图片通道探测走假服务端，否则会显示「当前服务地址不支持图片同步」。
+        attachmentSyncProvider.overrideWith((ref) {
+          final sync = AttachmentSync(
+            db: ref.watch(databaseProvider),
+            store: ref.watch(syncStoreProvider),
+            clientFactory: (baseUrl, token) => AttachmentBlobClient(
+              baseUrl: baseUrl,
+              token: token,
+              client: _fakeBlobHttp,
+            ),
+          );
+          ref.onDispose(sync.dispose);
+          return sync;
+        }),
       ],
     );
     addTearDown(container.dispose);

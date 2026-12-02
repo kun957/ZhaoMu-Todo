@@ -3,6 +3,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/day.dart';
 import '../../core/task_sort.dart';
+import '../../data/sync_controller.dart';
 import 'all_tasks_page.dart';
 import 'bulk_move_page.dart';
 import 'inbox_page.dart';
@@ -134,16 +135,24 @@ class DayPage extends ConsumerWidget {
                               child: Text('数据读取失败：$error'),
                             ),
                           ),
-                          data: (tasks) => TaskListView(
-                            tasks: tasks,
-                            sortMode: sortMode,
-                            // 能拖哪里由排序方式决定：紧急程度下只能在同一
-                            // 优先级组内拖，时间排序下不可拖（见 TaskListView）。
-                            allowReorder: true,
-                            emptyTitle: isSameDay(selected, today)
-                                ? '这一天是空的'
-                                : '这天还没有安排',
-                            emptyHint: '留白也是一种安排，或者点右下角的 + 加一条',
+                          data: (tasks) => RefreshIndicator(
+                            // 下拉手动同步一次。前台一直挂着时想看另一台设备
+                            // 刚加的任务，不用切后台；也刻意不给服务器加常驻
+                            // 轮询——这是唯一「想立刻看到」的入口。
+                            onRefresh: () => ref
+                                .read(syncControllerProvider.notifier)
+                                .syncNow(),
+                            child: TaskListView(
+                              tasks: tasks,
+                              sortMode: sortMode,
+                              // 能拖哪里由排序方式决定：紧急程度下只能在同一
+                              // 优先级组内拖，时间排序下不可拖（见 TaskListView）。
+                              allowReorder: true,
+                              emptyTitle: isSameDay(selected, today)
+                                  ? '这一天是空的'
+                                  : '这天还没有安排',
+                              emptyHint: '留白也是一种安排，或者点右下角的 + 加一条',
+                            ),
                           ),
                         ),
                       ),

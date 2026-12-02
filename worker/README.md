@@ -311,7 +311,7 @@ curl -X POST https://sync.example.com/account/delete \
 |---|---|---|
 | Workers 请求 | 100,000/天 | 几十次 |
 | Workers CPU | **10 ms/次** | 同步 1–3 ms；**登录约几毫秒到十几毫秒** |
-| D1 存储 | 5 GB | 几 MB |
+| D1 存储 | 500 MB | 几 MB |
 | D1 写 | 100,000 行/天 | 几百行 |
 | Cron | 免费 | 1 次/天 |
 
@@ -373,7 +373,21 @@ curl -X POST https://sync.example.com/account/delete \
 4. 本地调试可以设 `MAIL_DEV_LOG=1`，验证码会直接打在 wrangler 日志里。
 
 **Q：图片会同步吗？**
-暂不。当前版本只同步任务和专注记录，笔记里的图片仍走原来的本地备份。要同步图片需要加 R2 存储。
+会（App 0.17.0 起）。图片本体存在 R2 里，key 是
+`s/<space_id>/<attachment_id>.jpg`；笔记正文里的 `![](attachments/<id>.jpg)`
+就是清单，客户端按需取，不需要额外同步元数据。
+
+首次启用要做三件事（R2 免费额度也要先在 Dashboard 里激活）：
+
+```powershell
+npx wrangler r2 bucket create qingdan-attachments
+npx wrangler d1 execute qingdan-sync --remote --file=schema.sql   # 建 blob_gc / blob_purge
+npx wrangler deploy
+```
+
+删图是延迟的：彻底删除任务 / 删掉正文里的图片引用只登记，7 天后才真删
+（给还没同步到的设备留下载窗口）；重新上传同一张图会撤销登记。
+注销账号时会在同一个事务里登记整空间清理，cron 按前缀删干净。
 
 **Q：国内访问慢？**
 免费版没有中国大陆节点，请求会落到香港/新加坡/日本/美西。实测单项 0.2–1 秒。

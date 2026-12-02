@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.16.22';
+const String kAppVersion = '0.17.0';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 52;
+const int kAppBuild = 54;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,57 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.17.0',
+    date: '2026-12-02',
+    title: '笔记里的图片也会跟着云同步了',
+    summary: '以前换设备或重装之后，笔记正文回来了、图片却全是「图片缺失」。'
+        '现在图片会传到云端，在另一台设备上打开同一篇笔记时逐张取回。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '笔记里的图片会跟着云同步：换设备、重装后打开旧笔记，图片能重新取回来',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '设置 → 云同步 新增「笔记图片」：显示还有几张没传上去，也能手动点「立即上传」',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '打开笔记时正文立刻显示，图片逐张补上，不用等全部下载完才能看文字',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '上传失败会自己退避重试、不弹窗打断；服务端版本较旧时会静默关闭图片同步，不报错',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.16.23',
+    date: '2026-12-02',
+    title: '打开 App 就会同步，不用再进设置点',
+    summary: '以前只有从后台切回前台才会去拉另一台设备的改动，直接把 App 打开'
+        '（冷启动）反而什么都不做，所以总觉得「手机没同步」。现在启动时也会'
+        '同步一次，首页还能下拉手动刷新。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '电脑上刚加的待办，手机打开 App 就能看到，不用再进「设置 → 云同步」手动点「立即同步」',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '修复冷启动后第一次切回前台不生效的问题：以前要切两次前后台才会拉取',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '首页下拉刷新会立刻同步一次：前台一直开着时想看另一台设备的改动，不用切后台',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '自动上传从打开 App 起就生效，不用先进一次设置页才开始同步',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.16.22',
     date: '2026-12-02',

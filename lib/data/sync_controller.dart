@@ -101,7 +101,15 @@ class SyncController extends StateNotifier<SyncState> {
 
   bool _watching = false;
 
-  /// 开始监听数据库变更。重复调用无副作用。
+  /// 「配置已经读出来」的信号。
+  ///
+  /// [startWatching] 里的 [refresh] 是异步的：控制器刚被创建时
+  /// `state.configured` 还是 false，此刻外面如果正好调 [syncOnResume]，
+  /// 会被误判成「还没配置」而悄悄跳过 —— 冷启动后第一次切回前台丢的那次
+  /// 拉取就是这么没的。让所有自动同步先等这个 future 就不会再丢。
+  Future<void>? _ready;
+
+  /// 开始监听数据库变更，并做一次启动同步。重复调用无副作用。
   void startWatching() {
     if (_watching) return;
     _watching = true;
@@ -111,7 +119,33 @@ class SyncController extends StateNotifier<SyncState> {
         // 自动同步是尽力而为，监听本身出错不该影响本地使用。
       },
     );
-    unawaited(refresh());
+    // 只把「读配置」挂进 _ready：它很快完成，外面等它不会跟着等网络。
+    _ready = refresh();
+    unawaited(_bootstrapSync());
+  }
+
+  /// 启动时补一次拉取。
+  ///
+  /// 冷启动不会触发 `didChangeAppLifecycleState(resumed)` —— 初始状态本来
+  /// 就是 resumed，没有「状态变化」这个事件。所以「打开 App 就能看到另一台
+  /// 设备的改动」必须在这里主动做，光靠回前台的回调是不够的。
+  Future<void> _bootstrapSync() async {
+    await _ready;
+    if (!mounted || !state.configured) return;
+    await _syncIfStale();
+  }
+
+  /// 按节流间隔做一次完整同步：刚同步过就跳过，避免来回切窗口刷请求。
+  ///
+  /// 服务器是用户自建的，请求数要省着花 —— 所以不加前台定时轮询，
+  /// 只在「启动」和「回到前台」这两个真实的使用时机拉增量。
+  Future<void> _syncIfStale() async {
+    final last = state.lastSyncedAt;
+    if (last != null &&
+        DateTime.now().difference(last) < _resumeSyncInterval) {
+      return;
+    }
+    await syncNow();
   }
 
   /// 重新读配置和待上传条数。
@@ -165,17 +199,12 @@ class SyncController extends StateNotifier<SyncState> {
 
   /// 回到前台时调用：把另一端的改动静默拉下来。
   ///
-  /// 和 [syncNow] 唯一的区别是节流 —— 自动同步本身只「推」不「拉」，
-  /// 所以「拉」必须挂在这个入口上，否则用户必须手动点「立即同步」
-  /// 才能看到另一台设备刚加的任务。
+  /// 和 [syncNow] 的区别只有节流。先等 [_ready]：控制器刚被创建那次
+  /// 配置还在异步读取，不等待就会被误判成「还没配置」而白丢一次。
   Future<void> syncOnResume() async {
-    if (state.syncing || !state.configured) return;
-    final last = state.lastSyncedAt;
-    if (last != null &&
-        DateTime.now().difference(last) < _resumeSyncInterval) {
-      return;
-    }
-    await syncNow();
+    await _ready;
+    if (!mounted || state.syncing || !state.configured) return;
+    await _syncIfStale();
   }
 
   void _schedule() {

@@ -1,0 +1,405 @@
+import 'dart:async';
+import 'dart:collection';
+import 'dart:io';
+
+import 'package:drift/drift.dart';
+import 'package:flutter_riverpod/flutter_riverpod.dart';
+
+import '../features/tasks/task_providers.dart';
+import 'attachment_blob_client.dart';
+import 'database.dart';
+import 'note_attachments.dart';
+import 'sync_controller.dart';
+import 'sync_store.dart';
+
+/// 队列概况，设置页拿它拼「N 张待上传 · M 张失败」。
+class UploadStats {
+  const UploadStats({
+    this.pending = 0,
+    this.failed = 0,
+    this.bytes = 0,
+    this.support = BlobSupport.unknown,
+  });
+
+  /// 还没传上去的张数。
+  final int pending;
+
+  /// 连续失败、正在退避的张数。
+  final int failed;
+
+  /// 队列里的总字节数。
+  final int bytes;
+
+  /// 服务端是否支持图片通道。unknown 表示还没探测。
+  final BlobSupport support;
+
+  bool get supported => support == BlobSupport.supported;
+
+  bool get isBusy => pending > 0;
+}
+
+/// 笔记图片的云同步。
+///
+/// 和 `SyncService` 是**两套独立通道**，刻意不共用。
+///
+/// * 文字（任务/专注）走原来的 LWW 行同步，图片一行代码都不进那个协议；
+/// * 图片靠「笔记正文就是清单」这一点：正文里写着 `attachments/<id>.jpg`，
+///   需要哪些图直接从正文推出来，不需要额外同步元数据；
+/// * 文件名是客户端生成的 uuid、写入后永不改名，所以图片天然内容不可变，
+///   重传重下都幂等，**不需要版本裁决**。
+///
+/// 详细推导见 `docs/attachment-sync-design.md`。
+class AttachmentSync {
+  AttachmentSync({
+    required AppDatabase db,
+    required SyncStore store,
+    AttachmentBlobClient Function(String baseUrl, String token)? clientFactory,
+    Future<Directory> Function()? attachmentsDir,
+  })  : _db = db,
+        _store = store,
+        _clientFactory = clientFactory,
+        _attachmentsDir = attachmentsDir ?? NoteAttachments.root;
+
+  final AppDatabase _db;
+  final SyncStore _store;
+
+  /// 测试用：替换 HTTP 客户端的构造方式。
+  final AttachmentBlobClient Function(String baseUrl, String token)?
+      _clientFactory;
+
+  /// 图片目录的获取方式。测试里换成临时目录。
+  final Future<Directory> Function() _attachmentsDir;
+
+  /// 单张图的上限。和服务端 §5.5 的校验保持一致，两边都挡。
+  static const int maxBytes = 8 * 1024 * 1024;
+
+  /// 一轮最多传几张。别一次把几十张塞进内存。
+  static const int _batchSize = 20;
+
+  /// 下载并发数。移动网络 + 低端机上，2 个刚好。
+  static const int _downloadWorkers = 2;
+
+  AttachmentBlobClient? _client;
+  String _clientKey = '';
+
+  BlobSupport _support = BlobSupport.unknown;
+  String _supportKey = '';
+
+  /// 本次运行里已经确认「云端没有」的图，避免反复打 404。
+  final Set<String> _missing = <String>{};
+
+  // ---------------------------------------------------------------- 上传
+
+  /// 把一张刚插入的图放进上传队列。
+  ///
+  /// 和「保存笔记」解耦：图落盘就入队，不等用户保存正文。这样即使用户改完
+  /// 又取消，图也已经在云上了 —— 多一个无害的孤儿对象，比丢图好。
+  Future<void> enqueue({
+    required String id,
+    required String fileName,
+    required int byteSize,
+  }) async {
+    final now = DateTime.now();
+    await _db.into(_db.attachmentUploads).insertOnConflictUpdate(
+          AttachmentUploadsCompanion.insert(
+            id: id,
+            fileName: fileName,
+            byteSize: byteSize,
+            nextTryAt: now,
+            queuedAt: now,
+          ),
+        );
+  }
+
+  /// 消费上传队列。
+  ///
+  /// [force] 为 true 时忽略退避（用户点「立即上传」）。网络类型不做判断：
+  /// 正文同步本来也不限网络，图片跟着一致更可预期；在意流量可以暂停。
+  Future<UploadStats> drain({bool force = false}) async {
+    final config = await _store.load();
+    if (!config.configured) return stats();
+
+    final support = await probe(config);
+    if (support != BlobSupport.supported) return stats();
+
+    final client = _clientFor(config);
+    final now = DateTime.now();
+    final query = _db.select(_db.attachmentUploads)
+      ..orderBy([(t) => OrderingTerm(expression: t.queuedAt)])
+      ..limit(_batchSize);
+    if (!force) {
+      query.where((t) => t.nextTryAt.isSmallerOrEqualValue(now));
+    }
+
+    var uploaded = 0;
+    for (final row in await query.get()) {
+      final file = File('${(await _attachmentsDir()).path}/${row.fileName}');
+      try {
+        if (!await file.exists()) {
+          // 文件已经不在了（用户清理过），行也没意义了。
+          await _dequeue(row.id);
+          continue;
+        }
+        final bytes = await file.readAsBytes();
+        if (bytes.isEmpty) {
+          await _dequeue(row.id);
+          continue;
+        }
+        if (bytes.length > maxBytes) {
+          await _recordFailure(row, '图片超过 ${maxBytes ~/ 1024 ~/ 1024}MB');
+          continue;
+        }
+        await client.upload(row.id, bytes);
+        await _dequeue(row.id);
+        uploaded++;
+      } on BlobException catch (error) {
+        if (error.statusCode == 401 || error.statusCode == 403) {
+          // 认证问题不该被记成「这张图有问题」，整体停下来等重新登录。
+          rethrow;
+        }
+        if (error.statusCode == 400 || error.statusCode == 413) {
+          // 永久失败：这张图本身就不合法，别让它无限重试。
+          await _recordFailure(row, error.message, permanent: true);
+          continue;
+        }
+        await _recordFailure(row, error.message);
+      } catch (error) {
+        await _recordFailure(row, '$error');
+      }
+    }
+
+    if (uploaded > 0) _missing.clear();
+    return stats();
+  }
+
+  /// 退避表：连续失败后等多久再试。
+  static Duration _backoff(int attempts) {
+    if (attempts <= 0) return Duration.zero;
+    return switch (attempts) {
+      1 => const Duration(seconds: 30),
+      2 => const Duration(minutes: 2),
+      3 => const Duration(minutes: 10),
+      4 => const Duration(hours: 1),
+      _ => const Duration(hours: 6),
+    };
+  }
+
+  Future<void> _recordFailure(
+    AttachmentUpload row,
+    String message, {
+    bool permanent = false,
+  }) async {
+    final attempts = row.attempts + 1;
+    final wait = permanent ? const Duration(hours: 24) : _backoff(attempts);
+    await (_db.update(_db.attachmentUploads)
+          ..where((t) => t.id.equals(row.id)))
+        .write(
+      AttachmentUploadsCompanion(
+        attempts: Value(attempts),
+        nextTryAt: Value(DateTime.now().add(wait)),
+        lastError: Value(message),
+      ),
+    );
+  }
+
+  Future<void> _dequeue(String id) async {
+    await (_db.delete(_db.attachmentUploads)
+          ..where((t) => t.id.equals(id)))
+        .go();
+  }
+
+  /// 登记「这几张图不要了」，由服务端延迟清理。
+  ///
+  /// 只登记、不立即删：删除这个动作本身也要传播，立刻删会让还没同步到的
+  /// 设备看到空图。服务端默认再等 7 天才真删（见设计文档 §9.3）。
+  ///
+  /// 只用于「用户明确表达了不要了」的入口（彻底删除任务、清空回收站）。
+  /// **不要**在 `_collectOrphans` 里调：那条路径只是「正文删了一行引用」，
+  /// 用户很可能过两天又想加回来 —— 留着云端那份，加回引用时能自动拉回来。
+  Future<void> scheduleDelete(Iterable<String> attachmentIds) async {
+    final ids = attachmentIds.toList(growable: false);
+    if (ids.isEmpty) return;
+    try {
+      final config = await _store.load();
+      if (!config.configured) return;
+      if (await probe(config) != BlobSupport.supported) return;
+      await _clientFor(config).scheduleDelete(ids);
+    } catch (_) {
+      // 云端清理是尽力而为：失败不该阻断「彻底删除」这个动作本身，
+      // 云端最多多留一段时间的孤儿对象。
+    }
+  }
+
+  // ---------------------------------------------------------------- 下载
+
+  /// 确保这张图在本地。返回 true 表示可以直接渲染。
+  ///
+  /// 已经存在 → 立即 true，不发任何请求（绝大多数情况走这条）。
+  /// 云端没有 → false，本次运行不再重试这张。
+  /// 网络错 → false，下次打开笔记再试。
+  Future<bool> ensureLocal(String fileName) async {
+    final dir = await _attachmentsDir();
+    final file = File('${dir.path}/$fileName');
+    if (await file.exists() && await file.length() > 0) return true;
+
+    final id = _idOf(fileName);
+    if (id == null || _missing.contains(id)) return false;
+
+    final config = await _store.load();
+    if (!config.configured) return false;
+    if (await probe(config) != BlobSupport.supported) return false;
+
+    try {
+      final bytes = await _clientFor(config).download(id);
+      if (bytes == null || bytes.isEmpty) {
+        _missing.add(id);
+        return false;
+      }
+      await file.writeAsBytes(bytes, flush: true);
+      return true;
+    } on BlobException catch (error) {
+      if (error.statusCode == 401 || error.statusCode == 403) rethrow;
+      return false;
+    }
+  }
+
+  /// 按正文引用把所有缺失的图拉下来。
+  ///
+  /// 每张成功就回调一次 [onProgress]，页面据此 `setState` 让图片逐张出现。
+  /// 单张失败不影响其他张：一张 404 不该拖垮整页。
+  Future<void> ensureLocalAll(
+    String markdown, {
+    void Function(String fileName)? onProgress,
+  }) async {
+    final names = NoteAttachments.referencedFiles(markdown);
+    if (names.isEmpty) return;
+
+    final dir = await _attachmentsDir();
+    final missing = <String>[];
+    for (final name in names) {
+      final file = File('${dir.path}/$name');
+      if (!await file.exists() || await file.length() == 0) {
+        missing.add(name);
+      }
+    }
+    if (missing.isEmpty) return;
+
+    final queue = Queue<String>.of(missing);
+    Future<void> worker() async {
+      while (queue.isNotEmpty) {
+        final name = queue.removeFirst();
+        try {
+          if (await ensureLocal(name)) onProgress?.call(name);
+        } catch (_) {
+          // 单张失败已经在上层区分过，这里吞掉继续下一张。
+        }
+      }
+    }
+
+    await Future.wait(<Future<void>>[
+      for (var i = 0; i < _downloadWorkers; i++) worker(),
+    ]);
+  }
+
+  /// 文件名 → 附件 id。只认 `<uuid>.jpg`。
+  static String? _idOf(String fileName) {
+    if (!fileName.toLowerCase().endsWith('.jpg')) return null;
+    final id = fileName.substring(0, fileName.length - 4);
+    return id.isEmpty ? null : id;
+  }
+
+  // ---------------------------------------------------------------- 状态
+
+  /// 队列概况。
+  Future<UploadStats> stats() async {
+    final rows = await _db.select(_db.attachmentUploads).get();
+    final now = DateTime.now();
+    var pending = 0;
+    var failed = 0;
+    var bytes = 0;
+    for (final row in rows) {
+      pending++;
+      bytes += row.byteSize;
+      if (row.attempts > 0 || row.nextTryAt.isAfter(now)) failed++;
+    }
+    return UploadStats(
+      pending: pending,
+      failed: failed,
+      bytes: bytes,
+      support: _support,
+    );
+  }
+
+  /// 探测服务端是否支持图片通道，结果按连接缓存。
+  ///
+  /// 老版本 Worker 没有 `/blob` 路由，这里会得到 unsupported，界面据此
+  /// 把图片功能整块藏起来 —— 不报错、不重试。
+  Future<BlobSupport> probe(SyncConfig config) async {
+    final key = '${config.baseUrl}|${config.token}';
+    if (_support != BlobSupport.unknown && _supportKey == key) return _support;
+    try {
+      _support = await _clientFor(config).probe();
+    } catch (error) {
+      // 探测失败（网络/超时）不当成「不支持」，下次再试。
+      _support = BlobSupport.unknown;
+      rethrow;
+    }
+    _supportKey = key;
+    return _support;
+  }
+
+  /// 设置页手动「立即上传」用：先探测再清一轮。
+  Future<UploadStats> uploadNow() async {
+    final config = await _store.load();
+    if (!config.configured) return stats();
+    // 探测失败不该让按钮看起来「没反应」，直接按未知处理。
+    try {
+      await probe(config);
+    } catch (_) {
+      return stats();
+    }
+    return drain(force: true);
+  }
+
+  AttachmentBlobClient _clientFor(SyncConfig config) {
+    final key = '${config.baseUrl}|${config.token}';
+    if (_client == null || _clientKey != key) {
+      _client?.close();
+      _client =
+          _clientFactory?.call(config.baseUrl, config.token) ??
+              AttachmentBlobClient(
+                baseUrl: config.baseUrl,
+                token: config.token,
+              );
+      _clientKey = key;
+    }
+    return _client!;
+  }
+
+  void dispose() {
+    _client?.close();
+    _client = null;
+    _clientKey = '';
+    _support = BlobSupport.unknown;
+    _supportKey = '';
+  }
+}
+
+/// 图片同步引擎。
+final attachmentSyncProvider = Provider<AttachmentSync>((ref) {
+  final sync = AttachmentSync(
+    db: ref.watch(databaseProvider),
+    store: ref.watch(syncStoreProvider),
+  );
+  ref.onDispose(sync.dispose);
+  return sync;
+});
+
+/// 上传队列的实时视图。设置页和同步页读它来显示进度。
+final attachmentQueueProvider =
+    StreamProvider<List<AttachmentUpload>>((ref) {
+  final db = ref.watch(databaseProvider);
+  return (db.select(db.attachmentUploads)
+        ..orderBy([(t) => OrderingTerm(expression: t.queuedAt)]))
+      .watch();
+});

@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/attachment_sync.dart';
 import '../../data/database.dart';
 import '../../data/note_attachments.dart';
 import '../tasks/task_providers.dart';
@@ -50,6 +51,7 @@ class _TrashPageState extends ConsumerState<TrashPage> {
       final attachments = await repository.attachmentsOf(task.id);
       await repository.purge(task.id);
       await _deleteFiles(attachments);
+      await _scheduleCloudDelete(attachments);
       if (!mounted) return;
       _toast('已彻底删除');
     } catch (error) {
@@ -74,6 +76,7 @@ class _TrashPageState extends ConsumerState<TrashPage> {
       final attachments = await repository.trashAttachments();
       final count = await repository.purgeTrash();
       await _deleteFiles(attachments);
+      await _scheduleCloudDelete(attachments);
       if (!mounted) return;
       _toast('已清空回收站，删除 $count 条');
     } catch (error) {
@@ -98,6 +101,22 @@ class _TrashPageState extends ConsumerState<TrashPage> {
       );
     } catch (_) {
       // 忽略
+    }
+  }
+
+  /// 登记云端延迟删除。
+  ///
+  /// 只用于「彻底删除 / 清空回收站」：用户已经在确认框里明确表达了「不要了」。
+  /// `_collectOrphans`（正文里删掉一行引用）**不**走这里 —— 那种情况用户很可能
+  /// 过两天又想加回来，云端留着那份还能在加回引用时自动拉回。
+  Future<void> _scheduleCloudDelete(Iterable<Attachment> attachments) async {
+    if (attachments.isEmpty) return;
+    try {
+      await ref.read(attachmentSyncProvider).scheduleDelete(
+            attachments.map((attachment) => attachment.id),
+          );
+    } catch (_) {
+      // 云端清理是尽力而为，失败不该让「彻底删除」看起来失败。
     }
   }
 

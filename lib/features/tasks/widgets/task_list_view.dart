@@ -319,7 +319,11 @@ class _TaskListViewState extends ConsumerState<TaskListView>
       });
     }
 
-    return CustomScrollView(slivers: slivers);
+    // AlwaysScrollable：内容不足一屏时也能下拉，首页据此接下拉同步。
+    return CustomScrollView(
+      physics: const AlwaysScrollableScrollPhysics(),
+      slivers: slivers,
+    );
   }
 
   /// 未完成区的一条。正在播完成动画的那条换成 [_TransitionTaskTile]，

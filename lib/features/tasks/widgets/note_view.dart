@@ -18,6 +18,7 @@ class NoteView extends StatelessWidget {
     this.padding = const EdgeInsets.fromLTRB(20, 0, 20, 32),
     this.onTapImage,
     this.imageProviderBuilder,
+    this.revision = 0,
   });
 
   /// Markdown 原文。
@@ -39,6 +40,14 @@ class NoteView extends StatelessWidget {
   /// 存储也走这里。
   final ImageProvider Function(String fileName, int cacheWidth)?
       imageProviderBuilder;
+
+  /// 图片文件的版本号，变化时强制重建 [Image]。
+  ///
+  /// 必须存在，因为 `FileImage` 的 `==` 只比 path 和 scale：同一个文件
+  /// 「先不存在、后下载完成」时，`Image` 在 `didUpdateWidget` 里认为
+  /// provider 没变，**不会重新读盘**，界面会一直停在「图片缺失」。
+  /// 页面在每张图下载完成后把这个值 +1 即可。
+  final int revision;
 
   @override
   Widget build(BuildContext context) {
@@ -429,6 +438,9 @@ class NoteView extends StatelessWidget {
           ? imageProviderBuilder!(fileName!, cacheWidth)
           : ResizeImage.resizeIfNeeded(cacheWidth, null, FileImage(file));
       child = Image(
+        // 文件「先不在、后下载完成」时，靠这个 key 让 Image 重建并重新读盘。
+        // 只换 provider 不够：FileImage 的 == 只比 path 和 scale。
+        key: ValueKey('$fileName@$revision'),
         image: provider,
         width: double.infinity,
         // fitWidth 而不是 cover：笔记里的截图要看得全，宁可变长也不要裁。

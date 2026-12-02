@@ -11,6 +11,13 @@
 export interface Env {
   DB: D1Database;
   /**
+   * 笔记图片的对象存储。桶必须私有，所有读写都经过本 Worker 鉴权。
+   *
+   * key 形如 `s/<space_id>/<attachment_id>.jpg`，**由服务端拼**，
+   * 客户端只提交 id —— 这样越权在结构上就不可能，不依赖字符串校验。
+   */
+  BLOBS: R2Bucket;
+  /**
    * 注册总开关。设成 "0" / "false" 时关闭公开注册：只有持有效的一次性
    * 邀请码才能创建同步空间，一个码只能用一次。
    *
@@ -71,6 +78,18 @@ const MAX_PULL_DEFAULT = 200;
 
 /** 变更流至少保留这么多条，保证新设备全量拉完之后还能接上增量。 */
 const KEEP_MIN_CHANGES = 500;
+
+/** 单张图片字节上限。客户端也做同样校验，两边都挡。 */
+const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
+
+/** 附件 id 只接受 uuid，防止 `../` 之类的路径穿越。 */
+const BLOB_ID_RE =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/** 对象 key：按空间前缀隔离。客户端永远拿不到、也改不了这个前缀。 */
+function blobKey(spaceId: string, id: string): string {
+  return `s/${spaceId}/${id}.jpg`;
+}
 
 const json = (data: unknown, status = 200): Response =>
   new Response(JSON.stringify(data), {
@@ -694,6 +713,189 @@ async function handleStatus(env: Env, spaceId: string): Promise<Response> {
     devices: devices?.n ?? 0,
     lastSeq: await maxSeq(env, spaceId),
   });
+}
+
+// ---------------------------------------------------------------- 图片对象
+//
+// 图片走独立的 blob 通道，**不进 records/changes 那条同步流**：
+// 笔记正文里的 `![](attachments/<id>.jpg)` 本身就是清单，客户端按需来取。
+// 文件名是客户端生成的 uuid、写入后永不改名，所以内容不可变，重传重下都
+// 幂等，不需要版本裁决。
+
+/** GET /blob —— 能力探测。 */
+function handleBlobProbe(): Response {
+  return json({ blobs: true, version: 1 });
+}
+
+/** PUT /blob/:id —— 上传（覆盖写）。 */
+async function handleBlobPut(
+  req: Request,
+  env: Env,
+  spaceId: string,
+  id: string,
+): Promise<Response> {
+  if (!BLOB_ID_RE.test(id)) return json({ error: 'bad_id' }, 400);
+
+  const length = Number(req.headers.get('content-length') ?? '0');
+  if (!Number.isFinite(length) || length <= 0) {
+    // R2 的 put() 要求可读流长度已知，缺 Content-Length 会抛 TypeError。
+    return json({ error: 'length_required' }, 411);
+  }
+  if (length > MAX_IMAGE_BYTES) return json({ error: 'too_large' }, 413);
+
+  const object = await env.BLOBS.put(blobKey(spaceId, id), req.body, {
+    httpMetadata: { contentType: 'image/jpeg' },
+  });
+
+  // 重新上传说明这张图还有设备在用：撤销可能存在的删除登记。
+  // 这是延迟删除机制的自愈点 —— 只要有人还在用，图就死不了。
+  try {
+    await env.DB.prepare('DELETE FROM blob_gc WHERE space_id = ? AND id = ?')
+      .bind(spaceId, id)
+      .run();
+  } catch {
+    // blob_gc 还没建（新 Worker 先上线、schema 还没执行）不该让上传失败。
+    // 那张表只是「以后要不要删」的登记，缺了它图片本身仍然存得进去。
+  }
+
+  return json({ id, size: object?.size ?? length }, 201);
+}
+
+/** GET /blob/:id —— 下载。 */
+async function handleBlobGet(
+  env: Env,
+  spaceId: string,
+  id: string,
+): Promise<Response> {
+  if (!BLOB_ID_RE.test(id)) return json({ error: 'bad_id' }, 400);
+
+  const object = await env.BLOBS.get(blobKey(spaceId, id));
+  if (!object) return json({ error: 'not_found' }, 404);
+
+  const headers = new Headers();
+  object.writeHttpMetadata(headers);
+  headers.set('etag', object.httpEtag);
+  // 对象名是 uuid、内容永不改变，可以放心 immutable。
+  headers.set('cache-control', 'private, max-age=604800, immutable');
+  // 流式返回，别 arrayBuffer()：省内存，也避免撑爆 isolate 的 128MB。
+  return new Response(object.body, { headers });
+}
+
+/** HEAD /blob/:id —— 存在性检查。 */
+async function handleBlobHead(
+  env: Env,
+  spaceId: string,
+  id: string,
+): Promise<Response> {
+  if (!BLOB_ID_RE.test(id)) return json({ error: 'bad_id' }, 400);
+
+  const object = await env.BLOBS.head(blobKey(spaceId, id));
+  if (!object) return json({ error: 'not_found' }, 404);
+
+  const headers = new Headers();
+  headers.set('content-length', String(object.size));
+  headers.set('etag', object.httpEtag);
+  return new Response(null, { headers });
+}
+
+/** POST /blob/gc —— 登记「这几张图不要了」，延迟执行。 */
+async function handleBlobGc(
+  req: Request,
+  env: Env,
+  spaceId: string,
+): Promise<Response> {
+  let body: { ids?: unknown; delayDays?: unknown };
+  try {
+    body = (await req.json()) as { ids?: unknown; delayDays?: unknown };
+  } catch {
+    return json({ error: 'invalid json' }, 400);
+  }
+
+  const raw = Array.isArray(body.ids) ? body.ids : [];
+  const ids = [...new Set(raw.map((value) => String(value ?? '').trim()))]
+    .filter((id) => BLOB_ID_RE.test(id))
+    .slice(0, 200);
+  if (ids.length === 0) return json({ version: 1, scheduled: 0 });
+
+  // 延迟几天由客户端给，服务端只执行 —— 以后调整不用重新部署 Worker。
+  const rawDays = Number(body.delayDays ?? 7);
+  const delayDays = Math.min(Math.max(Number.isFinite(rawDays) ? rawDays : 7, 0), 30);
+  const scheduledAt = Date.now() + delayDays * 24 * 60 * 60 * 1000;
+
+  await env.DB.batch(
+    ids.map((id) =>
+      env.DB.prepare(
+        `INSERT INTO blob_gc (space_id, id, scheduled_at) VALUES (?, ?, ?)
+         ON CONFLICT(space_id, id) DO UPDATE SET
+           scheduled_at = excluded.scheduled_at`,
+      ).bind(spaceId, id, scheduledAt),
+    ),
+  );
+
+  return json({ version: 1, scheduled: ids.length });
+}
+
+/** D1 里有没有这张表。用来兼容「Worker 先上线、schema.sql 后执行」。 */
+async function hasTable(env: Env, name: string): Promise<boolean> {
+  const row = await env.DB.prepare(
+    "SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = ?",
+  )
+    .bind(name)
+    .first();
+  return row !== null;
+}
+
+/**
+ * 清理已注销空间的图片。
+ *
+ * 一次只处理 1 个空间：免费 Cron 每次只有 50 个 subrequest，把预算集中给它，
+ * 单空间能删到两万多张。删不完就**保留那一行**，明天继续。
+ */
+async function purgeDeletedSpaces(env: Env): Promise<void> {
+  const { results } = await env.DB.prepare(
+    'SELECT space_id FROM blob_purge ORDER BY created_at ASC LIMIT 1',
+  ).all<{ space_id: string }>();
+
+  for (const row of results) {
+    const prefix = `s/${row.space_id}/`;
+    let cursor: string | undefined;
+    try {
+      do {
+        const listed = await env.BLOBS.list({ prefix, cursor, limit: 1000 });
+        if (listed.objects.length > 0) {
+          await env.BLOBS.delete(listed.objects.map((object) => object.key));
+        }
+        // 终止条件必须用 truncated：带 include 时返回条数可能少于 limit。
+        cursor = listed.truncated ? listed.cursor : undefined;
+      } while (cursor);
+    } catch {
+      // 网络抖动之类：留着这行，明天再来。删到一半无所谓，list 会接着返回剩下的。
+      continue;
+    }
+    await env.DB.prepare('DELETE FROM blob_purge WHERE space_id = ?')
+      .bind(row.space_id)
+      .run();
+  }
+}
+
+/** 执行到期的单张图片删除。R2 单次 delete 上限 1000 个 key。 */
+async function purgeExpiredBlobs(env: Env): Promise<void> {
+  const { results } = await env.DB.prepare(
+    'SELECT space_id, id FROM blob_gc WHERE scheduled_at <= ? LIMIT 1000',
+  )
+    .bind(Date.now())
+    .all<{ space_id: string; id: string }>();
+  if (results.length === 0) return;
+
+  await env.BLOBS.delete(
+    results.map((row) => blobKey(row.space_id, row.id)),
+  );
+  await env.DB.batch(
+    results.map((row) =>
+      env.DB.prepare('DELETE FROM blob_gc WHERE space_id = ? AND id = ?')
+        .bind(row.space_id, row.id),
+    ),
+  );
 }
 
 /**
@@ -1888,7 +2090,25 @@ async function handleDeleteAccount(
     );
   }
 
+  // 新表可能还没建（Worker 先上线、schema.sql 后执行）。缺表时退化成「只删
+  // 数据」：注销本身绝不能因为清理登记失败而被卡住 —— 那是最糟的结果。
+  const canPurgeBlobs = await hasTable(env, 'blob_purge');
+
   await env.DB.batch([
+    // ① 登记：这个空间的图片要清掉（cron 按 space_id 前缀删）。
+    //    和下面 10 条放进同一个事务，保证「注销成功」一定伴随「清理已登记」，
+    //    不存在漏登记的可能 —— 这是把登记塞进 batch 的唯一理由。
+    ...(canPurgeBlobs
+      ? [
+          env.DB.prepare(
+            'INSERT OR REPLACE INTO blob_purge (space_id, created_at) VALUES (?, ?)',
+          ).bind(auth.spaceId, Date.now()),
+          // ② 顺带清掉这个空间在「延迟删除队列」里的残留行。
+          env.DB.prepare('DELETE FROM blob_gc WHERE space_id = ?').bind(
+            auth.spaceId,
+          ),
+        ]
+      : []),
     env.DB.prepare('DELETE FROM tokens WHERE space_id = ?').bind(auth.spaceId),
     env.DB.prepare('DELETE FROM records WHERE space_id = ?').bind(auth.spaceId),
     env.DB.prepare('DELETE FROM changes WHERE space_id = ?').bind(auth.spaceId),
@@ -1984,7 +2204,7 @@ export default {
         headers: {
           'access-control-allow-origin': '*',
           'access-control-allow-headers': 'authorization, content-type',
-          'access-control-allow-methods': 'GET, POST, OPTIONS',
+          'access-control-allow-methods': 'GET, POST, PUT, HEAD, OPTIONS',
           'access-control-max-age': '86400',
         },
       });
@@ -2020,6 +2240,29 @@ export default {
 
     const auth = await authenticate(req, env);
     if (!auth) return json({ error: 'unauthorized' }, 401);
+
+    // ---- 笔记图片（独立通道，不碰 records/changes） ----
+    if (req.method === 'GET' && url.pathname === '/blob') {
+      return handleBlobProbe();
+    }
+    // 注意这条必须排在下面的 id 正则之前，否则 "gc" 会被当成非法附件 id。
+    if (req.method === 'POST' && url.pathname === '/blob/gc') {
+      return handleBlobGc(req, env, auth.spaceId);
+    }
+    const blobMatch = /^\/blob\/([^/]+)$/.exec(url.pathname);
+    if (blobMatch) {
+      const blobId = blobMatch[1];
+      if (req.method === 'PUT') {
+        return handleBlobPut(req, env, auth.spaceId, blobId);
+      }
+      if (req.method === 'GET') {
+        return handleBlobGet(env, auth.spaceId, blobId);
+      }
+      if (req.method === 'HEAD') {
+        return handleBlobHead(env, auth.spaceId, blobId);
+      }
+      return json({ error: 'method_not_allowed' }, 405);
+    }
 
     if (req.method === 'POST' && url.pathname === '/account/bind') {
       return handleBind(req, env, auth);
@@ -2071,6 +2314,18 @@ export default {
    * 还在同步的设备不会因为压缩而漏数据。
    */
   async scheduled(_event: ScheduledEvent, env: Env): Promise<void> {
+    // 图片清理先跑，而且注销优先：注销是用户的明确意愿，晚一天都不好；
+    // 单张延迟删除只是日常打扫，晚一天没人受影响。
+    //
+    // 两段都用 try 包住：它们依赖 blob_gc / blob_purge 两张新表，表还没建时
+    // 抛异常会连带把后面的变更流压缩也打断，那是更要紧的事。
+    try {
+      await purgeDeletedSpaces(env);
+      await purgeExpiredBlobs(env);
+    } catch {
+      // 新表还没建（schema.sql 没执行）或 R2 暂时不可用：跳过图片清理。
+    }
+
     const { results: spaces } = await env.DB.prepare('SELECT id FROM spaces').all<{
       id: string;
     }>();

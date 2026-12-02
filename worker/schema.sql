@@ -171,3 +171,35 @@ CREATE TABLE IF NOT EXISTS login_attempts (
   updated_at   INTEGER NOT NULL
 );
 
+-- ---------------------------------------------------------------- 图片对象
+--
+-- 图片本体存在 R2（key = `s/<space_id>/<attachment_id>.jpg`），这里只记
+-- 「什么时候该删」和「哪个空间注销了还没清干净」。
+--
+-- 两张表都不参与 records/changes 那条同步流：图片靠笔记正文里的
+-- `![](attachments/<id>.jpg)` 引用本身就是清单，不需要额外同步元数据。
+
+-- 单张图的延迟删除队列。
+--
+-- 用户彻底删任务 / 删掉正文里的图片引用时登记到这里，到期才真删。
+-- 延迟的理由是「删除这个动作本身也要传播」：立刻删会让还没同步到的设备
+-- 看到空图。PUT 重新上传同一张图会撤销这里的记录（图又有人用了）。
+CREATE TABLE IF NOT EXISTS blob_gc (
+  space_id     TEXT NOT NULL,
+  id           TEXT NOT NULL,   -- 附件 uuid，拼 `s/<space_id>/<id>.jpg`
+  scheduled_at INTEGER NOT NULL, -- 到期时间戳（毫秒）
+  PRIMARY KEY (space_id, id)
+);
+
+CREATE INDEX IF NOT EXISTS idx_blob_gc_due ON blob_gc (scheduled_at);
+
+-- 注销账号的清理台账。
+--
+-- 注销时和「删账号」放进同一个 D1 batch（事务）：只要注销成功，这条就
+-- 一定存在，cron 会把 `s/<space_id>/` 前缀下的对象全部删掉再清掉这一行。
+-- 删到一半失败就保留，第二天继续 —— 绝不「删了一部分就把记录清掉」。
+CREATE TABLE IF NOT EXISTS blob_purge (
+  space_id   TEXT PRIMARY KEY,
+  created_at INTEGER NOT NULL
+);
+

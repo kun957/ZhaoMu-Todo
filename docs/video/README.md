@@ -1,12 +1,12 @@
 # README 演示素材
 
 这两个文件是 `README.md` 顶部演示区的素材，源片是 Remotion 工程渲染的
-`1920×1080 / 30fps / 71 秒` 宣传片（`promo-video/out/chaomu-promo.mp4`，21 MB，
+`1920×1080 / 30fps / 71 秒` 宣传片（`promo-video/out/chaomu-promo.mp4`，21.2 MB，
 不在本仓库里）。
 
 | 文件 | 用途 | 规格 | 大小 |
 |---|---|---|---|
-| `chaomu-promo-preview.gif` | README 里自动播放的完整演示（无声） | 640×360 / 8 fps / 68 秒 / 96 色 | 约 9.6 MB |
+| `chaomu-promo-preview.gif` | README 里自动播放的完整演示（无声） | 640×360 / 8 fps / 68 秒 / 96 色 | 约 9.8 MB |
 | `chaomu-promo-720p.mp4` | 720p 带声音版，文字链指向 Release 下载 | 1280×720 / H.264 CRF 22 / AAC 96k / 68 秒 | 约 5.2 MB |
 | `chaomu-promo-poster.jpg` | 封面图（Release 页 / 外链预览用） | 1280×720 JPEG | 约 30 KB |
 
@@ -86,5 +86,5 @@ $tmp = "promo-video\out"
 
 `docs/screenshots/android-*.png` 来自宣传片的素材（模拟器实拍，
 `promo-video/public/shots/`），和其余几张截图是同一台设备、同一套演示数据。
-`android-sync.png` 是当前 0.16.22 云同步页的离屏渲染图
+`android-sync.png` 是当前 0.17.0 云同步页的离屏渲染图
 （`test/preview/goldens/sync_page_signed_in.png` 裁成 9:20），不含真实账号数据。

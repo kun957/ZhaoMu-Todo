@@ -4,6 +4,9 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/attachment_blob_client.dart';
+import '../../data/attachment_sync.dart';
+import '../../data/database.dart' show AttachmentUpload;
 import '../../data/sync_client.dart';
 import '../../data/sync_controller.dart';
 import '../../data/sync_pair.dart';
@@ -311,6 +314,10 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                     ),
                 ],
                 const SizedBox(height: 14),
+                if (state.configured) ...[
+                  const _ImageSyncCard(),
+                  const SizedBox(height: 14),
+                ],
                 _connectionCard(
                   theme,
                   configured: state.configured,
@@ -950,4 +957,131 @@ String _whenLabel(DateTime? time) {
   if (diff.inDays < 1) return '${diff.inHours} 小时前同步';
   if (diff.inDays < 30) return '${diff.inDays} 天前同步';
   return '很久没有同步了';
+}
+
+/// 「笔记图片」区块：上传进度 + 立即上传。
+///
+/// 只在「已连接」时出现。服务端不支持图片通道（老版本 Worker 没有 `/blob`
+/// 路由）时显示一行说明，而不是报错 —— 那种情况下功能整块静默关闭。
+class _ImageSyncCard extends ConsumerStatefulWidget {
+  const _ImageSyncCard();
+
+  @override
+  ConsumerState<_ImageSyncCard> createState() => _ImageSyncCardState();
+}
+
+class _ImageSyncCardState extends ConsumerState<_ImageSyncCard> {
+  BlobSupport _support = BlobSupport.unknown;
+  bool _busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _probe();
+  }
+
+  Future<void> _probe() async {
+    try {
+      final config = await ref.read(syncStoreProvider).load();
+      if (!config.configured) return;
+      final support = await ref.read(attachmentSyncProvider).probe(config);
+      if (mounted) setState(() => _support = support);
+    } catch (_) {
+      // 网络问题：保持 unknown，下次进页面再探。
+      if (mounted) setState(() => _support = BlobSupport.unknown);
+    }
+  }
+
+  Future<void> _uploadNow() async {
+    setState(() => _busy = true);
+    try {
+      await ref.read(attachmentSyncProvider).uploadNow();
+      await _probe();
+    } catch (_) {
+      // 具体原因已经写进队列行的 lastError，这里不弹窗。
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final queue =
+        ref.watch(attachmentQueueProvider).valueOrNull ?? <AttachmentUpload>[];
+    final pending = queue.length;
+    final failed = queue.where((row) => row.attempts > 0).length;
+    final bytes = queue.fold<int>(0, (sum, row) => sum + row.byteSize);
+
+    if (_support == BlobSupport.unsupported) {
+      return _cardSurface(
+        scheme,
+        Padding(
+          padding: const EdgeInsets.fromLTRB(18, 16, 18, 16),
+          child: Row(
+            children: [
+              Icon(
+                Icons.image_not_supported_outlined,
+                size: 18,
+                color: scheme.onSurfaceVariant,
+              ),
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  '当前服务地址不支持图片同步（服务端版本较旧），'
+                  '笔记图片仍保存在这台设备上。',
+                  style: theme.textTheme.bodySmall?.copyWith(
+                    color: scheme.onSurfaceVariant,
+                    height: 1.5,
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    final subtitle = pending == 0
+        ? '笔记里的图片已同步到云端'
+        : '待上传 $pending 张 · ${_sizeText(bytes)}'
+            '${failed > 0 ? ' · $failed 张等待重试' : ''}';
+
+    return _cardSurface(
+      scheme,
+      ListTile(
+        leading: Icon(Icons.image_outlined, color: scheme.primary),
+        title: Text(
+          '笔记图片',
+          style: theme.textTheme.titleMedium?.copyWith(fontSize: 15),
+        ),
+        subtitle: Padding(
+          padding: const EdgeInsets.only(top: 2),
+          child: Text(
+            subtitle,
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        trailing: _busy
+            ? const SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(strokeWidth: 2),
+              )
+            : TextButton(
+                onPressed: pending == 0 ? null : _uploadNow,
+                child: const Text('立即上传'),
+              ),
+      ),
+    );
+  }
+
+  static String _sizeText(int bytes) {
+    if (bytes < 1024) return '$bytes B';
+    if (bytes < 1024 * 1024) return '${(bytes / 1024).toStringAsFixed(0)} KB';
+    return '${(bytes / 1024 / 1024).toStringAsFixed(1)} MB';
+  }
 }

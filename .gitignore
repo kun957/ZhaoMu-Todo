@@ -70,5 +70,8 @@ __pycache__/
 /worker/.wrangler/
 /worker/.dev.vars
 
+# wrangler dev 的本地 R2 模拟数据：s/<spaceId>/<attachmentId>.jpg 是测试上传的图片
+/worker/s/
+
 # 本地部署配置：含真实域名、D1 id、发信地址，模板见 worker/wrangler.example.toml
 /worker/wrangler.toml
