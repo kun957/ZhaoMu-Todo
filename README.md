@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white" alt="Flutter">
   <img src="https://img.shields.io/badge/Dart-3.6+-0175C2?logo=dart&logoColor=white" alt="Dart">
   <img src="https://img.shields.io/badge/Android%20%7C%20Windows-verified-2E7D6B" alt="Platform">
-  <img src="https://img.shields.io/badge/version-0.17.0-2E7D6B" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.17.2-2E7D6B" alt="Version">
   <img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL-3.0">
   <a href="https://github.com/kun957/ZhaoMu-Todo/releases/latest"><img src="https://img.shields.io/badge/Download-APK-2E7D6B?logo=android&logoColor=white" alt="下载 APK"></a>
 </p>
@@ -19,14 +19,14 @@
 </div>
 
 <p align="center">
-  <a href="https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.0/chaomu-promo-720p.mp4"><img src="docs/video/chaomu-promo-preview.gif" width="640" alt="朝暮Todo 演示：开场、首页、笔记、云同步、收尾"></a>
+  <a href="https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.2/zhaomu-promo-720p.mp4"><img src="docs/video/zhaomu-promo-preview.gif" width="640" alt="朝暮Todo 演示：开场、首页、笔记、云同步、收尾"></a>
 </p>
 
 ## 下载
 
-- **Android 安装包**：[chaomu-todo-0.17.0.apk](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.0/chaomu-todo-0.17.0.apk) — arm64 单架构，约 45 MB，可直接覆盖安装旧版本，装好后的应用名是「朝暮Todo」
-- **Windows 安装包**：[chaomu-todo-0.17.0-windows-setup.exe](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.0/chaomu-todo-0.17.0-windows-setup.exe) — 64 位安装程序，约 31 MB，装完带开始菜单和桌面快捷方式；数据库和备份都在「文档」目录，覆盖升级不会动数据
-- **完整演示视频**：[chaomu-promo-720p.mp4](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.0/chaomu-promo-720p.mp4) — 68 秒 / 720p / 带声音 / 约 5.2 MB
+- **Android 安装包**：[zhaomu-todo-0.17.2.apk](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.2/zhaomu-todo-0.17.2.apk) — arm64 单架构，约 45 MB，可直接覆盖安装旧版本，装好后的应用名是「朝暮Todo」
+- **Windows 安装包**：[zhaomu-todo-0.17.2-windows-setup.exe](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.2/zhaomu-todo-0.17.2-windows-setup.exe) — 64 位安装程序，约 31 MB，装完带开始菜单和桌面快捷方式；数据库和备份都在「文档」目录，覆盖升级不会动数据
+- **完整演示视频**：[zhaomu-promo-720p.mp4](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.2/zhaomu-promo-720p.mp4) — 68 秒 / 720p / 带声音 / 约 5.2 MB
 - **历史版本**：[Releases](https://github.com/kun957/ZhaoMu-Todo/releases)
 
 ## 这是什么
@@ -228,7 +228,7 @@ powershell -ExecutionPolicy Bypass -File tool/build_apk.ps1
 ```
 
 Windows 安装包用同一套流程：先 `flutter build windows --release`，再用 Inno Setup
-打包成 `dist/chaomu-todo-<版本>-windows-setup.exe`（需要先装 Inno Setup 6）：
+打包成 `dist/zhaomu-todo-<版本>-windows-setup.exe`（需要先装 Inno Setup 6）：
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File tool/build_windows_installer.ps1

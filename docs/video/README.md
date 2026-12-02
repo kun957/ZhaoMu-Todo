@@ -1,14 +1,14 @@
 # README 演示素材
 
 这两个文件是 `README.md` 顶部演示区的素材，源片是 Remotion 工程渲染的
-`1920×1080 / 30fps / 71 秒` 宣传片（`promo-video/out/chaomu-promo.mp4`，21.2 MB，
+`1920×1080 / 30fps / 71 秒` 宣传片（`promo-video/out/zhaomu-promo.mp4`，21.2 MB，
 不在本仓库里）。
 
 | 文件 | 用途 | 规格 | 大小 |
 |---|---|---|---|
-| `chaomu-promo-preview.gif` | README 里自动播放的完整演示（无声） | 640×360 / 8 fps / 68 秒 / 96 色 | 约 9.8 MB |
-| `chaomu-promo-720p.mp4` | 720p 带声音版，文字链指向 Release 下载 | 1280×720 / H.264 CRF 22 / AAC 96k / 68 秒 | 约 5.2 MB |
-| `chaomu-promo-poster.jpg` | 封面图（Release 页 / 外链预览用） | 1280×720 JPEG | 约 30 KB |
+| `zhaomu-promo-preview.gif` | README 里自动播放的完整演示（无声） | 640×360 / 8 fps / 68 秒 / 96 色 | 约 9.8 MB |
+| `zhaomu-promo-720p.mp4` | 720p 带声音版，文字链指向 Release 下载 | 1280×720 / H.264 CRF 22 / AAC 96k / 68 秒 | 约 5.2 MB |
+| `zhaomu-promo-poster.jpg` | 封面图（Release 页 / 外链预览用） | 1280×720 JPEG | 约 30 KB |
 
 > **首帧就是封面**：源片开场是从黑场淡入的，直接放到浏览器里只会看到一片暗色。
 > 所以压片时在前面拼了一张 1.5 秒的标题卡（logo + 「朝暮Todo」+ 「把今天，做完成」），
@@ -35,11 +35,11 @@
 
 工具是 Remotion 自带的 ffmpeg（`promo-video/node_modules/@remotion/compositor-win32-x64-msvc/ffmpeg.exe`），
 不用另外装 ffmpeg。先渲染源片：`promo-video/README.md` 的 render 命令，产物
-`promo-video/out/chaomu-promo.mp4`（2124 帧 / 70.8 秒 / 21 MB）。
+`promo-video/out/zhaomu-promo.mp4`（2124 帧 / 70.8 秒 / 21 MB）。
 
 ```powershell
 $ff  = "promo-video\node_modules\@remotion\compositor-win32-x64-msvc\ffmpeg.exe"
-$src = "promo-video\out\chaomu-promo.mp4"
+$src = "promo-video\out\zhaomu-promo.mp4"
 $tmp = "promo-video\out"
 
 # 1) 抠一张标题卡当封面（源片 3.8s 处 logo、标题、副标题都在位）
@@ -64,14 +64,14 @@ $tmp = "promo-video\out"
 # 5) 720p 下载版
 & $ff -y -i "$tmp\master.mp4" -vf "scale=1280:720" -c:v libx264 -profile:v high `
   -preset slow -crf 22 -pix_fmt yuv420p -g 60 -c:a aac -b:a 96k -ac 2 `
-  -movflags +faststart "todo\docs\video\chaomu-promo-720p.mp4"
+  -movflags +faststart "todo\docs\video\zhaomu-promo-720p.mp4"
 
 # 6) 完整 GIF（8 fps + 96 色 + 有序抖动）
 & $ff -y -i "$tmp\master.mp4" -filter_complex "scale=640:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" `
-  -r 8 -loop 0 "todo\docs\video\chaomu-promo-preview.gif"
+  -r 8 -loop 0 "todo\docs\video\zhaomu-promo-preview.gif"
 
 # 7) 封面图
-& $ff -y -ss 0.5 -i "$tmp\master.mp4" -frames:v 1 -vf "scale=1280:720" -q:v 2 "todo\docs\video\chaomu-promo-poster.jpg"
+& $ff -y -ss 0.5 -i "$tmp\master.mp4" -frames:v 1 -vf "scale=1280:720" -q:v 2 "todo\docs\video\zhaomu-promo-poster.jpg"
 ```
 
 两个坑记一下：

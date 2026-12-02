@@ -1,7 +1,7 @@
 ; 朝暮Todo —— Windows 安装包脚本（Inno Setup 6）
 ;
 ; 编译（在 todo/ 目录下）：
-;   ISCC.exe /DAppVersion=0.16.2 installer\chaomu_todo.iss
+;   ISCC.exe /DAppVersion=0.16.2 installer\zhaomu_todo.iss
 ; 一般不用手动跑，直接用 tool\build_windows_installer.ps1，它会先构建再打包。
 ;
 ; 安装路径默认是 Program Files\朝暮Todo；用户数据不在安装目录里
@@ -32,7 +32,7 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 LicenseFile=..\LICENSE
 OutputDir=..\dist
-OutputBaseFilename=chaomu-todo-{#AppVersion}-windows-setup
+OutputBaseFilename=zhaomu-todo-{#AppVersion}-windows-setup
 SetupIconFile=..\assets\icon\app_icon.ico
 UninstallDisplayIcon={app}\{#AppExeName}
 Compression=lzma2/ultra64
