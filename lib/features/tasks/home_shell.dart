@@ -1,9 +1,14 @@
+// 桌面端用 window_manager 的 legacy 兼容层监听窗口焦点，见 [_hookDesktopWindow]。
+// ignore_for_file: deprecated_member_use
+
 import 'dart:async';
 import 'dart:convert';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/foundation.dart'
+    show TargetPlatform, defaultTargetPlatform, kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:window_manager/legacy.dart';
 
 import '../../core/day.dart';
 import '../../core/theme_controller.dart';
@@ -30,8 +35,11 @@ class HomeShell extends ConsumerStatefulWidget {
 }
 
 class _HomeShellState extends ConsumerState<HomeShell>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, WindowListener {
   Timer? _midnightTimer;
+
+  /// 是否挂上了桌面端的窗口焦点监听（测试环境没有窗口插件，挂不上）。
+  bool _windowHooked = false;
 
   static const List<({String label, IconData icon, IconData selected})> _tabs =
       [
@@ -62,6 +70,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _hookDesktopWindow();
     // 启动自动备份：读一次 provider 就会创建控制器并开始监听数据库。
     // 放在这里而不是设置页，是因为用户可能从来不打开设置。
     ref.read(autoBackupProvider);
@@ -78,8 +87,57 @@ class _HomeShellState extends ConsumerState<HomeShell>
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _unhookDesktopWindow();
     _midnightTimer?.cancel();
     super.dispose();
+  }
+
+  /// 桌面端：挂一个窗口焦点监听。
+  ///
+  /// 只靠 [didChangeAppLifecycleState] 不够 —— Windows/Linux 上
+  /// 「切到别的程序再切回来」不一定映射成 `resumed`，实测点别的窗口再点
+  /// 本窗口时回调根本不发，结果就是另一台设备删了任务，本机怎么切都不动。
+  /// window_manager 直接听窗口的原生激活事件，比 lifecycle 可靠。
+  void _hookDesktopWindow() {
+    if (kIsWeb) return;
+    final isDesktop = defaultTargetPlatform == TargetPlatform.windows ||
+        defaultTargetPlatform == TargetPlatform.linux ||
+        defaultTargetPlatform == TargetPlatform.macOS;
+    if (!isDesktop) return;
+    try {
+      windowManager.addListener(this);
+      _windowHooked = true;
+    } catch (_) {
+      // 测试环境 / 窗口插件不可用：退回只靠 lifecycle。
+      _windowHooked = false;
+    }
+  }
+
+  void _unhookDesktopWindow() {
+    if (!_windowHooked) return;
+    _windowHooked = false;
+    try {
+      windowManager.removeListener(this);
+    } catch (_) {
+      // 窗口已经销毁时移除会抛，忽略即可。
+    }
+  }
+
+  /// 窗口重新拿到焦点：用户从别的程序切回来了。
+  @override
+  void onWindowFocus() => _syncFromUserAttention();
+
+  /// 从最小化 / 托盘恢复：同样视为「用户回来了」。
+  @override
+  void onWindowRestore() => _syncFromUserAttention();
+
+  /// 用户把注意力放回 App 时拉一次增量。
+  ///
+  /// 只拉不推：本地改动已经由自动推送负责，这里要的是对端的新东西。
+  /// 节流在 [SyncController.syncOnResume] 里，重复触发不会打爆服务端。
+  void _syncFromUserAttention() {
+    if (!mounted) return;
+    unawaited(ref.read(syncControllerProvider.notifier).syncOnResume());
   }
 
   /// App 回到前台时重读系统日历。
@@ -93,7 +151,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
       refreshDeviceCalendar(ref);
       // 云同步的「拉」挂在这里：自动同步只推不拉，不加这一句，
       // 另一台设备刚加的任务就要手动点「立即同步」才看得到。
-      unawaited(ref.read(syncControllerProvider.notifier).syncOnResume());
+      _syncFromUserAttention();
     }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
@@ -130,6 +188,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
   void _onTabSelected(int value) {
     ref.read(homeTabProvider.notifier).state = value;
     if (value == 1) refreshDeviceCalendar(ref);
+    // 切页面也是「我看一眼有没有新东西」的时机：电脑上窗口一直开着、
+    // 又不切走时，靠这一下就能拉到另一台设备的改动。
+    _syncFromUserAttention();
   }
 
   /// 用户选过「不用了」就记一笔，本次安装不再问。

@@ -195,7 +195,12 @@ class SyncController extends StateNotifier<SyncState> {
   /// 距上一次成功同步不足这个间隔时，「回到前台」不再拉取。
   ///
   /// 用户在两台设备之间来回切窗口很常见，每次都发一轮请求既慢又没必要。
-  static const Duration _resumeSyncInterval = Duration(seconds: 30);
+  ///
+  /// 但不能太长：窗口焦点就是用户最常做的「我看一眼有没有新东西」的动作，
+  /// 设到半分钟时，连续切几次（每次间隔十几秒）会全部落在窗口里被跳过，
+  /// 表现就是「怎么切都没反应，只有点立即同步才好」。8 秒足够挡住
+  /// 反复切换的抖动，又不会把正常使用中的切回吃掉。
+  static const Duration _resumeSyncInterval = Duration(seconds: 8);
 
   /// 回到前台时调用：把另一端的改动静默拉下来。
   ///

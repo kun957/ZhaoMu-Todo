@@ -83,4 +83,31 @@ void main() {
     );
     expect(find.text('图片缺失'), findsOneWidget);
   });
+
+  testWidgets('图片还在取回时不报缺失，取回后才换成真图', (tester) async {
+    Widget build({required Set<String> pending, int revision = 0}) {
+      return MaterialApp(
+        home: Scaffold(
+          body: NoteView(
+            source: '笔记正文\n\n![图片](attachments/y.jpg)\n',
+            attachmentsDir: dir,
+            pendingImages: pending,
+            revision: revision,
+            imageProviderBuilder: (_, __) => MemoryImage(_onePixelPng),
+          ),
+        ),
+      );
+    }
+
+    // 下载中：本地还没有这个文件，但不能说「缺失」——图只是在路上。
+    await tester.pumpWidget(build(pending: const {'y.jpg'}));
+    expect(find.text('正在取回图片…'), findsOneWidget);
+    expect(find.text('图片缺失'), findsNothing);
+    expect(find.byType(Image), findsNothing);
+
+    // 落地：文件名离开 pending，换成真正的 Image。
+    await tester.pumpWidget(build(pending: const <String>{}, revision: 1));
+    expect(find.text('正在取回图片…'), findsNothing);
+    expect(find.byType(Image), findsOneWidget);
+  });
 }

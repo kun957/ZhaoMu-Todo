@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.17.0';
+const String kAppVersion = '0.17.2';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 54;
+const int kAppBuild = 56;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,46 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.17.2',
+    date: '2026-12-02',
+    title: '电脑上切回来就能看到另一台设备的改动',
+    summary: '之前电脑端只在启动时拉一次，Windows 上从别的程序切回窗口不会触发，'
+        '所以手机上删了任务、电脑上怎么切都没反应，非得去设置里点「立即同步」。'
+        '现在切回窗口、切换页面都会自动拉一次。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '电脑上从别的程序切回窗口时自动同步，手机上删除或新增的待办切回来就能看到',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '切换「首页 / 日历 / 专注 / 统计 / 设置」也会顺手拉一次，窗口一直开着也能跟上另一台设备',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '自动拉取的冷却时间从 30 秒缩短到 8 秒，连续切换几次不会再被全部跳过',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.17.1',
+    date: '2026-12-02',
+    title: '图片还在路上时，不再说它「缺失」',
+    summary: '换设备、重装后打开带图片的笔记，图片要先从云端取回来。'
+        '以前取回的过程中会先显示「图片缺失」，看着像图坏了；'
+        '现在会说「正在取回图片…」，真取不回来才提示缺失。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '打开带图片的笔记时，图片下载完成前显示「正在取回图片…」和小转圈，不再一上来就写「图片缺失」',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '只有确实没取到（云端没有或网络失败）才显示「图片缺失」，一眼能分清是慢了还是真没了',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.17.0',
     date: '2026-12-02',

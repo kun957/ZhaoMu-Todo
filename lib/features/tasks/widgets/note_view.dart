@@ -19,6 +19,7 @@ class NoteView extends StatelessWidget {
     this.onTapImage,
     this.imageProviderBuilder,
     this.revision = 0,
+    this.pendingImages = const <String>{},
   });
 
   /// Markdown 原文。
@@ -48,6 +49,13 @@ class NoteView extends StatelessWidget {
   /// provider 没变，**不会重新读盘**，界面会一直停在「图片缺失」。
   /// 页面在每张图下载完成后把这个值 +1 即可。
   final int revision;
+
+  /// 正在从云端取回、还没落盘的文件名。
+  ///
+  /// 这些图本地文件还不存在，直接交给 [Image] 会立刻走 `errorBuilder` 显示
+  /// 「图片缺失」—— 对用户是误导：图没坏，只是在路上。所以先单独渲染成
+  /// 「正在取回图片…」，等下载完成、文件名从这里移走再换成真图。
+  final Set<String> pendingImages;
 
   @override
   Widget build(BuildContext context) {
@@ -426,12 +434,17 @@ class NoteView extends StatelessWidget {
         ? null
         : File('${attachmentsDir!.path}/$fileName');
 
+    // 正在下载的先别交给 Image：文件还不存在，会立刻渲染成「图片缺失」。
+    final fetching = fileName != null && pendingImages.contains(fileName);
+
     // 按屏幕宽度解码，别让一张 4000px 的原图整张进内存。
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final cacheWidth = (MediaQuery.sizeOf(context).width * dpr).round();
 
     final Widget child;
-    if (file == null) {
+    if (fetching) {
+      child = _imagePlaceholder(scheme, fetching: true);
+    } else if (file == null) {
       child = _imagePlaceholder(scheme, missing: true);
     } else {
       final ImageProvider provider = imageProviderBuilder != null
@@ -462,8 +475,9 @@ class NoteView extends StatelessWidget {
           ClipRRect(
             borderRadius: BorderRadius.circular(10),
             child: GestureDetector(
-              onTap:
-                  file == null ? null : () => onTapImage?.call(fileName!),
+              onTap: (file == null || fetching)
+                  ? null
+                  : () => onTapImage?.call(fileName!),
               child: child,
             ),
           ),
@@ -484,7 +498,33 @@ class NoteView extends StatelessWidget {
     );
   }
 
-  Widget _imagePlaceholder(ColorScheme scheme, {required bool missing}) {
+  Widget _imagePlaceholder(
+    ColorScheme scheme, {
+    bool missing = false,
+    bool fetching = false,
+  }) {
+    final Widget icon;
+    final String label;
+    if (fetching) {
+      // 云端的图正在路上：转个小圈，别让用户以为图坏了。
+      icon = SizedBox(
+        width: 13,
+        height: 13,
+        child: CircularProgressIndicator(
+          strokeWidth: 1.6,
+          color: scheme.onSurfaceVariant,
+        ),
+      );
+      label = '正在取回图片…';
+    } else {
+      icon = Icon(
+        missing ? Icons.broken_image_outlined : Icons.image_outlined,
+        size: 16,
+        color: scheme.onSurfaceVariant,
+      );
+      label = missing ? '图片缺失' : '加载中…';
+    }
+
     return Container(
       height: 120,
       width: double.infinity,
@@ -493,14 +533,10 @@ class NoteView extends StatelessWidget {
       child: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Icon(
-            missing ? Icons.broken_image_outlined : Icons.image_outlined,
-            size: 16,
-            color: scheme.onSurfaceVariant,
-          ),
+          icon,
           const SizedBox(width: 6),
           Text(
-            missing ? '图片缺失' : '加载中…',
+            label,
             style: TextStyle(fontSize: 11, color: scheme.onSurfaceVariant),
           ),
         ],

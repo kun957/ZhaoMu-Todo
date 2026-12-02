@@ -74,6 +74,12 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
   /// `==` 只比 path 和 scale，Image 会认为 provider 没变而不重新读盘。
   int _revision = 0;
 
+  /// 正在从云端取回的文件名。
+  ///
+  /// 传给 [NoteView] 区分「图还在路上」和「图真的没了」——两者都表现为
+  /// 本地文件不存在，但给用户看的话术必须不一样。
+  Set<String> _pendingImages = <String>{};
+
   Timer? _debounce;
 
   /// 上一次写进数据库的内容，用来判断「真的变了没有」。
@@ -108,7 +114,8 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
   /// 打开笔记时，把正文引用着、但本机还没有的图拉下来。
   ///
   /// 每张落地就 +1 版本号，让 [NoteView] 重建对应的 Image，图片逐张出现。
-  /// 失败静默：拿不到就显示占位，不该影响读文字。
+  /// 下载中的先记进 [_pendingImages]：页面据此显示「正在取回图片…」，
+  /// 而不是一上来就报「图片缺失」。失败静默：拿不到就显示占位，不该影响读文字。
   Future<void> _pullMissingImages() async {
     final AttachmentSync sync;
     try {
@@ -118,15 +125,45 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
       // 图片同步是增强功能，缺了它笔记页照常工作。
       return;
     }
+
+    final Directory dir;
     try {
-      await sync.ensureLocalAll(
+      dir = await ref.read(attachmentsDirProvider.future);
+    } catch (_) {
+      return;
+    }
+    if (!mounted) return;
+
+    final missing = <String>{};
+    for (final name in NoteAttachments.referencedFiles(_controller.text)) {
+      final file = File('${dir.path}/$name');
+      if (!await file.exists() || await file.length() == 0) missing.add(name);
+    }
+    if (!mounted) return;
+
+    setState(() => _attachmentsDir = dir);
+    if (missing.isEmpty) return;
+    setState(() => _pendingImages = missing);
+
+    try {
+      final failed = await sync.ensureLocalAll(
         _controller.text,
-        onProgress: (_) {
-          if (mounted) setState(() => _revision++);
+        onProgress: (name) {
+          if (!mounted) return;
+          setState(() {
+            _pendingImages.remove(name);
+            _revision++;
+          });
         },
       );
+      if (!mounted) return;
+      // 没取到的从「下载中」摘掉：它们改由 Image 的 errorBuilder 显示缺失，
+      // 免得永远停在「正在取回」上转圈。
+      if (failed.isNotEmpty) {
+        setState(() => _pendingImages.removeAll(failed));
+      }
     } catch (_) {
-      // 尽力而为：下次打开笔记会再试一次。
+      if (mounted) setState(() => _pendingImages.clear());
     }
   }
 
@@ -423,6 +460,7 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
                           onTapImage: _openImage,
                           imageProviderBuilder: widget.imageProviderBuilder,
                           revision: _revision,
+                          pendingImages: _pendingImages,
                         )
                       : _EmptyNote(onStartWriting: _toggleEditing),
             ),

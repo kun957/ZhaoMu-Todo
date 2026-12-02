@@ -267,12 +267,15 @@ class AttachmentSync {
   ///
   /// 每张成功就回调一次 [onProgress]，页面据此 `setState` 让图片逐张出现。
   /// 单张失败不影响其他张：一张 404 不该拖垮整页。
-  Future<void> ensureLocalAll(
+  ///
+  /// 返回**没取到**的文件名。页面靠它决定占位要从「正在取回」换成
+  /// 「图片缺失」—— 这两种状态对用户来说完全不是一回事，不能混用。
+  Future<Set<String>> ensureLocalAll(
     String markdown, {
     void Function(String fileName)? onProgress,
   }) async {
     final names = NoteAttachments.referencedFiles(markdown);
-    if (names.isEmpty) return;
+    if (names.isEmpty) return const <String>{};
 
     final dir = await _attachmentsDir();
     final missing = <String>[];
@@ -282,16 +285,22 @@ class AttachmentSync {
         missing.add(name);
       }
     }
-    if (missing.isEmpty) return;
+    if (missing.isEmpty) return const <String>{};
 
+    final failed = <String>{};
     final queue = Queue<String>.of(missing);
     Future<void> worker() async {
       while (queue.isNotEmpty) {
         final name = queue.removeFirst();
         try {
-          if (await ensureLocal(name)) onProgress?.call(name);
+          if (await ensureLocal(name)) {
+            onProgress?.call(name);
+          } else {
+            failed.add(name);
+          }
         } catch (_) {
-          // 单张失败已经在上层区分过，这里吞掉继续下一张。
+          // 单张失败已经在上层区分过，这里记下来继续下一张。
+          failed.add(name);
         }
       }
     }
@@ -299,6 +308,7 @@ class AttachmentSync {
     await Future.wait(<Future<void>>[
       for (var i = 0; i < _downloadWorkers; i++) worker(),
     ]);
+    return failed;
   }
 
   /// 文件名 → 附件 id。只认 `<uuid>.jpg`。
