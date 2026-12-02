@@ -1,6 +1,6 @@
 # 笔记图片云同步 · 设计方案与改动清单
 
-> 状态：**已实现**（0.17.0，客户端与服务端代码均已落地；等 R2 开通后部署）
+> 状态：**已上线**（0.17.0，客户端与服务端均已落地；R2 桶与 Worker 于 2026-12-02 部署）
 >
 > 目标版本：0.17.0（新增能力，不只是修 bug，按 minor 走）
 >
@@ -786,17 +786,23 @@ if (due.results.length) {
 | **`_collectOrphans` 上报云端删除** | **刻意不做**。参上一条：删一行引用是很轻的动作，用户经常反悔；不上报就不会误删，代价只是云端多留一张 |
 | **`Range` 请求 / 条件请求** | 一张图 200~400KB，全量取没有收益，反而多一条 400 系错误路径 |
 
-### 上线前还差一步
+### 上线状态（2026-12-02）
 
-R2 服务要在 Cloudflare Dashboard 里开通（当前返回 `code 10042`），然后：
+- R2 已开通，桶 `qingdan-attachments` 已创建（2026-12-02 17:11）。
+- Worker 已部署带 `[[r2_buckets]] binding = "BLOBS"` 的版本，`/blob` 路由可用。
+- 线上 D1 的 `blob_gc` / `blob_purge` 已补建：核对线上库时发现只有 13 张旧表，
+  说明之前的 schema 只在本地（`--local`）执行过。已用
+  `wrangler d1 execute qingdan-sync --remote` 补上两张表与索引。
+  这一步不做的话，注销时 `blob_purge` 登记会被 `hasTable` 判断跳过，
+  云端图片就不会被清理 —— 功能能跑，但注销不干净。
 
 ```powershell
+# 新环境部署的等价命令
 cd todo\worker
 npx wrangler r2 bucket create qingdan-attachments
+npx wrangler d1 execute qingdan-sync --remote --file=schema.sql   # 建 blob_gc / blob_purge
 npx wrangler deploy
 ```
-
-D1 的 schema 已经执行过了（`blob_gc`、`blob_purge` 已在线上库里）。
 
 ## 13. 风险登记
 
