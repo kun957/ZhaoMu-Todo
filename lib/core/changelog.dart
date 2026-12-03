@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.17.9';
+const String kAppVersion = '0.17.10';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 64;
+const int kAppBuild = 65;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,29 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.17.10',
+    date: '2026-12-03',
+    title: '删掉的待办，不会再被「一下拉」找回来',
+    summary: '之前删完马上同步，云端还留着删除前的旧版本，会把刚删掉的待办写回列表；'
+        '现在本地刚做的改动永远优先，等它推上去再说。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '修掉「删掉一条待办后立刻下拉同步，这条待办又回到列表」的问题：'
+        '同步时不再拿云端的删除前旧版本覆盖本地刚做的删除',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '回收站里彻底删除的任务，同步时也不会被云端留下的旧版本带回来',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '刚做过的修改还没推上云端时，下拉同步以本地为准；'
+        '联网后照常把这次修改传给其他设备',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.17.9',
     date: '2026-12-03',

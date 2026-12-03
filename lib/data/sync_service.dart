@@ -329,12 +329,22 @@ class SyncService {
   /// 返回真正应用的行数。规则是逐行 LWW：
   /// * 本地没有 → 插入；
   /// * 本地更旧（或从没同步过）→ 覆盖；
-  /// * 本地更新 → **跳过**，留着让 push 把它推上去。
+  /// * 本地同版本或更新 → **跳过**，留着让 push 把它推上去。
+  ///
+  /// 「同版本也跳过」是刻意的，也是这段代码最容易被改坏的一处：
+  /// 本地一次性改动（软删除、勾选完成、改标题）只写业务表，**不动
+  /// `sync_revisions.rev`** —— rev 只在推送成功那一刻才生成并写回。所以
+  /// 「删了一条待办、还没推上去」时，本地 rev 仍是上一次推送的那一枚，
+  /// 和云端一模一样。若把相等当成「云端不旧」而覆盖，就会用删除前的
+  /// 旧内容把删除抹掉，用户看到的就是「删掉的待办，一下拉同步又回来了」。
   ///
   /// 墓碑特殊处理：本地压根没有这一行、云端又只带了 id 时，不建一条
   /// 「(无标题)」的空壳任务 —— 那会凭空冒出一条删掉的待办。
+  /// 反过来，本地已彻底删除（物理删除，墓碑还在队列里等推送）时，云端
+  /// 历史变更里依然留着它的旧版本，也不能插回来，否则已删的任务会复活。
   Future<int> _applyRemote(List<RemoteChange> changes) async {
     var applied = 0;
+    final pending = await _pendingKeys();
     await _db.transaction(() async {
       for (final change in changes) {
         Hlc.instance.observe(change.rev);
@@ -344,7 +354,14 @@ class SyncService {
               .getSingleOrNull();
           if (local != null) {
             final localRev = await _revOf('task', change.id);
-            if (Hlc.isNewer(localRev, change.rev)) continue;
+            // 空串表示这一行从没推过，云端的版本优先。
+            if (localRev.isNotEmpty &&
+                Hlc.compare(localRev, change.rev) >= 0) {
+              continue;
+            }
+          } else if (pending.contains('task:${change.id}')) {
+            // 本地已物理删除，墓碑还在队列里等推送，别让它复活。
+            continue;
           }
 
           if (change.deleted) {
@@ -390,7 +407,14 @@ class SyncService {
               .getSingleOrNull();
           if (local != null) {
             final localRev = await _revOf('focus', change.id);
-            if (Hlc.isNewer(localRev, change.rev)) continue;
+            // 同任务分支：同版本也要跳过，否则本地刚删掉的那条专注记录
+            // 会被云端的旧版本写回来。
+            if (localRev.isNotEmpty &&
+                Hlc.compare(localRev, change.rev) >= 0) {
+              continue;
+            }
+          } else if (pending.contains('focus:${change.id}')) {
+            continue;
           }
 
           if (change.deleted) {
@@ -426,9 +450,21 @@ class SyncService {
     return applied;
   }
 
-  /// 被服务端版本覆盖：直接把云端那一份写进来。
+  /// 服务端回了冲突：按同一套规则合并云端那份。
+  ///
+  /// 云端 rev 更新就覆盖本地；同版本则跳过（本地那份还没推上去，
+  /// 下一轮 push 会带着新 rev 再试一次）。
   Future<void> _applyConflict(RemoteChange conflict) async {
     await _applyRemote(<RemoteChange>[conflict]);
+  }
+
+  /// 本地还有待推送改动的行，键是 `kind:rowId`。
+  ///
+  /// 用来区分「云端在更新本地已有行」和「本地已经删了、只是墓碑还没推上去」：
+  /// 后者若照云端插回来，用户彻底删掉的任务会凭空复活。
+  Future<Set<String>> _pendingKeys() async {
+    final rows = await _db.select(_db.syncQueue).get();
+    return <String>{for (final row in rows) '${row.kind}:${row.rowId}'};
   }
 
   Future<void> _dequeue(String kind, String id) async {
