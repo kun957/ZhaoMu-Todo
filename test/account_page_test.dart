@@ -1,8 +1,9 @@
 // 账号页的回归测试。
 //
 // 注册流程约定：点「发送验证码」只往邮箱发码，不创建账号、不碰同步空间；
-// 真正的建号在点「注册并开通空间」时一次完成，服务端核过验证码才建号，
-// 并把邮箱一起绑上。这里用一个假服务端钉住这个顺序。
+// 真正的建号在点「注册」时一次完成，服务端核过验证码才建号，并把邮箱
+// 一起绑上。注册不需要邀请码，也不送任何云同步时长。这里用一个假服务端
+// 钉住这个顺序。
 //
 // 恢复码已经下架：忘记密码只有「邮箱验证码」这一条路，绑定账号也必须
 // 留一个能收信的邮箱。
@@ -137,9 +138,9 @@ void main() {
     );
     await tester.enterText(codeField, '123456');
 
-    await tester.ensureVisible(find.text('注册并开通空间'));
+    await tester.ensureVisible(find.text('注册'));
     await tester.pump(const Duration(milliseconds: 100));
-    await tester.tap(find.text('注册并开通空间'));
+    await tester.tap(find.text('注册'));
     for (var i = 0; i < 40; i++) {
       await tester.pump(const Duration(milliseconds: 50));
       if (find.text('注册账号').evaluate().isEmpty) break;
@@ -183,9 +184,9 @@ void main() {
     await tester.enterText(fields.at(2), 'password123');
     await tester.enterText(fields.at(3), 'carol@example.com');
 
-    await tester.ensureVisible(find.text('注册并开通空间'));
+    await tester.ensureVisible(find.text('注册'));
     await tester.pumpAndSettle();
-    await tester.tap(find.text('注册并开通空间'));
+    await tester.tap(find.text('注册'));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 200));
 

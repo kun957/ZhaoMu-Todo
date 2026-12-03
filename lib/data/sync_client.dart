@@ -141,6 +141,13 @@ class SyncSubscription {
   /// 彻底过期。
   bool get isExpired => state == 'expired';
 
+  /// 永久授权：服务端把到期时间写成 2100 年（`PERMANENT_UNTIL`）。
+  ///
+  /// 用剩余天数判断而不是直接比年份：服务端和本地时钟有偏差也没关系。
+  /// 阈值取 5000 天 —— 比兑换码允许的最长档（3650 天）大，又远小于
+  /// 永久对应的两万六千多天，两边都不会误判。
+  bool get isPermanent => daysLeft > 5000;
+
   /// 快到期了（≤7 天），界面上用醒目颜色提醒续费。
   bool get expiringSoon => isActive && daysLeft <= 7;
 
@@ -530,21 +537,16 @@ class SyncClient {
 
   /// 新建一个空间，拿回同步码。
   ///
-  /// 这是不需要现有同步码的接口，所以 [inviteCode] 是给自建服务端留的口子：
-  /// 服务端开启邀请制后，没带有效的一次性邀请码就会被拒。
-  Future<CreatedSpace> createSpace({
-    String name = '',
-    String inviteCode = '',
-  }) async {
-    final headers = <String, String>{
-      'Content-Type': 'application/json; charset=utf-8',
-      'Accept': 'application/json',
-      if (inviteCode.trim().isNotEmpty) 'x-invite-code': inviteCode.trim(),
-    };
+  /// 这是不需要账号的老接口，新版 App 不再调用（注册走 [register]）。
+  /// 服务端可能已经用 `REGISTRATION_OPEN=0` 把它关掉，届时会返回 403。
+  Future<CreatedSpace> createSpace({String name = ''}) async {
     final data = await _send(
       () => _client.post(
         _uri('/space/create'),
-        headers: headers,
+        headers: const <String, String>{
+          'Content-Type': 'application/json; charset=utf-8',
+          'Accept': 'application/json',
+        },
         body: utf8.encode(jsonEncode(<String, String>{'name': name})),
       ),
     );
@@ -620,7 +622,8 @@ class SyncClient {
 
   /// 注册新账号。服务端会把「建空间 + 建账号 + 发第一枚 token」一次做完。
   ///
-  /// [inviteCode] 只在服务端配了 `INVITE_CODE` 时才需要。
+  /// 注册**不需要邀请码，也不送任何天数**：新账号默认未开通，之后用兑换码
+  /// 或付费订单才会写入订阅。注册只要求邮箱验证码。
   ///
   /// [email] / [emailCode] 是注册前通过 [sendSignupCode] 发到邮箱的验证码：
   /// 服务端核过才建号，并把邮箱一起绑上；核不过就什么都不留。绑上的邮箱
@@ -630,17 +633,15 @@ class SyncClient {
     required String password,
     required String deviceId,
     required String deviceName,
-    String inviteCode = '',
     String email = '',
     String emailCode = '',
   }) async {
     final data = await _send(
       () => _client.post(
         _uri('/account/register'),
-        headers: <String, String>{
+        headers: const <String, String>{
           'Content-Type': 'application/json; charset=utf-8',
           'Accept': 'application/json',
-          if (inviteCode.trim().isNotEmpty) 'x-invite-code': inviteCode.trim(),
         },
         body: utf8.encode(jsonEncode(<String, String>{
           'username': username,

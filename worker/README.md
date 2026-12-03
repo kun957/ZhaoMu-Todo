@@ -78,11 +78,13 @@ npm run db:migrate
 ```bash
 npm run db:migrate         # 0002：accounts / tokens / login_attempts
 npm run db:migrate:email   # 0003：accounts.email + email_codes
-npm run db:migrate:invite  # 0004：invite_codes（一次性邀请码）
+npm run db:migrate:invite  # 0004：invite_codes（历史，邀请码已下线，新库可不跑）
 npm run db:migrate:signup  # 0005：signup_codes（注册前发邮箱验证码）
 npm run db:migrate:subs    # 0006：subscriptions + redeem_codes（专业版订阅）
 npm run db:migrate:orders  # 0007：orders（扫码付费订单）
 npm run db:migrate:email-unique  # 0008：一个邮箱只归一个账号（部分唯一索引）
+npm run db:migrate:gift    # 0009：redeem_codes.permanent（永久兑换码）
+npm run db:drop-invite     # 0010：删除 invite_codes（邀请码已下线）
 ```
 
 `0008` 建索引前**必须先查重**，有重复时语句会失败（这是刻意的），
@@ -90,15 +92,16 @@ npm run db:migrate:email-unique  # 0008：一个邮箱只归一个账号（部�
 AND email != '' AND email_verified = 1 GROUP BY email HAVING COUNT(*) > 1`
 人工确认留哪个账号，再执行迁移。详见迁移文件头部注释。
 
-`0002` 建账号体系，`0003` 加邮箱联动，`0004` 加一次性邀请码，`0005`
-加注册验证码表，`0006` 加专业版订阅和兑换码（**会给所有存量空间补 90 天**，
-避免上线当天全员断供）。旧数据（`spaces` / `records` / `changes` / `devices` /
-`pair_codes`）不动，老同步码**继续有效** —— 老设备升级后可以在 App 里
-「绑定账号」转正。
+`0002` 建账号体系，`0003` 加邮箱联动，`0004` 加一次性邀请码（**已删除**：
+`0010` 直接 DROP 掉这张表，代码里也没有任何引用），`0005` 加注册验证码表，
+`0006` 加专业版订阅和兑换码（**会给所有存量空间补 90 天**，避免上线当天全员
+断供），`0009` 给兑换码加「永久」标记。旧数据（`spaces` / `records` /
+`changes` / `devices` / `pair_codes`）不动，老同步码**继续有效** —— 老设备
+升级后可以在 App 里「绑定账号」转正。
 
 本地调试用 `--local` 版本：`npm run db:init:local` / `npm run db:migrate:local`
-/ `npm run db:migrate:email:local` / `npm run db:migrate:invite:local` /
-`npm run db:migrate:signup:local`。
+/ `npm run db:migrate:email:local` / `npm run db:migrate:signup:local` /
+`npm run db:migrate:gift:local`。
 
 ## 四、可选的环境变量
 
@@ -106,8 +109,9 @@ AND email != '' AND email_verified = 1 GROUP BY email HAVING COUNT(*) > 1`
 
 ```toml
 [vars]
-# 注册总开关：设 "0" 关闭公开注册。关闭后不是完全拒客 —— 只有持一次性
-# 邀请码的人能创建同步空间，一个码只能用一次。已有账号的设备照常登录、同步。
+# 老接口 /space/create 的开关（默认开）。设 "0" 时这个不需要账号的接口
+# 直接 403，避免被刷额度。**它不再影响 /account/register**：邀请码已下线，
+# 注册只靠邮箱验证码和每日上限。
 REGISTRATION_OPEN = "0"
 
 # 每天最多创建多少个账号，默认 20。一次性码已经控制总量，这个只是兜底。
@@ -119,51 +123,49 @@ PASSWORD_ITERATIONS = "100000"
 # 发件人。必须和 Resend 里验证过的域名一致。
 MAIL_FROM = "朝暮Todo <noreply@sync.example.com>"
 
-# 订阅拦截总开关。不配 = 不拦截（新装的时候先用这个）。
-# 设 "1" 之后，专业版过期（含 7 天宽限期）的空间不能再 /sync/push。
-# 上线顺序必须是「先部署（关）、观察一两天、再打开」，否则存量用户会
-# 在部署那一刻集体同步失败。
-SUBSCRIPTION_ENFORCE = "0"
+# 订阅拦截：1 = 未开通 / 已到期的账号只能拉、不能推（也不能上传图片）。
+# 新账号注册不送天数，所以官方部署这里必须是 1，否则注册完照样能同步。
+# 自建部署建议保持 "0"（不拦），否则新注册的人会直接用不了同步。
+SUBSCRIPTION_ENFORCE = "1"
 ```
 
-### 只给指定的人开空间（一次性邀请码）
+### 给朋友发兑换码（免费时长）
 
-`REGISTRATION_OPEN=0` 之后，注册必须带邀请码，而且**一个码只能建一份同步
-空间**，用掉立刻作废。要加谁就生成一个：
+邀请码已经整体下线：注册只要邮箱验证码，不再需要任何码。想让朋友免费
+用一段时间（或者永久），给他发一个**朋友兑换码**：
 
 ```powershell
 cd todo/worker
-powershell -ExecutionPolicy Bypass -File new-invite.ps1 -Note "给老王"
+powershell -ExecutionPolicy Bypass -File new-gift.ps1 -Days 30 -Note "给老王"
+powershell -ExecutionPolicy Bypass -File new-gift.ps1 -Permanent -Note "给家人"
 ```
 
 它会生成一串形如 `FUA2-VT4R-SFU2-FQFR-6A5Z-828A` 的码（只在终端显示这一次），
-并自动把哈希写进 D1 的 `invite_codes` 表。把码发给对方，让对方在 App 注册页
-的「邀请码（可选）」框里填入即可。要加第二个人，再跑一次脚本。
+并自动把哈希写进 D1 的 `redeem_codes` 表。对方在 App 的
+「设置 → 云同步 → 兑换码」里输入即可，注册前后都能兑。
+
+- 一个码只能用一次；要给同一个人续两次，就生成两个码。
+- `-Permanent` 把到期写成 2100-01-01，App 显示「专业版 · 永久」；
+  已经是永久的账号再兑别的码不会被改小，也不叠加。
+- 到期时间从 `max(现在, 当前到期)` 起算，还没到期就续会往后顺延。
 
 管理命令：
 
 ```bash
-# 还剩几个没发出去的码
+# 还有多少码没被兑换
 npx wrangler d1 execute qingdan-sync --remote \
-  --command "SELECT COUNT(*) FROM invite_codes WHERE used_at IS NULL"
+  --command "SELECT COUNT(*) FROM redeem_codes WHERE used_at IS NULL"
 
-# 哪个码被谁用掉了、建了哪个空间
+# 谁兑换了什么
 npx wrangler d1 execute qingdan-sync --remote \
-  --command "SELECT note, used_at, used_space_id FROM invite_codes"
-
-# 作废一个还没用掉的码（按备注删）
-npx wrangler d1 execute qingdan-sync --remote \
-  --command "DELETE FROM invite_codes WHERE note = '给老王' AND used_at IS NULL"
+  --command "SELECT note, days, permanent, used_at, used_space_id FROM redeem_codes"
 ```
 
-服务端只存邀请码的 SHA-256，**脚本跑完就看不到明文了**；没记下来只能重新生成。
-
-想恢复公开注册（不建议）：把 `REGISTRATION_OPEN` 改成 `"1"`，就不需要邀请码了。
-两种模式不会同时生效 —— 总开关开着时，带不带码都能注册。
+服务端只存兑换码的 SHA-256，**脚本跑完就看不到明文了**；没记下来只能重新生成。
 
 ### 再挡一层脚本
 
-注册关掉之后，公开接口只剩登录、找回密码、扫码配对。如果 Cloudflare
+注册开放之后，公开接口有登录、注册、找回密码、扫码配对。如果 Cloudflare
 账号支持 Rate limiting，可以在面板 → Security → WAF 加一条：
 
 - 路径匹配 `starts_with(http.request.uri.path, "/account/")`
@@ -295,25 +297,27 @@ curl -H "Authorization: Bearer <token>" https://sync.example.com/sync/status
 | 过期 0–7 天 | `grace` | ✅ | ❌ |
 | 过期 7 天以上 | `expired` | ✅ | ❌ |
 
-- **新账号送 14 天**（`TRIAL_DAYS`，在 `src/index.ts` 顶部）
+- **注册不送任何天数**：新账号默认 `expired`，本机功能照常，云同步要等
+  兑换码或付费订单写入订阅
 - **拉取永远不拦**：到期后用户仍然能把数据全部导出去，这是不被骂的底线
 - 推送被拒时返回 **402**，body 里有 `expiresAt` 和一句给用户看的人话
 - 迁移脚本会给**所有存量空间补 90 天**（`source = 'grandfather'`），
   不做这一步的话，打开拦截的那一刻就是全员断供
 
-生成兑换码（一个码只能用一次，用掉即作废）：
+生成朋友兑换码（一个码只能用一次，用掉即作废）：
 
 ```powershell
 cd todo/worker
-powershell -ExecutionPolicy Bypass -File new-redeem.ps1 -Days 30 -Note "给老王"
-powershell -ExecutionPolicy Bypass -File new-redeem.ps1 -Days 365 -Note "年付"
+powershell -ExecutionPolicy Bypass -File new-gift.ps1 -Days 30 -Note "给老王"
+powershell -ExecutionPolicy Bypass -File new-gift.ps1 -Days 365 -Note "年付"
+powershell -ExecutionPolicy Bypass -File new-gift.ps1 -Permanent -Note "给家人"
 ```
 
 服务端只存 SHA-256，**脚本跑完就看不到明文了**。用户在 App 的
-「设置 → 云同步 → 续费 / 兑换码」里输入，剩余天数往后顺延（还没到期就续
-不会吞掉剩下的天数）。
+「设置 → 云同步」里输入，剩余天数往后顺延（还没到期就续不会吞掉剩下的天数）。
+永久码写成 2100-01-01，App 显示「专业版 · 永久」；已永久的账号再兑不叠加。
 
-上线顺序（重要，别跳步）：
+上线顺序（从零部署时按这个来；官方实例已经走完这几步，现在是开着的）：
 
 1. `npm run db:migrate:subs`
 2. `npx wrangler deploy` —— 这一版**先别配** `SUBSCRIPTION_ENFORCE`
@@ -322,6 +326,10 @@ powershell -ExecutionPolicy Bypass -File new-redeem.ps1 -Days 365 -Note "年付"
 
 上线顺序不照做的话，最坏情况是存量用户集体断供：先跑迁移（里面有 90 天
 补丁），部署时先别开 `SUBSCRIPTION_ENFORCE`，观察一两天再打开。
+
+**2026-12-03 起官方实例的现状**：注册不送天数 + `SUBSCRIPTION_ENFORCE=1`，
+新注册账号只能本地用，push 和图片上传返回 402（文案是「账号还没开通云同步」），
+pull 和图片下载仍然放行。
 
 ### 扫码付费（可选，自己搭的人可以整段忽略）
 
@@ -342,9 +350,9 @@ App 里「设置 → 云同步 → 开通 / 续费」就是这个流程；用户
 # 收款码图片地址（https）。App 购买页直接显示它，换码不用发新版 App。
 PAY_QR_URL = "https://你的图床/pay-qr.png"
 
-# 价格（分）。默认月付 800 = ¥8，年付 6800 = ¥68。
-PRICE_MONTH_CENTS = "800"
-PRICE_YEAR_CENTS = "6800"
+# 价格（分）。默认月付 500 = ¥5，年付 5000 = ¥50。
+PRICE_MONTH_CENTS = "500"
+PRICE_YEAR_CENTS = "5000"
 ```
 
 管理密钥必须用 secret 存（**不配的话核销接口直接 503**，不会变成人人可核销）：
@@ -376,13 +384,31 @@ powershell -ExecutionPolicy Bypass -File confirm-order.ps1 -Order AB12CD
 | POST | `/billing/order` | 下单（同一空间只保留一张未支付的单） |
 | GET | `/billing/order/:id` | 查订单状态（App 轮询用） |
 | POST | `/billing/order/:id/submit` | 用户点「我已付款」 |
-| GET | `/billing/orders` | 待核销列表（需 `x-admin-token`） |
+| GET | `/billing/orders` | 订单列表（需 `x-admin-token`）。可带 `hours=` 和 `status=open/pending/submitted/paid/all` |
 | POST | `/billing/confirm` | 核销并开通（需 `x-admin-token`） |
+| GET | `/billing/accounts` | 按用户名 / 邮箱 / 空间 id 查账号和订阅（需 `x-admin-token`） |
+| POST | `/billing/grant` | 手动加天数 / 设永久，`source = manual`（需 `x-admin-token`） |
+| POST | `/billing/gift` | 生成兑换码并写库，明文只在响应里出现一次（需 `x-admin-token`） |
+| GET | `/billing/overview` | 待核销数、今日收入、近 30 天收入、有效订阅数（需 `x-admin-token`） |
 | POST | `/billing/notify` | 第三方平台回调，**现在是 501 占位** |
+
+> 所有 JSON 响应都带 `access-control-allow-origin: *`，`OPTIONS` 的允许头里
+> 包含 `x-admin-token`。这是给浏览器里的 `admin.html` 用的：App 是原生请求
+> 本来就不看 CORS，没有这个头时网页会调不通。
 
 > 以后要接第三方聚合支付：在 `/billing/notify` 里补验签、把平台订单号写进
 > `orders.external_id`（唯一索引挡住重复回调），然后复用 `confirm` 那套
 > 「条件更新 + 加天数」。订单模型和 App 界面都不用动。
+
+### 管理入口
+
+日常的核销 / 加天数 / 发兑换码，用根目录的 `sync-admin/` 本地面板
+（双击 `启动云同步管理.cmd`）：它直接读写 D1，不经过 Worker，也不用部署，
+每一下都有二次确认。
+
+下面这几个 `/billing/*` 管理接口是给「以后想远程或手机上管理」准备的，
+目前没有页面在用；`confirm-order.ps1` / `new-gift.ps1` 也仍然可用 ——
+面板打不开时，命令还是最可靠的兜底。
 
 ### 注销账号（删除同步空间）
 
@@ -400,9 +426,8 @@ curl -X POST https://sync.example.com/account/delete \
   别的空间一行都不动。
 - **删什么**：`spaces`、`accounts`、`tokens`、`records`、`changes`、`devices`、
   `pair_codes`、这个账号的 `email_codes`；`login_attempts` 只清这个用户名自己的
-  失败计数（`ip:*` 是多人共用的，不动）。
-- **邀请码不返还**：只清 `used_space_id`，`used_at` 保留 —— 码已经用掉了，
-  不该因为注销又变回可用。
+  失败计数（`ip:*` 是多人共用的，不动）。已经兑换掉的兑换码保留记录（`used_at`），
+  不会因为注销又变回可用。
 - **不可恢复**：没有回收站。跑之前确认 D1 有备份（`npx wrangler d1 export`）。
 - 注销后用户名立刻释放，可以重新注册同名账号；其他设备上的 token 同时失效，
   会提示同步码不正确，需要重新登录。

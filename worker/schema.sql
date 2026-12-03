@@ -157,20 +157,6 @@ CREATE TABLE IF NOT EXISTS tokens (
 CREATE INDEX IF NOT EXISTS idx_tokens_space_device ON tokens (space_id, device_id);
 CREATE INDEX IF NOT EXISTS idx_tokens_hash ON tokens (token_hash);
 
--- 一次性邀请码：想限制别人注册时，生成一个码发过去，用掉即作废。
---
--- 只存 SHA-256，不存明文：数据库泄漏也拿不到还能用的码。
--- `used_at` 非空 = 已经用掉；`used_space_id` 记下它建出了哪个空间，方便追溯。
-CREATE TABLE IF NOT EXISTS invite_codes (
-  code_hash     TEXT PRIMARY KEY,
-  note          TEXT,
-  created_at    INTEGER NOT NULL,
-  used_at       INTEGER,
-  used_space_id TEXT
-);
-
-CREATE INDEX IF NOT EXISTS idx_invite_codes_used ON invite_codes (used_at);
-
 -- 登录失败计数：用户名和 IP 各记一份，防止公开注册后被撞库。
 -- 放 D1 而不是内存，是因为 Workers 实例之间不共享内存。
 CREATE TABLE IF NOT EXISTS login_attempts (
@@ -234,9 +220,13 @@ CREATE TABLE IF NOT EXISTS subscriptions (
 );
 
 -- 兑换码：只存 SHA-256，明文只在生成时显示一次。
+--
+-- 朋友码由管理员生成后发给对方，一个码只能用一次。
+-- `permanent = 1` 表示永久（days 会被忽略），到期时间写成 2100-01-01。
 CREATE TABLE IF NOT EXISTS redeem_codes (
   code_hash     TEXT PRIMARY KEY,
   days          INTEGER NOT NULL,
+  permanent     INTEGER NOT NULL DEFAULT 0,
   note          TEXT,
   created_at    INTEGER NOT NULL,
   used_at       INTEGER,

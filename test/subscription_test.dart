@@ -94,6 +94,13 @@ void main() {
       expect(expired.isExpired, isTrue);
       expect(expired.canPush, isFalse);
     });
+
+    test('永久授权靠剩余天数识别，不会被当成普通订阅显示', () {
+      // 服务端把永久写成 2100 年，剩余天数是万级的。
+      expect(_sub(daysLeft: 27000).isPermanent, isTrue);
+      expect(_sub(daysLeft: 365).isPermanent, isFalse);
+      expect(_sub(daysLeft: 30).isPermanent, isFalse);
+    });
   });
 
   group('SyncConfig.cachedDaysLeft', () {

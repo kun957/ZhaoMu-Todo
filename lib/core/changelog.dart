@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.17.5';
+const String kAppVersion = '0.17.8';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 59;
+const int kAppBuild = 63;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,75 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.17.8',
+    date: '2026-12-03',
+    title: '注册不再要邀请码，开通状态一眼看清',
+    summary: '注册只用邮箱验证码；新账号默认没开通云同步，但本机待办照常能用。'
+        '朋友给的兑换码可以是 7 天、30 天，也可以是永久。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '注册不再需要邀请码：填邮箱、收验证码就能建账号',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '新账号默认没有云同步时长，但记待办、专注、统计都不受影响；'
+        '设置页和云同步页会写清「账号未开通」，不再误报成败',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '兑换码支持永久：兑换后账号卡显示「专业版 · 永久」',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '开通入口按状态换文案：没开通过叫「开通专业版」，到期后叫「续费」，'
+        '永久账号会提示不用再兑',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '未开通的账号点同步时直接写「账号未开通」，不再报成同步失败',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.17.7',
+    date: '2026-12-03',
+    title: '设置页只留能改的项',
+    summary: '桌面端那两条只能看、不能改的说明删掉了，快捷键提示改放到托盘菜单里。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '设置页桌面端只剩「开机自启」这一个开关，'
+        '「全局快捷键」和「关闭窗口」两条纯说明已经去掉',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '想不起快捷键时，右键点托盘图标，「打开朝暮Todo」后面就写着 Ctrl+Shift+Space',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.17.6',
+    date: '2026-12-03',
+    title: '设置页重新分了组：账号在前，系统集成靠后',
+    summary: '把和「这台设备怎么跑」有关的东西往下挪，第一屏只留账号、外观和日常开关。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '设置页自上而下改成：账号、外观和每日提醒、数据备份、系统集成、关于',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '「系统日历」「开机自启」「全局快捷键」「关闭窗口」挪到数据之后、关于之前，'
+        '平时不用调的东西不用再占着前两屏',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '「关闭窗口」的图标原来是一条横线，看着像列表符号，换成了向下的箭头',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.17.5',
     date: '2026-12-03',

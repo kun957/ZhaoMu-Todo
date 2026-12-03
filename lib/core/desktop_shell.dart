@@ -72,7 +72,9 @@ class DesktopShell with TrayListener, WindowListener {
     await trayManager.setContextMenu(
       Menu(
         items: [
-          MenuItem(key: 'show', label: '打开朝暮Todo'),
+          // 快捷键只在托盘菜单里提示一次：设置页那两行静态说明已经删掉，
+          // 放这里既不占设置页空间，又能在用户找「怎么快速呼出」时看到。
+          MenuItem(key: 'show', label: '打开朝暮Todo（Ctrl+Shift+Space）'),
           MenuItem(key: 'hide', label: '隐藏到托盘'),
           MenuItem.separator(),
           MenuItem(key: 'exit', label: '退出'),

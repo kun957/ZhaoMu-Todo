@@ -18,11 +18,11 @@ export interface Env {
    */
   BLOBS: R2Bucket;
   /**
-   * 注册总开关。设成 "0" / "false" 时关闭公开注册：只有持有效的一次性
-   * 邀请码才能创建同步空间，一个码只能用一次。
+   * 老接口 `/space/create` 的开关。设成 "0" / "false" 时这个接口直接
+   * 403（它不需要账号，谁都能建空间，留着容易刷额度）。
    *
-   * 不配置 = 公开注册。自己用的时候建议设 "0"，用 `new-invite.ps1`
-   * 生成码，发给要加的人。
+   * **不再影响 `/account/register`**：邀请码已经整体下线，注册只靠
+   * 邮箱验证码 + 每日上限。迁移到账号体系之后的客户端都走注册接口。
    */
   REGISTRATION_OPEN?: string;
   /**
@@ -69,9 +69,9 @@ export interface Env {
    * 不配时购买页只显示订单号和金额，让用户手动转账。
    */
   PAY_QR_URL?: string;
-  /** 月付金额（分）。默认 800 = ¥8。 */
+  /** 月付金额（分）。默认 500 = ¥5。 */
   PRICE_MONTH_CENTS?: string;
-  /** 年付金额（分）。默认 6800 = ¥68。 */
+  /** 年付金额（分）。默认 5000 = ¥50。 */
   PRICE_YEAR_CENTS?: string;
 }
 
@@ -108,8 +108,14 @@ const KEEP_MIN_CHANGES = 500;
 /** 单张图片字节上限。客户端也做同样校验，两边都挡。 */
 const MAX_IMAGE_BYTES = 8 * 1024 * 1024;
 
-/** 新账号的试用天数。改这里就够，不用动 SQL。 */
-const TRIAL_DAYS = 14;
+/**
+ * 「永久」订阅的到期时间：2100-01-01 00:00:00 UTC。
+ *
+ * 刻意不用 0（`expires_at = 0` 在 readSubscription 里表示「从未开通」），
+ * 也不用 9999 年 —— 2100 足够用，还能让客户端所有 `DateTime` 运算留在
+ * 安全区间里。客户端把 `daysLeft > 36500` 显示成「永久」。
+ */
+const PERMANENT_UNTIL = Date.UTC(2100, 0, 1);
 
 /**
  * 到期后的宽限天数：这段时间只能拉、不能推。
@@ -150,12 +156,21 @@ function blobKey(spaceId: string, id: string): string {
   return `s/${spaceId}/${id}.jpg`;
 }
 
+/**
+ * JSON 响应。
+ *
+ * 统一带 `access-control-allow-origin: *`：App 是原生请求本来不看 CORS，
+ * 但 `admin.html` 管理页是在浏览器里跨域调 `/billing/*` 的，浏览器会拦
+ * 没有这个头的响应。鉴权靠 header 里的 token / x-admin-token，不用 cookie，
+ * 所以放宽 `*` 不会让别的网站借到用户身份。
+ */
 const json = (data: unknown, status = 200): Response =>
   new Response(JSON.stringify(data), {
     status,
     headers: {
       'content-type': 'application/json; charset=utf-8',
       'cache-control': 'no-store',
+      'access-control-allow-origin': '*',
     },
   });
 
@@ -227,11 +242,43 @@ function subscriptionEnforced(env: Env): boolean {
 }
 
 /**
- * 读一个空间的订阅。
+ * 由 `plan + expires_at` 推出订阅视图（纯函数，不查库）。
  *
  *   now <= expires_at          → active（正常读写）
  *   now <= expires_at + 7 天   → grace（能拉不能推）
  *   再往后                      → expired（只能拉）
+ *
+ * 管理端查账号时也走这里，保证和 App 看到的「剩余 N 天」是同一个口径。
+ */
+function describeSubscription(plan: string, expiresAt: number): Subscription {
+  const now = Date.now();
+  const graceUntil = expiresAt + GRACE_DAYS * DAY_MS;
+
+  let state: SubscriptionState;
+  if (now <= expiresAt) state = 'active';
+  else if (now <= graceUntil) state = 'grace';
+  else state = 'expired';
+
+  // 向上取整：还剩 1 小时显示「剩余 1 天」，显示 0 天会让人以为已经过期。
+  const anchor = state === 'grace' ? graceUntil : expiresAt;
+  const daysLeft = state === 'expired'
+    ? 0
+    : Math.max(1, Math.ceil((anchor - now) / DAY_MS));
+
+  return {
+    plan,
+    state,
+    expiresAt,
+    daysLeft,
+    // 只有有效期内的空间能推。宽限期（grace）也是「只能拉」——
+    // 写成 `state !== 'expired'` 会把宽限期一起放行，那不仅多送 7 天写入，
+    // 还和界面上「已到期，续费后才能继续上传」的文案自相矛盾。
+    canPush: state === 'active',
+  };
+}
+
+/**
+ * 读一个空间的订阅。
  *
  * 没有订阅行、或 `expires_at = 0` 的一律按 expired 处理。存量空间由
  * 迁移脚本补过 90 天，走到这里还没有行的，说明是手工建的 space，
@@ -266,31 +313,7 @@ async function readSubscription(
     };
   }
 
-  const now = Date.now();
-  const expiresAt = row.expires_at;
-  const graceUntil = expiresAt + GRACE_DAYS * DAY_MS;
-
-  let state: SubscriptionState;
-  if (now <= expiresAt) state = 'active';
-  else if (now <= graceUntil) state = 'grace';
-  else state = 'expired';
-
-  // 向上取整：还剩 1 小时显示「剩余 1 天」，显示 0 天会让人以为已经过期。
-  const anchor = state === 'grace' ? graceUntil : expiresAt;
-  const daysLeft = state === 'expired'
-    ? 0
-    : Math.max(1, Math.ceil((anchor - now) / DAY_MS));
-
-  return {
-    plan: row.plan,
-    state,
-    expiresAt,
-    daysLeft,
-    // 只有有效期内的空间能推。宽限期（grace）也是「只能拉」——
-    // 写成 `state !== 'expired'` 会把宽限期一起放行，那不仅多送 7 天写入，
-    // 还和界面上「已到期，续费后才能继续上传」的文案自相矛盾。
-    canPush: state === 'active',
-  };
+  return describeSubscription(row.plan, row.expires_at);
 }
 
 /**
@@ -298,6 +321,9 @@ async function readSubscription(
  *
  * 续期从 `max(now, 当前到期)` 起算：还没到期就续费的话，剩余天数
  * 不会被吞掉，是往后顺延。
+ *
+ * `permanent = true` 直接写成 [PERMANENT_UNTIL]；已经是永久的空间再
+ * 兑换别的码不会被改小，也不叠加。
  */
 async function grantSubscription(
   env: Env,
@@ -305,6 +331,7 @@ async function grantSubscription(
   days: number,
   source: string,
   externalId: string | null = null,
+  permanent = false,
 ): Promise<number> {
   const current = await env.DB.prepare(
     'SELECT expires_at FROM subscriptions WHERE space_id = ?',
@@ -313,8 +340,13 @@ async function grantSubscription(
     .first<{ expires_at: number }>();
 
   const now = Date.now();
-  const base = Math.max(now, current?.expires_at ?? 0);
-  const expiresAt = base + days * DAY_MS;
+  const existing = current?.expires_at ?? 0;
+  // 已经是永久（或更远）就别动：再兑换没有意义，还会把到期日写回去。
+  if (existing >= PERMANENT_UNTIL) return existing;
+
+  const expiresAt = permanent
+    ? PERMANENT_UNTIL
+    : Math.max(now, existing) + days * DAY_MS;
 
   await env.DB.prepare(
     `INSERT INTO subscriptions (space_id, plan, expires_at, source, external_id, created_at, updated_at)
@@ -801,6 +833,38 @@ async function handlePull(url: URL, env: Env, spaceId: string): Promise<Response
   });
 }
 
+/**
+ * 写入类接口的统一订阅闸门：返回 null 表示放行，返回 Response 就是 402。
+ *
+ * 只拦「写」：push 和图片上传。**pull 和图片下载永远不走这里** ——
+ * 到期后用户仍然能把数据全部导出去，这是不被绑架的底线。
+ * 只在 `SUBSCRIPTION_ENFORCE` 打开时生效。
+ */
+async function guardWriteSubscription(
+  env: Env,
+  spaceId: string,
+): Promise<Response | null> {
+  if (!subscriptionEnforced(env)) return null;
+  const sub = await readSubscription(env, spaceId);
+  if (sub && sub.canPush) return null;
+
+  // 从来没开通过（expires_at = 0）和「到期了」是两种处境，文案不能共用：
+  // 新注册的人看到「已到期」会以为账号坏了。
+  const neverOpened = sub !== null && sub.expiresAt === 0;
+  return json(
+    {
+      error: 'subscription_required',
+      message: neverOpened
+        ? '账号还没开通云同步，开通后就能同步'
+        : sub?.state === 'grace'
+          ? '专业版已到期，续费后才能继续上传'
+          : '专业版已到期，数据仍可下载',
+      expiresAt: sub?.expiresAt ?? 0,
+    },
+    402,
+  );
+}
+
 /** POST /sync/push */
 async function handlePush(req: Request, env: Env, spaceId: string): Promise<Response> {
   let body: PushBody;
@@ -816,23 +880,8 @@ async function handlePush(req: Request, env: Env, spaceId: string): Promise<Resp
   // 订阅拦截：放在解析之后、写库之前。到期后**仍然可以 pull**，
   // 只是不能再往上推 —— 用户随时能把数据导出去，不会被绑架。
   // SUBSCRIPTION_ENFORCE 没配时不拦（灰度期），订阅照常记录和返回。
-  if (subscriptionEnforced(env)) {
-    const sub = await readSubscription(env, spaceId);
-    // sub 为 null = 表还没建（部署顺序错了）。这时宁可拦住也不放行：
-    // 拦截改不回来，放行却可能白送几百次写入。
-    if (!sub || !sub.canPush) {
-      return json(
-        {
-          error: 'subscription_required',
-          message: sub?.state === 'grace'
-            ? '专业版已到期，续费后才能继续上传'
-            : '专业版已到期，数据仍可下载',
-          expiresAt: sub?.expiresAt ?? 0,
-        },
-        402,
-      );
-    }
-  }
+  const denied = await guardWriteSubscription(env, spaceId);
+  if (denied) return denied;
 
   // 先滤掉缺字段的行再分组：脏数据不该让后面按 kind 分组时拿到 undefined。
   const incoming = (body.changes ?? [])
@@ -966,6 +1015,11 @@ async function handleBlobPut(
   id: string,
 ): Promise<Response> {
   if (!BLOB_ID_RE.test(id)) return json({ error: 'bad_id' }, 400);
+
+  // 图片上传也算「写」：未开通 / 已到期的账号不该继续占用 R2。
+  // 下载（GET/HEAD）不拦，数据和图片都还能拿走。
+  const denied = await guardWriteSubscription(env, spaceId);
+  if (denied) return denied;
 
   const length = Number(req.headers.get('content-length') ?? '0');
   if (!Number.isFinite(length) || length <= 0) {
@@ -1132,23 +1186,19 @@ async function purgeExpiredBlobs(env: Env): Promise<void> {
 /**
  * POST /space/create —— 老接口：不用账号，直接开一个空间。
  *
- * 新客户端都走 `/account/register`，这个接口留给旧版本。关闭公开注册后，
- * 它同样只认一次性邀请码，避免绕开账号体系刷额度。
+ * 新客户端都走 `/account/register`，这里只留给「账号体系之前」的旧版本。
+ * 它不再发放试用、也不再认邀请码：`REGISTRATION_OPEN=0` 时直接关闭，
+ * 避免这个不需要账号的接口被拿来刷 D1 额度。
  */
 async function handleCreateSpace(req: Request, env: Env): Promise<Response> {
-  let inviteHash: string | null = null;
   if (!registrationOpen(env)) {
-    const outcome = await consumeInvite(
-      env,
-      req.headers.get('x-invite-code') ?? '',
+    return json(
+      {
+        error: 'registration_closed',
+        message: '这个接口已经关闭，请升级到最新版 App 注册账号',
+      },
+      403,
     );
-    if (!outcome.ok) {
-      return json(
-        { error: 'invite_required', message: outcome.message },
-        outcome.status,
-      );
-    }
-    inviteHash = outcome.codeHash;
   }
 
   let name = '我的待办';
@@ -1165,28 +1215,13 @@ async function handleCreateSpace(req: Request, env: Env): Promise<Response> {
   const spaceId = crypto.randomUUID();
   const now = Date.now();
 
-  try {
-    await env.DB.batch([
-      env.DB.prepare(
-        'INSERT INTO spaces (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)',
-      ).bind(spaceId, name, hash, now),
-      // 老接口建的空间也给 14 天试用，和 `/account/register` 保持一个口径。
-      // 不给的话，这条路建出来的空间一出生就是 expired，管理员发出去的
-      // 邀请码会变成「建了个用不了的空间」。这条路径本来就被邀请码锁着，
-      // 不会出现无限白嫖。
-      env.DB.prepare(
-        `INSERT INTO subscriptions (space_id, plan, expires_at, source, created_at, updated_at)
-         VALUES (?, 'official', ?, 'trial', ?, ?)`,
-      ).bind(spaceId, now + TRIAL_DAYS * DAY_MS, now, now),
-    ]);
-  } catch (error) {
-    if (inviteHash) await releaseInvite(env, inviteHash);
-    throw error;
-  }
-
-  if (inviteHash) {
-    await bindInviteToSpace(env, inviteHash, spaceId);
-  }
+  // 不写 subscriptions 行：旧接口建出来的空间同样是「未开通」，
+  // 想用官方同步得走兑换码或付费开通。自建部署不拦订阅，不受影响。
+  await env.DB.prepare(
+    'INSERT INTO spaces (id, name, token_hash, created_at) VALUES (?, ?, ?, ?)',
+  )
+    .bind(spaceId, name, hash, now)
+    .run();
 
   return json({ version: 1, token, spaceId, name });
 }
@@ -1298,6 +1333,13 @@ interface AccountBody {
   days?: unknown;
   /** 核销：订单 id。 */
   orderId?: unknown;
+  // ---- 下面几个只给管理端用（/billing/gift、/billing/grant） ----
+  /** 直接指定同步空间。 */
+  spaceId?: unknown;
+  /** 兑换码备注，只有管理员看得到。 */
+  note?: unknown;
+  /** 永久：true / 1 / "1"，其余都按非永久。 */
+  permanent?: unknown;
 }
 
 /** 用户名不存在时也拿它跑一遍 PBKDF2，让响应时间不泄露「这个名字没注册」。 */
@@ -1335,10 +1377,11 @@ function dailySignupLimit(env: Env): number {
 }
 
 /**
- * 注册是否开放。不配置时默认开放 —— 老部署升级上来行为不变。
+ * 老接口 `/space/create` 是否开放。不配置时默认开放 —— 自建部署往往
+ * 还在服务旧版客户端，升级上来行为不变。
  *
- * 关掉（"0"）不等于完全拒客：公开注册关闭，但持一次性邀请码的人
- * 仍然能创建同步空间，见 [consumeInvite]。
+ * 它**不影响** `/account/register`：邀请码下线之后，注册只靠邮箱验证码
+ * 和每日上限；这个不需要账号的老接口可以用开关单独关掉。
  */
 function registrationOpen(env: Env): boolean {
   const raw = (env.REGISTRATION_OPEN ?? '').trim().toLowerCase();
@@ -1346,84 +1389,7 @@ function registrationOpen(env: Env): boolean {
   return !['0', 'false', 'off', 'no', 'closed'].includes(raw);
 }
 
-/** 邀请码统一成大写、去掉用户顺手打的横线和空格，再做摘要。 */
-function normalizeInvite(raw: string): string {
-  return raw.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
-}
-
-type InviteOutcome =
-  | { ok: true; codeHash: string }
-  | { ok: false; status: number; message: string };
-
-/**
- * 检查并「领走」一个一次性邀请码。
- *
- * 用条件更新（`WHERE used_at IS NULL`）来抢：D1 对同一个库是串行写，
- * 两个请求同时拿同一个码，只有一个能把 changes 变成 1，另一个拿到 0，
- * 于是「一个码只能建一个空间」在并发下也成立。
- *
- * 领走之后如果建号失败，调用方要用 [releaseInvite] 把码放回去。
- */
-async function consumeInvite(env: Env, raw: string): Promise<InviteOutcome> {
-  const code = normalizeInvite(raw);
-  if (code.length < 8) {
-    return {
-      ok: false,
-      status: 403,
-      message: '需要邀请码才能创建同步空间',
-    };
-  }
-
-  const codeHash = await sha256Hex(code);
-  const row = await env.DB.prepare(
-    'SELECT used_at FROM invite_codes WHERE code_hash = ?',
-  )
-    .bind(codeHash)
-    .first<{ used_at: number | null }>();
-
-  if (!row) {
-    return { ok: false, status: 403, message: '邀请码无效' };
-  }
-  if (row.used_at) {
-    return { ok: false, status: 409, message: '这个邀请码已经用过了' };
-  }
-
-  const claimed = await env.DB.prepare(
-    'UPDATE invite_codes SET used_at = ? WHERE code_hash = ? AND used_at IS NULL',
-  )
-    .bind(Date.now(), codeHash)
-    .run();
-  if ((claimed.meta?.changes ?? 0) !== 1) {
-    return { ok: false, status: 409, message: '这个邀请码已经用过了' };
-  }
-
-  return { ok: true, codeHash };
-}
-
-/** 建号失败时把刚领走的码放回去，别让用户白丢一个码。 */
-async function releaseInvite(env: Env, codeHash: string): Promise<void> {
-  await env.DB.prepare(
-    'UPDATE invite_codes SET used_at = NULL WHERE code_hash = ?',
-  )
-    .bind(codeHash)
-    .run();
-}
-
-/** 记下这个码最终建出了哪个空间，方便日后追溯。 */
-async function bindInviteToSpace(
-  env: Env,
-  codeHash: string,
-  spaceId: string,
-): Promise<void> {
-  await env.DB.prepare(
-    'UPDATE invite_codes SET used_space_id = ? WHERE code_hash = ?',
-  )
-    .bind(spaceId, codeHash)
-    .run();
-}
-
-/** 建空间 + 建账号 + 发第一枚 token。三步同一个 batch，不会建出半个账号。 */
-async function createAccount(
+/** 建空间 + 建账号 + 发第一枚 token。三步同一个 batch，不会建出半个账号。 */async function createAccount(
   env: Env,
   username: string,
   password: string,
@@ -1476,23 +1442,19 @@ async function createAccount(
       now,
       now,
     ),
-    // 试用：和「建空间 + 建账号 + 发 token」放在同一个 batch 里，
-    // 不会出现「账号建好了但没有订阅行」的中间态。
-    env.DB.prepare(
-      `INSERT INTO subscriptions (space_id, plan, expires_at, source, created_at, updated_at)
-       VALUES (?, 'official', ?, 'trial', ?, ?)`,
-    ).bind(spaceId, now + TRIAL_DAYS * DAY_MS, now, now),
   ]);
 
+  // 刻意不写 subscriptions：注册只是建账号，**不送任何天数**。
+  // 新账号在 /sync/status 里是 expired，兑换码或付费订单才会写入订阅。
   return { token, spaceId };
 }
 
 /**
- * POST /account/register —— 注册账号 = 开通一份同步空间。
+ * POST /account/register —— 注册账号 = 建一份同步空间（**不送时长**）。
  *
- * 公开注册还开着时谁都能注册；设了 `REGISTRATION_OPEN=0` 之后，必须带
- * 一个还没用过的一次性邀请码（请求头 `x-invite-code`），一个码只能用一次。
- * 另外每天有注册上限（默认 20），兜住 D1 写额度。
+ * 邀请码已整体下线：注册不看任何码，只靠邮箱验证码 + 每日上限
+ * （默认 20）兜住 D1 写额度。新账号默认未开通，`/sync/status` 返回
+ * expired；朋友用兑换码、陌生人用付费订单，才会写入 subscriptions。
  *
  * 新客户端会在 body 里带 `email` + `emailCode`：验证码由
  * `/account/signup/code` 提前发到邮箱，这里只核对，不通过就不建号 ——
@@ -1528,7 +1490,7 @@ async function handleRegister(req: Request, env: Env): Promise<Response> {
   }
 
   // 邮箱验证码：先核对，不通过就不往下建号。码本身留到建号成功才作废，
-  // 用户名 / 邀请码之类的问题不会让用户白等一封新邮件。
+  // 用户名 / 邮箱之类的问题不会让用户白等一封新邮件。
   const rawEmail = text(body.email);
   const rawEmailCode = text(body.emailCode);
   let email: string | null = null;
@@ -1591,22 +1553,6 @@ async function handleRegister(req: Request, env: Env): Promise<Response> {
     signupCodeId = row.id;
   }
 
-  // 关闭公开注册时，必须持一个还没用过的一次性邀请码。
-  let inviteHash: string | null = null;
-  if (!registrationOpen(env)) {
-    const outcome = await consumeInvite(
-      env,
-      req.headers.get('x-invite-code') ?? '',
-    );
-    if (!outcome.ok) {
-      return json(
-        { error: 'invite_required', message: outcome.message },
-        outcome.status,
-      );
-    }
-    inviteHash = outcome.codeHash;
-  }
-
   try {
     const created = await createAccount(
       env,
@@ -1616,9 +1562,6 @@ async function handleRegister(req: Request, env: Env): Promise<Response> {
       text(body.deviceName),
       email,
     );
-    if (inviteHash) {
-      await bindInviteToSpace(env, inviteHash, created.spaceId);
-    }
     if (signupCodeId) {
       await env.DB.prepare('UPDATE signup_codes SET used = 1 WHERE id = ?')
         .bind(signupCodeId)
@@ -1631,8 +1574,6 @@ async function handleRegister(req: Request, env: Env): Promise<Response> {
       token: created.token,
     });
   } catch (error) {
-    // 建号失败就把码放回去，别让用户白丢一个邀请码。
-    if (inviteHash) await releaseInvite(env, inviteHash);
     // 并发注册撞上 UNIQUE：别把 500 甩给用户。邮箱唯一索引是新加的，
     // 冲突时要给「换个邮箱」的提示 —— 说成用户名被占用会把人带偏。
     if (uniqueViolationOn(error, 'email')) {
@@ -2317,9 +2258,7 @@ async function handleResetPassword(
  * 3. **一个 batch**。D1 的 batch 是事务，要么全删要么全不删，不会留下
  *    孤儿 space 或半个账号。
  *
- * 邀请码只把 `used_space_id` 置空、保留 `used_at`：码已经被用掉了，不该
- * 因为账号注销又变回可用（那等于白送一次注册）。用户名删完立刻释放，
- * 可以重新注册同名账号。
+ * 用户名删完立刻释放，可以重新注册同名账号。
  */
 async function handleDeleteAccount(
   req: Request,
@@ -2417,10 +2356,6 @@ async function handleDeleteAccount(
     env.DB.prepare('DELETE FROM email_codes WHERE account_id = ?').bind(
       account.id,
     ),
-    // 邀请码：只断开追溯引用，保留「已使用」状态。
-    env.DB.prepare(
-      'UPDATE invite_codes SET used_space_id = NULL WHERE used_space_id = ?',
-    ).bind(auth.spaceId),
     env.DB.prepare('DELETE FROM accounts WHERE id = ?').bind(account.id),
     env.DB.prepare('DELETE FROM spaces WHERE id = ?').bind(auth.spaceId),
     // 只清这个用户名自己的失败计数；`ip:*` 是其他用户共用的，别动。
@@ -2486,7 +2421,7 @@ async function handleMe(env: Env, auth: Auth): Promise<Response> {
 /**
  * POST /account/redeem —— 用兑换码开通 / 续期专业版。
  *
- * 阶段 1 唯一的收款通路：管理员用 `new-redeem.ps1` 生成码，用户在这里
+ * 兑换码是朋友这条路的唯一入口：管理员用 `new-gift.ps1` 生成码，用户在这里
  * 核销。一个码只能用一次。
  *
  * 并发安全靠「条件更新 + 检查 meta.changes」，不是「先查 used_at 再改」——
@@ -2505,11 +2440,24 @@ async function handleRedeem(
   }
 
   const codeHash = await sha256Hex(code);
-  const row = await env.DB.prepare(
-    'SELECT days, used_at FROM redeem_codes WHERE code_hash = ?',
-  )
-    .bind(codeHash)
-    .first<{ days: number; used_at: number | null }>();
+  // `permanent` 是 0009 迁移加的列。代码先上线、迁移后跑时不能让整个
+  // 兑换接口 500：查不到这一列就退回旧查询，按「非永久」处理。
+  type RedeemRow = { days: number; permanent: number; used_at: number | null };
+  let row: RedeemRow | null;
+  try {
+    row = await env.DB.prepare(
+      'SELECT days, permanent, used_at FROM redeem_codes WHERE code_hash = ?',
+    )
+      .bind(codeHash)
+      .first<RedeemRow>();
+  } catch {
+    const legacy = await env.DB.prepare(
+      'SELECT days, used_at FROM redeem_codes WHERE code_hash = ?',
+    )
+      .bind(codeHash)
+      .first<{ days: number; used_at: number | null }>();
+    row = legacy ? { ...legacy, permanent: 0 } : null;
+  }
 
   if (!row) {
     return json({ error: 'invalid_code', message: '兑换码不存在' }, 404);
@@ -2530,7 +2478,15 @@ async function handleRedeem(
     return json({ error: 'code_used', message: '这个兑换码已经被用过了' }, 409);
   }
 
-  await grantSubscription(env, auth.spaceId, row.days, 'redeem');
+  const permanent = row.permanent === 1;
+  await grantSubscription(
+    env,
+    auth.spaceId,
+    row.days,
+    'redeem',
+    null,
+    permanent,
+  );
 
   const subscription = await readSubscription(env, auth.spaceId);
   if (!subscription) {
@@ -2541,7 +2497,12 @@ async function handleRedeem(
     );
   }
 
-  return json({ version: 1, days: row.days, ...subscription });
+  // days = -1 表示永久，客户端据此显示「永久」而不是「剩余 N 天」。
+  return json({
+    version: 1,
+    days: permanent ? -1 : row.days,
+    ...subscription,
+  });
 }
 
 // ---------------------------------------------------------------- 付费订单
@@ -2566,6 +2527,9 @@ interface OrderRow {
   created_at: number;
   expires_at: number;
   paid_at: number | null;
+  /** LEFT JOIN accounts 带出来的，只有管理端列表有。 */
+  username?: string | null;
+  email?: string | null;
 }
 
 /** 用户填在支付备注里的 6 位码：去掉 0/O/1/I 这些容易看错的字符。 */
@@ -2578,11 +2542,17 @@ function randomShortCode(length = 6): string {
   return out;
 }
 
-/** 按天数查价格（分）。不在允许档位里就返回 null。 */
+/**
+ * 按天数查价格（分）。不在允许档位里就返回 null。
+ *
+ * 价格由服务端决定，客户端只负责显示。当前定价：月付 ¥5（500 分）、
+ * 年付 ¥50（5000 分）。调价优先改 `wrangler.toml` 的 vars；改这里的
+ * fallback 是为了让「没配 vars 的部署」也拿到新默认价。
+ */
 function planCents(env: Env, days: number): number | null {
   const key = ORDER_PLANS[days];
   if (!key) return null;
-  const fallback = days === 30 ? 800 : 6800;
+  const fallback = days === 30 ? 500 : 5000;
   const raw = Number(env[key as keyof Env] ?? '');
   return Number.isFinite(raw) && raw > 0 ? Math.round(raw) : fallback;
 }
@@ -2619,8 +2589,8 @@ async function handleBillingConfig(env: Env): Promise<Response> {
     version: 1,
     payQrUrl: (env.PAY_QR_URL ?? '').trim(),
     plans: [
-      { days: 30, amountCents: planCents(env, 30) ?? 800, label: '月付' },
-      { days: 365, amountCents: planCents(env, 365) ?? 6800, label: '年付' },
+      { days: 30, amountCents: planCents(env, 30) ?? 500, label: '月付' },
+      { days: 365, amountCents: planCents(env, 365) ?? 5000, label: '年付' },
     ],
     // 文案放服务端：改提示语不用发新版 App。
     hint: '付款时请在备注里写上这个订单号；付完回本页点「我已付款」，确认后自动开通。',
@@ -2750,14 +2720,46 @@ function checkAdmin(req: Request, env: Env): Response | null {
   return null;
 }
 
-/** GET /billing/orders —— 近 48 小时待核销的订单。 */
-async function handleListOrders(env: Env): Promise<Response> {
+/** 订单列表的状态过滤。白名单拼 SQL，绝不把 query 参数直接拼进去。 */
+const ORDER_STATUS_FILTERS: Record<string, string> = {
+  open: "'pending','submitted'",
+  pending: "'pending'",
+  submitted: "'submitted'",
+  paid: "'paid'",
+  all: '',
+};
+
+/**
+ * GET /billing/orders —— 管理端订单列表。
+ *
+ * query 参数（都可以不传，不传就和以前一样：近 48 小时的待核销单）：
+ *   hours   往前看多少小时，默认 48，最多 90 天
+ *   status  open（默认）/ pending / submitted / paid / all
+ *
+ * 顺带 join 出 username / email：管理页要显示「谁下的单」，
+ * 否则盯着一串 space_id 根本对不上人。
+ */
+async function handleListOrders(env: Env, url: URL): Promise<Response> {
+  const hoursRaw = Number(url.searchParams.get('hours') ?? '');
+  const hours = Number.isFinite(hoursRaw) && hoursRaw > 0
+    ? Math.min(Math.floor(hoursRaw), 24 * 90)
+    : 48;
+  const statusKey = (url.searchParams.get('status') ?? 'open').trim().toLowerCase();
+  const statusSql = ORDER_STATUS_FILTERS[statusKey] ?? ORDER_STATUS_FILTERS.open;
+
+  const where = ['o.created_at > ?'];
+  const binds: (string | number)[] = [Date.now() - hours * 3600 * 1000];
+  if (statusSql) where.push(`o.status IN (${statusSql})`);
+
   const { results } = await env.DB.prepare(
-    `SELECT * FROM orders
-      WHERE status IN ('pending','submitted') AND created_at > ?
-      ORDER BY created_at DESC LIMIT 100`,
+    `SELECT o.*, a.username, a.email
+       FROM orders o
+       LEFT JOIN accounts a ON a.space_id = o.space_id
+      WHERE ${where.join(' AND ')}
+      ORDER BY o.created_at DESC
+      LIMIT 200`,
   )
-    .bind(Date.now() - 48 * 3600 * 1000)
+    .bind(...binds)
     .all<OrderRow>();
 
   return json({
@@ -2765,6 +2767,8 @@ async function handleListOrders(env: Env): Promise<Response> {
     orders: results.map((row) => ({
       ...orderView(row),
       spaceId: row.space_id,
+      username: row.username ?? '',
+      email: row.email ?? '',
     })),
   });
 }
@@ -2815,6 +2819,278 @@ async function handleConfirmOrder(
   });
 }
 
+// ---------------------------------------------------------------- 管理端
+//
+// 这一组接口只给 admin.html（浏览器管理页）和 powershell 脚本用，
+// 统一走 checkAdmin（x-admin-token）。App 永远不会调它们。
+
+/** 宽松的布尔：true / 1 / "1" / "true" / "yes" / "on" 都算真。 */
+function truthy(value: unknown): boolean {
+  if (typeof value === 'boolean') return value;
+  if (typeof value === 'number') return value === 1;
+  return typeof value === 'string' && /^(1|true|yes|on)$/i.test(value.trim());
+}
+
+/** 兑换码明文：24 个字符，4 位一组。和 new-gift.ps1 一个格式。 */
+function randomGiftCode(): string {
+  const alphabet = 'ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+  const bytes = new Uint8Array(24);
+  crypto.getRandomValues(bytes);
+  let raw = '';
+  for (const byte of bytes) raw += alphabet[byte % alphabet.length];
+  return raw.replace(/(.{4})/g, '$1-').slice(0, -1);
+}
+
+/**
+ * POST /billing/gift —— 生成一个朋友兑换码。
+ *
+ * 和 new-gift.ps1 完全同口径：库里只存 SHA-256（对去掉连字符的明文算），
+ * 明文只在这条响应里出现一次。
+ */
+async function handleCreateGift(req: Request, env: Env): Promise<Response> {
+  const body = await readBody(req);
+  const permanent = truthy(body.permanent);
+  const daysRaw = Number(body.days ?? '');
+  const days = Number.isFinite(daysRaw) ? Math.round(daysRaw) : 0;
+  if (!permanent && (days < 1 || days > 3650)) {
+    return json(
+      { error: 'invalid_days', message: '天数要在 1 到 3650 之间，或者选永久' },
+      400,
+    );
+  }
+
+  const note = text(body.note).trim().slice(0, 100);
+  const code = randomGiftCode();
+  // 用户输入时会带连字符，handleRedeem 会先去掉再算哈希，这里必须同口径。
+  const codeHash = await sha256Hex(code.replace(/-/g, ''));
+  const now = Date.now();
+  const storeDays = permanent ? 0 : days;
+
+  try {
+    await env.DB.prepare(
+      'INSERT INTO redeem_codes (code_hash, days, permanent, note, created_at) VALUES (?, ?, ?, ?, ?)',
+    )
+      .bind(codeHash, storeDays, permanent ? 1 : 0, note, now)
+      .run();
+  } catch {
+    // permanent 列是 0009 迁移加的：库还没迁移时别让整个接口 500。
+    // 永久码直接说清楚缺什么，普通码退回旧列口径照样能用。
+    if (permanent) {
+      return json(
+        {
+          error: 'migration_missing',
+          message: 'redeem_codes 还没有 permanent 列，先跑 npm run db:migrate:gift',
+        },
+        503,
+      );
+    }
+    await env.DB.prepare(
+      'INSERT INTO redeem_codes (code_hash, days, note, created_at) VALUES (?, ?, ?, ?)',
+    )
+      .bind(codeHash, storeDays, note, now)
+      .run();
+  }
+
+  return json({
+    version: 1,
+    code,
+    days: permanent ? -1 : days,
+    permanent,
+    note,
+  });
+}
+
+interface AdminAccountRow {
+  id: string;
+  username: string;
+  email: string | null;
+  email_verified: number;
+  space_id: string;
+  created_at: number;
+  plan: string | null;
+  expires_at: number | null;
+  source: string | null;
+}
+
+/**
+ * GET /billing/accounts?q= —— 按用户名 / 邮箱 / 空间 id 找账号和订阅。
+ *
+ * 不带 q 时回最近注册的 20 个，管理页一打开就有东西看。
+ */
+async function handleSearchAccounts(env: Env, url: URL): Promise<Response> {
+  const q = (url.searchParams.get('q') ?? '').trim().slice(0, 100);
+  const like = `%${q}%`;
+
+  let rows: AdminAccountRow[];
+  try {
+    const { results } = await env.DB.prepare(
+      `SELECT a.id, a.username, a.email, a.email_verified, a.space_id, a.created_at,
+              s.plan, s.expires_at, s.source
+         FROM accounts a
+         LEFT JOIN subscriptions s ON s.space_id = a.space_id
+        WHERE (? = '' OR a.username LIKE ? OR a.email LIKE ? OR a.space_id = ?)
+        ORDER BY a.created_at DESC
+        LIMIT 20`,
+    )
+      .bind(q, like, like, q)
+      .all<AdminAccountRow>();
+    rows = results;
+  } catch {
+    // subscriptions 表还没建：退化成只查账号，订阅一律当「未开通」。
+    const { results } = await env.DB.prepare(
+      `SELECT id, username, email, email_verified, space_id, created_at,
+              NULL AS plan, 0 AS expires_at, NULL AS source
+         FROM accounts
+        WHERE (? = '' OR username LIKE ? OR email LIKE ? OR space_id = ?)
+        ORDER BY created_at DESC
+        LIMIT 20`,
+    )
+      .bind(q, like, like, q)
+      .all<AdminAccountRow>();
+    rows = results;
+  }
+
+  return json({
+    version: 1,
+    accounts: rows.map((row) => ({
+      id: row.id,
+      username: row.username,
+      email: row.email ?? '',
+      emailVerified: row.email_verified === 1,
+      spaceId: row.space_id,
+      createdAt: row.created_at,
+      source: row.source ?? '',
+      subscription:
+        row.expires_at && row.expires_at > 0
+          ? describeSubscription(row.plan ?? 'official', row.expires_at)
+          : null,
+    })),
+  });
+}
+
+/**
+ * POST /billing/grant —— 手动给某个空间加天数 / 永久（source = 'manual'）。
+ *
+ * 这是「订单对不上、批量补偿、救急」那条路，以前只能改库。
+ * 定位优先用 spaceId，其次 username；两个都不给就 400。
+ */
+async function handleGrantSubscription(
+  req: Request,
+  env: Env,
+): Promise<Response> {
+  const body = await readBody(req);
+  const permanent = truthy(body.permanent);
+  const daysRaw = Number(body.days ?? '');
+  const days = Number.isFinite(daysRaw) ? Math.round(daysRaw) : 0;
+  if (!permanent && (days < 1 || days > 3650)) {
+    return json(
+      { error: 'invalid_days', message: '天数要在 1 到 3650 之间，或者选永久' },
+      400,
+    );
+  }
+
+  let spaceId = text(body.spaceId).trim();
+  if (spaceId) {
+    const space = await env.DB.prepare('SELECT id FROM spaces WHERE id = ?')
+      .bind(spaceId)
+      .first<{ id: string }>();
+    if (!space) {
+      return json({ error: 'not_found', message: '没有这个同步空间' }, 404);
+    }
+  } else {
+    const username = text(body.username).trim();
+    if (!username) {
+      return json(
+        {
+          error: 'target_required',
+          message: '要说清给哪个账号加：传 spaceId 或 username',
+        },
+        400,
+      );
+    }
+    const account = await env.DB.prepare(
+      'SELECT space_id FROM accounts WHERE username = ?',
+    )
+      .bind(username)
+      .first<{ space_id: string }>();
+    if (!account) {
+      return json({ error: 'not_found', message: '没有这个用户名' }, 404);
+    }
+    spaceId = account.space_id;
+  }
+
+  await grantSubscription(
+    env,
+    spaceId,
+    permanent ? 0 : days,
+    'manual',
+    null,
+    permanent,
+  );
+
+  return json({
+    version: 1,
+    spaceId,
+    subscription: await readSubscription(env, spaceId),
+  });
+}
+
+/**
+ * GET /billing/overview —— 管理页顶部的几个数字。
+ *
+ * 全是只读统计，不写库。日界按 UTC 算，和 Cron、注册限流一致。
+ */
+async function handleAdminOverview(env: Env): Promise<Response> {
+  const now = Date.now();
+  const dayStart = new Date(now);
+  dayStart.setUTCHours(0, 0, 0, 0);
+
+  const [openOrders, paidToday, revenue30, activeSubs, totalAccounts, new7d] =
+    await Promise.all([
+      env.DB.prepare(
+        "SELECT COUNT(*) AS n FROM orders WHERE status IN ('pending','submitted') AND created_at > ?",
+      )
+        .bind(now - 72 * 3600 * 1000)
+        .first<{ n: number }>(),
+      env.DB.prepare(
+        "SELECT COUNT(*) AS n, COALESCE(SUM(amount_cents), 0) AS cents FROM orders WHERE status = 'paid' AND paid_at >= ?",
+      )
+        .bind(dayStart.getTime())
+        .first<{ n: number; cents: number }>(),
+      env.DB.prepare(
+        "SELECT COALESCE(SUM(amount_cents), 0) AS cents FROM orders WHERE status = 'paid' AND paid_at >= ?",
+      )
+        .bind(now - 30 * DAY_MS)
+        .first<{ cents: number }>(),
+      env.DB.prepare(
+        'SELECT COUNT(*) AS n FROM subscriptions WHERE expires_at > ?',
+      )
+        .bind(now)
+        .first<{ n: number }>()
+        .catch(() => null),
+      env.DB.prepare('SELECT COUNT(*) AS n FROM accounts').first<{ n: number }>(),
+      env.DB.prepare('SELECT COUNT(*) AS n FROM accounts WHERE created_at >= ?')
+        .bind(now - 7 * DAY_MS)
+        .first<{ n: number }>(),
+    ]);
+
+  return json({
+    version: 1,
+    serverTime: now,
+    orders: {
+      open: openOrders?.n ?? 0,
+      paidToday: paidToday?.n ?? 0,
+      paidTodayCents: paidToday?.cents ?? 0,
+      revenue30dCents: revenue30?.cents ?? 0,
+    },
+    accounts: {
+      total: totalAccounts?.n ?? 0,
+      new7d: new7d?.n ?? 0,
+      activeSubscriptions: activeSubs?.n ?? 0,
+    },
+  });
+}
+
 /**
  * POST /billing/notify —— 第三方平台回调（预留）。
  *
@@ -2850,12 +3126,13 @@ export default {
     const url = new URL(req.url);
 
     // 浏览器里手测时用得上；App 是原生请求，不依赖 CORS。
+    // `x-admin-token` 必须在允许列表里，否则 admin.html 的预检直接失败。
     if (req.method === 'OPTIONS') {
       return new Response(null, {
         status: 204,
         headers: {
           'access-control-allow-origin': '*',
-          'access-control-allow-headers': 'authorization, content-type',
+          'access-control-allow-headers': 'authorization, content-type, x-admin-token',
           'access-control-allow-methods': 'GET, POST, PUT, HEAD, OPTIONS',
           'access-control-max-age': '86400',
         },
@@ -2896,14 +3173,35 @@ export default {
     }
 
     // 管理端：用独立的 x-admin-token 鉴权，不走用户 token。
-    if (url.pathname === '/billing/orders' || url.pathname === '/billing/confirm') {
+    // 这几个路径全部在 authenticate 之前处理，否则浏览器管理页拿不到它们。
+    const adminPaths = [
+      '/billing/orders',
+      '/billing/confirm',
+      '/billing/gift',
+      '/billing/accounts',
+      '/billing/grant',
+      '/billing/overview',
+    ];
+    if (adminPaths.includes(url.pathname)) {
       const denied = checkAdmin(req, env);
       if (denied) return denied;
       if (req.method === 'GET' && url.pathname === '/billing/orders') {
-        return handleListOrders(env);
+        return handleListOrders(env, url);
+      }
+      if (req.method === 'GET' && url.pathname === '/billing/accounts') {
+        return handleSearchAccounts(env, url);
+      }
+      if (req.method === 'GET' && url.pathname === '/billing/overview') {
+        return handleAdminOverview(env);
       }
       if (req.method === 'POST' && url.pathname === '/billing/confirm') {
         return handleConfirmOrder(req, env);
+      }
+      if (req.method === 'POST' && url.pathname === '/billing/gift') {
+        return handleCreateGift(req, env);
+      }
+      if (req.method === 'POST' && url.pathname === '/billing/grant') {
+        return handleGrantSubscription(req, env);
       }
       return json({ error: 'method_not_allowed' }, 405);
     }

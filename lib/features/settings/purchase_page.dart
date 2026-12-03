@@ -264,12 +264,18 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
     Color color = scheme.onSurface;
     if (sub == null) {
       text = '还没同步过订阅状态';
+    } else if (sub.isPermanent) {
+      text = '专业版 · 永久';
     } else if (sub.isActive) {
       text = '专业版 · 剩余 ${sub.daysLeft} 天';
       if (sub.expiringSoon) color = scheme.error;
     } else if (sub.inGrace) {
       text = '专业版已到期 · 续费后才能继续上传';
       color = scheme.error;
+    } else if (sub.expiresAt == null) {
+      // 新注册的账号：从没开通过，别写成「已到期」。
+      text = '账号还没开通 · 扫码支付或兑换码开通';
+      color = scheme.onSurfaceVariant;
     } else {
       text = '专业版已到期 · 数据仍可下载';
       color = scheme.error;
@@ -482,7 +488,7 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
             ),
             const SizedBox(height: 6),
             Text(
-              '返回云同步页就能看到新的剩余天数',
+              '返回云同步页就能看到新的开通状态',
               style: theme.textTheme.bodySmall,
             ),
           ],
@@ -556,7 +562,7 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
       ListTile(
         leading: const Icon(Icons.confirmation_number_outlined),
         title: const Text('有兑换码？'),
-        subtitle: const Text('买到的卡密在这里核销'),
+        subtitle: const Text('朋友给的码、买到的卡密都在这里核销'),
         trailing: const Icon(Icons.chevron_right),
         onTap: _busy ? null : _openRedeem,
       ),

@@ -48,30 +48,6 @@ class SettingsPage extends ConsumerWidget {
                 const SizedBox(height: 20),
                 const _AccountCard(),
                 const SizedBox(height: 16),
-                if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) ...[
-                  const _SectionCard(children: [_CalendarAccessTile()]),
-                  const SizedBox(height: 16),
-                ],
-                if (DesktopShell.instance.isDesktop) ...[
-                  _SectionCard(
-                    children: const [
-                      _AutoStartTile(),
-                      Divider(height: 1),
-                      ListTile(
-                        leading: Icon(Icons.keyboard_outlined),
-                        title: Text('全局快捷键'),
-                        subtitle: Text('Ctrl + Shift + Space 随时呼出窗口'),
-                      ),
-                      Divider(height: 1),
-                      ListTile(
-                        leading: Icon(Icons.minimize_outlined),
-                        title: Text('关闭窗口'),
-                        subtitle: Text('收进系统托盘，应用继续在后台运行'),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                ],
                 _SectionCard(
                   children: [
                     const _ThemePickerTile(),
@@ -126,6 +102,18 @@ class SettingsPage extends ConsumerWidget {
                   ],
                 ),
                 const SizedBox(height: 16),
+                // 系统集成放最后：日历权限、开机自启、快捷键都是「装在哪台设备上」
+                // 的事，和日常使用的外观、数据不是一个层级，压到「关于」前面。
+                if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) ...[
+                  const _SectionCard(children: [_CalendarAccessTile()]),
+                  const SizedBox(height: 16),
+                ],
+                if (DesktopShell.instance.isDesktop) ...[
+                  // 只留真正能改的开关。「关窗口 = 收进托盘」和快捷键都在
+                  // 托盘菜单里能看到，没必要在设置页再占两行纯文字。
+                  const _SectionCard(children: [_AutoStartTile()]),
+                  const SizedBox(height: 16),
+                ],
                 _SectionCard(
                   children: [
                     ListTile(
@@ -920,8 +908,27 @@ class _AccountCard extends ConsumerWidget {
     if (!state.configured) {
       return ('手机和电脑共用一份待办，不登录也能离线使用', false);
     }
+
+    // 订阅状态优先：未开通 / 已到期的账号同步必然失败，这时候再报一句
+    // 「上次同步失败」只会让人更糊涂，直接说清楚该去开通。
+    final sub = state.subscription;
+    final blocked = sub != null && !sub.isActive;
     final error = state.error;
-    if (error != null) return ('上次同步失败：$error', true);
+    if (error != null && !blocked) return ('上次同步失败：$error', true);
+
+    if (sub != null) {
+      if (sub.isPermanent) return ('专业版 · 永久', false);
+      if (sub.isActive) {
+        return ('专业版 · 剩余 ${sub.daysLeft} 天', sub.expiringSoon);
+      }
+      if (sub.inGrace) return ('专业版已到期 · 续费后继续同步', true);
+      // 从来没开通过：别说「已到期」，那会让新用户以为账号坏了。
+      if (sub.expiresAt == null) {
+        return ('账号未开通 · 开通后手机和电脑同步', false);
+      }
+      return ('专业版已到期 · 续费后继续同步', true);
+    }
+
     if (state.syncing) return ('正在同步…', false);
     if (state.pending > 0) return ('${state.pending} 条改动等待上传', false);
     final when = _whenLabel(state.lastSyncedAt);

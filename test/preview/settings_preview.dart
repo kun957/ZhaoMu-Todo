@@ -76,7 +76,7 @@ void main() {
     WidgetTester tester, {
     Map<String, Object> prefs = const {},
     bool dark = false,
-    Size size = const Size(400, 900),
+    Size size = const Size(400, 1800),
   }) async {
     SharedPreferences.setMockInitialValues(prefs);
     final shared = await SharedPreferences.getInstance();

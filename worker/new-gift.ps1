@@ -1,15 +1,19 @@
-﻿# 生成一个专业版兑换码，并写进 D1。
+﻿# 生成一个「朋友兑换码」，并写进 D1。
 #
-# 用法（在 todo/worker 目录）：
-#   powershell -ExecutionPolicy Bypass -File new-redeem.ps1 -Days 30 -Note "给老王"
-#   powershell -ExecutionPolicy Bypass -File new-redeem.ps1 -Days 365 -Note "年付"
-#   powershell -ExecutionPolicy Bypass -File new-redeem.ps1 -Days 30 -Local
-#   powershell -ExecutionPolicy Bypass -File new-redeem.ps1 -Days 30 -DryRun   # 只看码
+# 两种用法：
+#   powershell -ExecutionPolicy Bypass -File new-gift.ps1 -Days 30 -Note "给老王"
+#   powershell -ExecutionPolicy Bypass -File new-gift.ps1 -Permanent -Note "给家人"
+#   powershell -ExecutionPolicy Bypass -File new-gift.ps1 -Days 7 -Local
+#   powershell -ExecutionPolicy Bypass -File new-gift.ps1 -Permanent -DryRun   # 只看码
 #
-# 一个码只能用一次：用户在 App 的「续费 / 兑换码」里输入，核销后立刻作废。
-# 想给同一个人续两次，就生成两个码。
+# 一个码只能用一次：对方在 App 的「设置 → 云同步 → 兑换码」里输入，
+# 核销后立刻作废。想给同一个人续两次，就生成两个码。
+#
+# 到期时间从「max(现在, 当前到期)」起算：还没到期就续，剩余天数顺延。
+# 永久码写成 2100-01-01，客户端显示「专业版 · 永久」。
 param(
     [int]$Days = 30,
+    [switch]$Permanent,
     [string]$Note = '',
     [switch]$Local,
     [switch]$DryRun
@@ -17,8 +21,8 @@ param(
 
 $ErrorActionPreference = 'Stop'
 
-if ($Days -lt 1 -or $Days -gt 3650) {
-    throw "天数要在 1 到 3650 之间（收到 $Days）"
+if (-not $Permanent -and ($Days -lt 1 -or $Days -gt 3650)) {
+    throw "天数要在 1 到 3650 之间（收到 $Days）；或者传 -Permanent 生成永久码"
 }
 
 # 去掉 0/O/1/I 这些容易看错的字符。
@@ -35,17 +39,21 @@ $code = ($raw -replace '(.{4})', '$1-').TrimEnd('-')
 $sha = [System.Security.Cryptography.SHA256]::Create()
 $hash = -join ($sha.ComputeHash([System.Text.Encoding]::UTF8.GetBytes($raw)) | ForEach-Object { $_.ToString('x2') })
 
+$daysValue = if ($Permanent) { 0 } else { $Days }
+$permanentValue = if ($Permanent) { 1 } else { 0 }
 $safeNote = $Note.Replace("'", "''")
 $now = [int][double]::Parse((Get-Date -UFormat %s))
-$sql = "INSERT INTO redeem_codes (code_hash, days, note, created_at) VALUES ('$hash', $Days, '$safeNote', $now);"
+$sql = "INSERT INTO redeem_codes (code_hash, days, permanent, note, created_at) VALUES ('$hash', $daysValue, $permanentValue, '$safeNote', $now);"
 
 try { Set-Clipboard -Value $code } catch { }
 
+$duration = if ($Permanent) { '永久' } else { "$Days 天" }
+
 Write-Host ""
-Write-Host "================= 专业版兑换码 =================" -ForegroundColor Cyan
+Write-Host "================ 朋友兑换码 =================" -ForegroundColor Cyan
 Write-Host "  $code" -ForegroundColor Yellow
-Write-Host "  时长：$Days 天" -ForegroundColor Gray
-Write-Host "==============================================" -ForegroundColor Cyan
+Write-Host "  时长：$duration" -ForegroundColor Gray
+Write-Host "=============================================" -ForegroundColor Cyan
 Write-Host "已经复制到剪贴板，直接粘贴发给对方就行。"
 Write-Host "只显示这一次；一个码只能用一次。"
 Write-Host ""
@@ -67,4 +75,4 @@ try {
     Pop-Location
 }
 
-Write-Host "已写入 D1（天数：$Days，备注：$(if ($Note) { $Note } else { '无' })）" -ForegroundColor Green
+Write-Host "已写入 D1（$duration，备注：$(if ($Note) { $Note } else { '无' })）" -ForegroundColor Green

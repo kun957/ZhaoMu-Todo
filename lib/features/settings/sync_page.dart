@@ -526,6 +526,14 @@ class _StatusBar extends StatelessWidget {
           '登录账号就能开始同步',
           scheme.onSurfaceVariant,
         ),
+      // 刚注册（或到期很久）的账号：从没开通过，说「已同步」会让人误会。
+      SyncState(subscription: final sub?)
+          when sub.isExpired && sub.expiresAt == null =>
+        (
+          '账号还没开通',
+          '开通后手机和电脑才能同步，本地功能不受影响',
+          scheme.onSurfaceVariant,
+        ),
       SyncState(syncing: true) => (
           '正在同步…',
           '正在核对两边的数据',
@@ -539,6 +547,11 @@ class _StatusBar extends StatelessWidget {
       SyncState(pending: final pending) when pending > 0 => (
           '$pending 条改动等待上传',
           _whenLabel(state.lastSyncedAt),
+          scheme.primary,
+        ),
+      SyncState(subscription: final sub?) when sub.isPermanent => (
+          '专业版 · 永久',
+          '这台设备可以一直同步',
           scheme.primary,
         ),
       _ => (
@@ -631,17 +644,32 @@ class _AccountCard extends StatelessWidget {
   String get _subtitle {
     final sub = subscription;
     if (sub == null) return '已登录 · 手机和电脑共用一份待办';
+    if (sub.isPermanent) return '专业版 · 永久';
     if (sub.isActive) return '专业版 · 剩余 ${sub.daysLeft} 天';
     if (sub.inGrace) return '已到期 · 还能读，续费后才能继续上传';
+    // expiresAt == null：从来没开通过，别写成「已到期」吓人。
+    if (sub.expiresAt == null) return '账号还没开通 · 开通后手机和电脑才能同步';
     return '已到期 · 数据仍可下载';
   }
 
-  /// 快到期或已经到期时副标题上色，别让人漏看。
+  /// 快到期、已经到期时副标题上色，别让人漏看。未开通不算错误，不上色。
   Color? _subtitleColor(ColorScheme scheme) {
     final sub = subscription;
     if (sub == null) return null;
-    if (sub.isActive && !sub.expiringSoon) return null;
+    if (sub.isPermanent) return null;
+    if (sub.isActive) return sub.expiringSoon ? scheme.error : null;
+    if (sub.expiresAt == null) return null;
     return scheme.error;
+  }
+
+  /// 「开通专业版 / 续费」那一行的说明，按当前状态换话术。
+  String get _actionSubtitle {
+    final sub = subscription;
+    if (sub == null) return '扫码开通专业版，或用朋友给的兑换码';
+    if (sub.isPermanent) return '已经是永久，再兑换不会叠加';
+    if (sub.isActive) return '到期前续费，剩余天数顺延';
+    if (sub.expiresAt == null) return '扫码开通专业版，或用朋友给的兑换码';
+    return '续费后继续同步，已有的数据不会丢';
   }
 
   @override
@@ -747,10 +775,8 @@ class _AccountCard extends StatelessWidget {
           // 也就不会去点一个不存在的入口。
           if (subscription != null) ...[
             _ActionTile(
-              title: '开通 / 续费',
-              subtitle: (subscription?.isActive ?? false)
-                  ? '到期前续费，剩余天数顺延'
-                  : '扫码开通专业版，或用兑换码',
+              title: (subscription?.isActive ?? false) ? '续费' : '开通专业版',
+              subtitle: _actionSubtitle,
               onTap: busy ? null : onRedeem,
             ),
             Divider(
@@ -785,7 +811,7 @@ class _AccountCard extends StatelessWidget {
 
 /// 账号卡右侧的专业版徽章。
 ///
-/// 三种样子：正常（主色）/ 快到期（错误色，直接写还剩几天）/ 已到期（灰）。
+/// 四种样子：永久 / 正常（主色）/ 快到期（错误色）/ 未开通或已到期（灰）。
 class _PlanBadge extends StatelessWidget {
   const _PlanBadge({required this.subscription});
 
@@ -796,7 +822,10 @@ class _PlanBadge extends StatelessWidget {
     final scheme = Theme.of(context).colorScheme;
     final String label;
     final Color color;
-    if (subscription.isActive) {
+    if (subscription.isPermanent) {
+      label = '永久';
+      color = scheme.primary;
+    } else if (subscription.isActive) {
       label = subscription.expiringSoon
           ? '${subscription.daysLeft} 天后到期'
           : '专业版';
@@ -804,6 +833,9 @@ class _PlanBadge extends StatelessWidget {
     } else if (subscription.inGrace) {
       label = '已到期';
       color = scheme.error;
+    } else if (subscription.expiresAt == null) {
+      label = '未开通';
+      color = scheme.outline;
     } else {
       label = '已到期';
       color = scheme.outline;

@@ -54,7 +54,6 @@ class _AccountPageState extends ConsumerState<AccountPage> {
   final TextEditingController _username = TextEditingController();
   final TextEditingController _password = TextEditingController();
   final TextEditingController _confirm = TextEditingController();
-  final TextEditingController _invite = TextEditingController();
   final TextEditingController _email = TextEditingController();
   final TextEditingController _code = TextEditingController();
   final TextEditingController _baseUrl = TextEditingController();
@@ -80,7 +79,6 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     _username.dispose();
     _password.dispose();
     _confirm.dispose();
-    _invite.dispose();
     _email.dispose();
     _code.dispose();
     _baseUrl.dispose();
@@ -108,15 +106,19 @@ class _AccountPageState extends ConsumerState<AccountPage> {
 
   String get _subtitle => switch (_mode) {
         AccountMode.login => '手机和电脑登录同一个账号，就自动共用一份待办。',
+        // 注册只是建账号，不送任何时长：云同步要等兑换码或付费开通。
+        // 这句话必须写在注册前，免得用户以为「注册完就能同步」。
         AccountMode.register =>
-          '填好邮箱点「发送验证码」，把收到的 6 位码填进下面的框。',
+          '填好邮箱点「发送验证码」，把收到的 6 位码填进下面的框。'
+              '注册后云同步需要开通（兑换码或扫码付费）。',
         AccountMode.bind =>
           '把当前这份同步空间绑定到账号。以后换设备只要登录，不用再填同步码。',
       };
 
   String get _submitLabel => switch (_mode) {
         AccountMode.login => '登录',
-        AccountMode.register => '注册并开通空间',
+        // 注册只是建账号（不送时长），所以按钮不写「开通」。
+        AccountMode.register => '注册',
         AccountMode.bind => '绑定到账号',
       };
 
@@ -182,7 +184,6 @@ class _AccountPageState extends ConsumerState<AccountPage> {
             password: password,
             deviceId: deviceId,
             deviceName: deviceName,
-            inviteCode: _invite.text,
             email: email,
             emailCode: _code.text.trim(),
           );
@@ -215,6 +216,10 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       await store.saveDeviceName(deviceName);
       await store.saveAccountName(session.username);
       await ref.read(syncControllerProvider.notifier).refresh();
+      // 顺手拉一次订阅状态：新注册的账号是「未开通」，登录的老账号是剩余
+      // 天数。不 await —— 账号已经建好/登进来了，别让一次网络请求卡住页面
+      // 关闭；syncNow 自己会捕获错误（失败只记在同步状态里）。
+      unawaited(ref.read(syncControllerProvider.notifier).syncNow());
 
       // 绑定账号时邮箱已经填了，这里立刻发码验证：邮箱是忘记密码唯一的
       // 找回途径，能验证就别留到以后。
@@ -604,20 +609,6 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                         ),
                       ),
                     ],
-                  ],
-                  if (isRegister) ...[
-                    const SizedBox(height: 16),
-                    Text('邀请码', style: theme.textTheme.titleSmall),
-                    const SizedBox(height: 6),
-                    TextField(
-                      controller: _invite,
-                      autocorrect: false,
-                      enableSuggestions: false,
-                      decoration: const InputDecoration(
-                        hintText: '服务端开启邀请制时必填',
-                        border: OutlineInputBorder(),
-                      ),
-                    ),
                   ],
                   const SizedBox(height: 18),
                   ExpansionTile(

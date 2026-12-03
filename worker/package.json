@@ -19,6 +19,10 @@
     "db:migrate:subs:local": "wrangler d1 execute qingdan-sync --local --file=./migrations/0006_subscriptions.sql",
     "db:migrate:orders": "wrangler d1 execute qingdan-sync --remote --file=./migrations/0007_orders.sql",
     "db:migrate:orders:local": "wrangler d1 execute qingdan-sync --local --file=./migrations/0007_orders.sql",
+    "db:migrate:gift": "wrangler d1 execute qingdan-sync --remote --file=./migrations/0009_redeem_permanent.sql",
+    "db:migrate:gift:local": "wrangler d1 execute qingdan-sync --local --file=./migrations/0009_redeem_permanent.sql",
+    "db:drop-invite": "wrangler d1 execute qingdan-sync --remote --file=./migrations/0010_drop_invite_codes.sql",
+    "db:drop-invite:local": "wrangler d1 execute qingdan-sync --local --file=./migrations/0010_drop_invite_codes.sql",
     "db:migrate:email-unique": "wrangler d1 execute qingdan-sync --remote --file=./migrations/0008_email_unique.sql",
     "db:migrate:email-unique:local": "wrangler d1 execute qingdan-sync --local --file=./migrations/0008_email_unique.sql",
     "typecheck": "tsc --noEmit"
