@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white" alt="Flutter">
   <img src="https://img.shields.io/badge/Dart-3.6+-0175C2?logo=dart&logoColor=white" alt="Dart">
   <img src="https://img.shields.io/badge/Android%20%7C%20Windows-verified-2E7D6B" alt="Platform">
-  <img src="https://img.shields.io/badge/version-0.17.2-2E7D6B" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.17.8-2E7D6B" alt="Version">
   <img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL-3.0">
   <a href="https://github.com/kun957/ZhaoMu-Todo/releases/latest"><img src="https://img.shields.io/badge/Download-APK-2E7D6B?logo=android&logoColor=white" alt="下载 APK"></a>
 </p>
@@ -19,14 +19,15 @@
 </div>
 
 <p align="center">
-  <a href="https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.2/zhaomu-promo-720p.mp4"><img src="docs/video/zhaomu-promo-preview.gif" width="640" alt="朝暮Todo 演示：开场、首页、笔记、云同步、收尾"></a>
+  <a href="https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.8/zhaomu-promo-720p.mp4"><img src="docs/video/zhaomu-promo-preview.gif" width="640" alt="朝暮Todo 演示：开场、首页、笔记、云同步、收尾"></a>
 </p>
 
 ## 下载
 
-- **Android 安装包**：[zhaomu-todo-0.17.2.apk](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.2/zhaomu-todo-0.17.2.apk) — arm64 单架构，约 45 MB，可直接覆盖安装旧版本，装好后的应用名是「朝暮Todo」
-- **Windows 安装包**：[zhaomu-todo-0.17.2-windows-setup.exe](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.2/zhaomu-todo-0.17.2-windows-setup.exe) — 64 位安装程序，约 31 MB，装完带开始菜单和桌面快捷方式；数据库和备份都在「文档」目录，覆盖升级不会动数据
-- **完整演示视频**：[zhaomu-promo-720p.mp4](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.2/zhaomu-promo-720p.mp4) — 68 秒 / 720p / 带声音 / 约 5.2 MB
+- **官网**：[ykp957.xyz](https://ykp957.xyz) — 下载页、云同步收费说明、隐私政策与更新日志都在这里
+- **Android 安装包**：[zhaomu-todo-0.17.8.apk](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.8/zhaomu-todo-0.17.8.apk) — arm64 单架构，约 45 MB，可直接覆盖安装旧版本，装好后的应用名是「朝暮Todo」
+- **Windows 安装包**：[zhaomu-todo-0.17.8-windows-setup.exe](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.8/zhaomu-todo-0.17.8-windows-setup.exe) — 64 位安装程序，约 31 MB，装完带开始菜单和桌面快捷方式；数据库和备份都在「文档」目录，覆盖升级不会动数据
+- **完整演示视频**：[zhaomu-promo-720p.mp4](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.8/zhaomu-promo-720p.mp4) — 68 秒 / 720p / 带声音 / 约 5.2 MB
 - **历史版本**：[Releases](https://github.com/kun957/ZhaoMu-Todo/releases)
 
 ## 这是什么
@@ -37,7 +38,51 @@
 
 同步服务端是一个独立的 Cloudflare Worker，代码在 [`worker/`](worker/) 里，可以自己部署；不想用就去「设置 → 云同步」里退出登录，本机数据一条不动。
 
-云同步分两条路：**自己部署服务端完全免费**（不配订阅开关就完全不拦）；用官方服务器则按订阅收费，新账号先送 14 天，到期后仍可下载数据但不能上传新改动。
+云同步分两条路：**自己部署服务端完全免费**；用官方服务器则按订阅收费，价格公开，到期后仍能把数据全部下载下来。下面单独说明。
+
+## 云同步与收费
+
+**软件本身不收费。** 朝暮Todo 以 GPL-3.0 开源，待办、笔记、日历、专注、统计这些本地功能全部免费，不注册、不联网也能完整使用，没有广告，也没有「高级版解锁本地功能」这种设计。唯一要付费的是：**用开发者提供的官方同步服务器**。
+
+| | 官方服务器 | 自己部署 |
+|---|---|---|
+| 费用 | 按订阅收费（月付 / 年付），也支持兑换码 | 完全免费 |
+| 需要准备 | 注册一个账号，在线开通 | 一个 Cloudflare 账号 + 一个已托管到 Cloudflare 的域名 |
+| 花多久 | 几分钟 | 约 10–15 分钟 |
+| 谁维护 | 开发者 | 你自己 |
+| 适合谁 | 不想折腾、想开箱即用 | 有域名、愿意自己动手，或想完全掌控数据 |
+
+### 为什么官方同步要收费
+
+朝暮Todo 是一个个人开发者在做，没有公司、没有投资、也没有广告收入。云同步不是「点一下开关」：它需要一台一直在线的服务器（Cloudflare Workers）、一个数据库（D1）、一个图片存储（R2），还要处理账号、邮箱验证码、数据清理和故障。这些每个月都会产生真实账单，靠「为爱发电」撑不住长期在线，所以官方实例按订阅收费——价格明码标出来，不玩先免费后涨价那一套。
+
+收费的边界很清楚：
+
+- **月付 ¥5 / 年付 ¥50**（默认档位；实际价格以 App 里「设置 → 云同步 → 开通专业版」显示为准，服务端可以调价，调价不用更新 App）
+- 也支持**兑换码**：7 天、30 天，或永久；朋友送的码在同一个页面兑换
+- **新注册账号不赠送时长**：注册只用邮箱验证码，注册完账号是「未开通」，开通后才能上传。记待办、专注、统计完全不受影响
+- 到期后有 **7 天宽限期**：还能把云端数据拉下来，只是不能再上传新的改动
+- 到期后**数据不会被扣住**：随时可以下载、导出 JSON，本机数据一直都在；续费后没上传的改动会自动补上
+- 自己部署服务端的人**看不到订阅入口，也不受任何限制**——代码里不配订阅开关就完全不拦
+
+### 不想付费：自己搭一个
+
+同步服务端是一个独立的 Cloudflare Worker，代码就在 [`worker/`](worker/) 里，不含任何私有配置，可以部署到你自己的 Cloudflare 账号：
+
+```bash
+cd worker
+cp wrangler.example.toml wrangler.toml   # 填自己的域名和 D1 id，这个文件不会入库
+npm install
+npx wrangler d1 create qingdan-sync
+npm run db:init
+npx wrangler deploy
+```
+
+装好 App 后在「设置 → 云同步 → 连接设置」里填你自己的 `https://` 地址即可。详细步骤、迁移和邮件配置见 [`worker/README.md`](worker/README.md)。
+
+> 说实话，自建有两个硬门槛：**需要一个域名**（`*.workers.dev` 在国内经常连不上，必须绑自己的域名），**需要会一点命令行**。所以它是给愿意动手的人准备的；不想折腾，就订阅官方服务器，省下的时间也是成本。
+
+官网的 [云同步与收费](https://ykp957.xyz/sync.html) 页把这两条路、价格和到期规则写在一起，可以发给不想看仓库的人。
 
 ## 界面
 
@@ -141,7 +186,7 @@
 
 「设置 → 云同步」默认是空的，不登录什么都不发生；要用多设备时：
 
-- **一个账号一份数据**：注册一个账号就等于开通一份同步空间，手机、电脑登录同一个账号，自动对上同一份待办，不用再手抄同步码
+- **一个账号一份数据**：注册一个账号对应一份同步空间，手机、电脑登录同一个账号，自动对上同一份待办，不用再手抄同步码。注册本身免费，用官方服务器时再开通专业版（见上一节）
 - **自动同步**：改完过几秒自动推到云端；打开 App 或切回前台自动拉一次（30 秒内不重复请求），也可以手动点「立即同步」
 - **扫码接手**：另一台设备已经连着的，在云同步页点「显示配对二维码」，新设备扫一下就能接手；配对码 5 分钟有效、只能用一次，二维码里不放长期凭据
 - **换设备只登录**：重装 App 或换手机，登录同一个账号就能接上；不用恢复码
@@ -150,7 +195,7 @@
 - **本地永远优先**：任务始终存在这台设备上，云同步只是让另一台设备也能看到同一份；没网、退出登录都不影响已经记下的内容
 - **笔记图片也同步**：笔记正文里的图片会传到云端，另一台设备打开同一篇笔记时逐张取回；设置页的「笔记图片」显示还有几张没传上去，也能手动点「立即上传」
 - **自己选的服务器**：App 不内置服务地址，在「连接设置」里填自己部署的（服务端代码在 [`worker/`](worker/)，可以部署到自己的 Cloudflare 账号）
-- **专业版订阅**：只有用官方服务器时才出现。账号卡显示「剩余 N 天」，到期前 7 天变红提醒；「续费 / 兑换码」里输入兑换码立刻开通。自己部署服务端的人看不到这一块，也不受任何限制
+- **专业版订阅**：只有用官方服务器时才出现。账号卡显示「专业版 · 剩余 N 天」，到期前 7 天变红提醒；「开通 / 续费」里可以扫码付款，或有兑换码直接兑换。新注册不赠送时长，到期后仍能下载数据、只是不能上传。自己部署服务端的人看不到这一块，也不受任何限制
 
 > 图片走独立的 blob 通道（R2），任务和专注记录仍走原来的增量同步。老版本 Worker 没有图片路由时，App 会静默关闭图片同步并在设置页说明，不报错。
 > 删图是延迟的：彻底删除任务或删掉正文里的引用只做登记，云端 7 天后才真删（给还没同步到的设备留下载窗口）；重新上传同一张图会撤销登记，注销账号会连同整个空间的图片一起清理。
