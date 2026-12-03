@@ -19,7 +19,9 @@ import '../../data/sync_controller.dart';
 import '../calendar/calendar_page.dart';
 import '../calendar/calendar_providers.dart';
 import '../focus/focus_page.dart';
+import '../settings/purchase_page.dart';
 import '../settings/settings_page.dart';
+import '../settings/sync_page.dart';
 import '../stats/stats_page.dart';
 import 'day_page.dart';
 import 'task_providers.dart';
@@ -66,6 +68,13 @@ class _HomeShellState extends ConsumerState<HomeShell>
     SettingsPage(),
   ];
 
+  /// 截图 / 演示用开关，靠 `--dart-define` 注入，发布包默认为空、无任何影响。
+  ///
+  /// * `DEMO_PAGE=sync`：启动后直接打开「设置 → 云同步」，省掉手点。
+  /// * `DEMO_REDEEM=<兑换码>`：页面停一会儿后自动兑换，用来截「续费后」。
+  static const String _demoPage = String.fromEnvironment('DEMO_PAGE');
+  static const String _demoRedeem = String.fromEnvironment('DEMO_REDEEM');
+
   @override
   void initState() {
     super.initState();
@@ -80,8 +89,44 @@ class _HomeShellState extends ConsumerState<HomeShell>
     //    冷启动不会触发 resumed 回调，不在这里建就没有别的时机。
     ref.read(syncControllerProvider);
     _scheduleMidnightRefresh();
-    // 等第一帧画完再弹「找到自动备份」的对话框，避免和启动动画抢焦点
-    WidgetsBinding.instance.addPostFrameCallback((_) => _offerAutoRestore());
+    // 等第一帧画完再弹「找到自动备份」的对话框，避免和启动动画抢焦点。
+    // 演示模式下不弹：那会盖住要截的云同步页。
+    if (_demoPage == 'sync') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openDemoSyncPage());
+    } else if (_demoPage == 'purchase') {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _openDemoPurchasePage());
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _offerAutoRestore());
+    }
+  }
+
+  /// 演示用：直接打开「开通专业版」页。
+  Future<void> _openDemoPurchasePage() async {
+    if (!mounted) return;
+    await Navigator.of(context).push(
+      MaterialPageRoute<void>(builder: (_) => const PurchasePage()),
+    );
+  }
+
+  /// 演示用：直接打开云同步页；给了兑换码就停一会儿自动兑换一次。
+  ///
+  /// 两个状态各留够截图时间：前 14 秒是「试用中」，兑换后是「已续费」。
+  Future<void> _openDemoSyncPage() async {
+    if (!mounted) return;
+    unawaited(
+      Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const SyncPage()),
+      ),
+    );
+    if (_demoRedeem.isEmpty) return;
+    await Future<void>.delayed(const Duration(seconds: 14));
+    if (!mounted) return;
+    try {
+      await ref.read(syncControllerProvider.notifier).redeem(_demoRedeem);
+      debugPrint('[demo] 兑换成功');
+    } catch (error) {
+      debugPrint('[demo] 兑换失败：$error');
+    }
   }
 
   @override

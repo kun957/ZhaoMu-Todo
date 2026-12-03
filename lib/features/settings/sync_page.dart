@@ -13,6 +13,7 @@ import '../../data/sync_pair.dart';
 import '../../data/sync_store.dart';
 import 'account_page.dart';
 import 'account_security_page.dart';
+import 'purchase_page.dart';
 import 'sync_pair_page.dart';
 import 'sync_scan_page.dart';
 
@@ -273,6 +274,18 @@ class _SyncPageState extends ConsumerState<SyncPage> {
     await ref.read(syncControllerProvider.notifier).refresh();
   }
 
+  /// 打开「开通专业版」页：扫码付款 / 兑换码都在那里。
+  Future<void> _openRedeem() async {
+    if (_busy) return;
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const PurchasePage()),
+    );
+    if (!mounted) return;
+    await _load();
+    if (!mounted) return;
+    await ref.read(syncControllerProvider.notifier).refresh();
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -302,9 +315,11 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                       syncing: state.syncing,
                       pending: state.pending,
                       busy: _busy,
+                      subscription: state.subscription,
                       onSync: _syncNow,
                       onSecurity: _openSecurity,
                       onLogout: _disconnect,
+                      onRedeem: _openRedeem,
                     )
                   else
                     _BindCard(
@@ -592,18 +607,42 @@ class _AccountCard extends StatelessWidget {
     required this.syncing,
     required this.pending,
     required this.busy,
+    required this.subscription,
     required this.onSync,
     required this.onSecurity,
     required this.onLogout,
+    required this.onRedeem,
   });
 
   final String username;
   final bool syncing;
   final int pending;
   final bool busy;
+
+  /// 专业版状态。null = 服务端是老部署，没这个概念，整块不显示。
+  final SyncSubscription? subscription;
+
   final VoidCallback onSync;
   final VoidCallback onSecurity;
   final VoidCallback onLogout;
+  final VoidCallback onRedeem;
+
+  /// 账号卡副标题：有订阅信息就说明专业版状态，否则退回通用文案。
+  String get _subtitle {
+    final sub = subscription;
+    if (sub == null) return '已登录 · 手机和电脑共用一份待办';
+    if (sub.isActive) return '专业版 · 剩余 ${sub.daysLeft} 天';
+    if (sub.inGrace) return '已到期 · 还能读，续费后才能继续上传';
+    return '已到期 · 数据仍可下载';
+  }
+
+  /// 快到期或已经到期时副标题上色，别让人漏看。
+  Color? _subtitleColor(ColorScheme scheme) {
+    final sub = subscription;
+    if (sub == null) return null;
+    if (sub.isActive && !sub.expiringSoon) return null;
+    return scheme.error;
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -671,12 +710,18 @@ class _AccountCard extends StatelessWidget {
                       ),
                       const SizedBox(height: 2),
                       Text(
-                        '已登录 · 手机和电脑共用一份待办',
-                        style: theme.textTheme.bodySmall,
+                        _subtitle,
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: _subtitleColor(scheme),
+                        ),
                       ),
                     ],
                   ),
                 ),
+                if (subscription != null) ...[
+                  const SizedBox(width: 10),
+                  _PlanBadge(subscription: subscription!),
+                ],
               ],
             ),
           ),
@@ -698,6 +743,23 @@ class _AccountCard extends StatelessWidget {
             endIndent: 18,
             color: scheme.outlineVariant.withValues(alpha: 0.5),
           ),
+          // 只有服务端带订阅信息时才出现这一行：连老部署的人看不到，
+          // 也就不会去点一个不存在的入口。
+          if (subscription != null) ...[
+            _ActionTile(
+              title: '开通 / 续费',
+              subtitle: (subscription?.isActive ?? false)
+                  ? '到期前续费，剩余天数顺延'
+                  : '扫码开通专业版，或用兑换码',
+              onTap: busy ? null : onRedeem,
+            ),
+            Divider(
+              height: 1,
+              indent: 18,
+              endIndent: 18,
+              color: scheme.outlineVariant.withValues(alpha: 0.5),
+            ),
+          ],
           _ActionTile(
             title: '账号安全',
             subtitle: '邮箱、密码、注销账号',
@@ -716,6 +778,51 @@ class _AccountCard extends StatelessWidget {
             onTap: busy ? null : onLogout,
           ),
         ],
+      ),
+    );
+  }
+}
+
+/// 账号卡右侧的专业版徽章。
+///
+/// 三种样子：正常（主色）/ 快到期（错误色，直接写还剩几天）/ 已到期（灰）。
+class _PlanBadge extends StatelessWidget {
+  const _PlanBadge({required this.subscription});
+
+  final SyncSubscription subscription;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final String label;
+    final Color color;
+    if (subscription.isActive) {
+      label = subscription.expiringSoon
+          ? '${subscription.daysLeft} 天后到期'
+          : '专业版';
+      color = subscription.expiringSoon ? scheme.error : scheme.primary;
+    } else if (subscription.inGrace) {
+      label = '已到期';
+      color = scheme.error;
+    } else {
+      label = '已到期';
+      color = scheme.outline;
+    }
+
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 9, vertical: 4),
+      decoration: BoxDecoration(
+        color: color.withValues(alpha: 0.10),
+        borderRadius: BorderRadius.circular(999),
+        border: Border.all(color: color.withValues(alpha: 0.35)),
+      ),
+      child: Text(
+        label,
+        style: TextStyle(
+          fontSize: 11,
+          fontWeight: FontWeight.w600,
+          color: color,
+        ),
       ),
     );
   }

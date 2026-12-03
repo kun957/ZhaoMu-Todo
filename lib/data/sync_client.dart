@@ -102,6 +102,199 @@ class PullOutcome {
   final bool hasMore;
 }
 
+/// 专业版订阅状态。
+///
+/// 状态和剩余天数**都由服务端算**，这里只负责搬运和展示，不在客户端用
+/// `expiresAt` 重算一遍：两边时钟或时区差一点，就会出现「界面说到期、
+/// 服务端还能推」这种自相矛盾的画面。
+class SyncSubscription {
+  const SyncSubscription({
+    required this.plan,
+    required this.state,
+    required this.expiresAt,
+    required this.daysLeft,
+    required this.canPush,
+  });
+
+  /// `official`（官方空间，可能有效也可能过期）/ `free`。
+  final String plan;
+
+  /// `trial`（试用中）/ `active`（已开通）/ `grace`（过期但仍能读）/
+  /// `expired`（已停写）。
+  final String state;
+
+  /// 到期时间；null 表示从未开通。
+  final DateTime? expiresAt;
+
+  /// 剩余天数：有效期是订阅剩余，宽限期是「还能写几天」。
+  final int daysLeft;
+
+  /// 还能不能往上推。**拉取永远可以**，所以没有对应的 canPull。
+  final bool canPush;
+
+  /// 试用中或已开通 —— 界面上统一按「有效」显示。
+  bool get isActive => state == 'trial' || state == 'active';
+
+  /// 刚过期，还能读不能写。
+  bool get inGrace => state == 'grace';
+
+  /// 彻底过期。
+  bool get isExpired => state == 'expired';
+
+  /// 快到期了（≤7 天），界面上用醒目颜色提醒续费。
+  bool get expiringSoon => isActive && daysLeft <= 7;
+
+  static SyncSubscription? tryParse(Object? raw) {
+    if (raw is! Map) return null;
+    final state = '${raw['state'] ?? ''}'.trim();
+    if (state.isEmpty) return null;
+    final ms = _int(raw['expiresAt']);
+    return SyncSubscription(
+      plan: '${raw['plan'] ?? 'official'}'.trim(),
+      state: state,
+      expiresAt: ms > 0 ? DateTime.fromMillisecondsSinceEpoch(ms) : null,
+      daysLeft: _int(raw['daysLeft']),
+      canPush: raw['canPush'] == true,
+    );
+  }
+
+  static int _int(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+}
+
+/// 一个购买档位。
+class BillingPlan {
+  const BillingPlan({
+    required this.days,
+    required this.amountCents,
+    required this.label,
+  });
+
+  final int days;
+
+  /// 金额（分）。用分而不是浮点：金额参与展示和核对，不该有精度误差。
+  final int amountCents;
+
+  /// 「月付」/「年付」。
+  final String label;
+
+  /// 给人看的价格文案，例如 `¥8`。
+  String get priceText {
+    if (amountCents % 100 == 0) return '¥${amountCents ~/ 100}';
+    return '¥${(amountCents / 100).toStringAsFixed(2)}';
+  }
+
+  static BillingPlan? tryParse(Object? raw) {
+    if (raw is! Map) return null;
+    final days = _int(raw['days']);
+    if (days <= 0) return null;
+    return BillingPlan(
+      days: days,
+      amountCents: _int(raw['amountCents']),
+      label: '${raw['label'] ?? ''}'.trim(),
+    );
+  }
+
+  static int _int(Object? value) {
+    if (value is int) return value;
+    if (value is num) return value.toInt();
+    if (value is String) return int.tryParse(value) ?? 0;
+    return 0;
+  }
+}
+
+/// 购买页需要的服务端配置：价格、收款码、提示语。
+class BillingConfig {
+  const BillingConfig({
+    required this.payQrUrl,
+    required this.plans,
+    required this.hint,
+  });
+
+  /// 收款码图片地址；空串表示服务端没配，界面上只显示金额和订单号。
+  final String payQrUrl;
+  final List<BillingPlan> plans;
+  final String hint;
+
+  static BillingConfig fromJson(Map<String, dynamic> data) {
+    final raw = data['plans'];
+    return BillingConfig(
+      payQrUrl: '${data['payQrUrl'] ?? ''}'.trim(),
+      hint: '${data['hint'] ?? ''}'.trim(),
+      plans: <BillingPlan>[
+        if (raw is List)
+          for (final item in raw)
+            if (BillingPlan.tryParse(item) case final plan?) plan,
+      ],
+    );
+  }
+}
+
+/// 一笔购买订单。
+class BillingOrder {
+  const BillingOrder({
+    required this.id,
+    required this.days,
+    required this.amountCents,
+    required this.status,
+    required this.shortCode,
+    this.expiresAt,
+    this.paidAt,
+    this.reused = false,
+  });
+
+  final String id;
+  final int days;
+  final int amountCents;
+
+  /// `pending`（等付款）/ `submitted`（已点「我已付款」）/ `paid` / `expired`。
+  final String status;
+
+  /// 用户要填在支付备注里的短码。
+  final String shortCode;
+
+  final DateTime? expiresAt;
+  final DateTime? paidAt;
+
+  /// 复用了之前那张还没关的单（用户重复点「开通」）。
+  final bool reused;
+
+  bool get isPaid => status == 'paid';
+  bool get isClosed => status == 'expired';
+
+  /// 给人看的价格文案，例如 `¥8`。
+  String get priceText {
+    if (amountCents % 100 == 0) return '¥${amountCents ~/ 100}';
+    return '¥${(amountCents / 100).toStringAsFixed(2)}';
+  }
+
+  static BillingOrder fromJson(Map<String, dynamic> data) {
+    final id = '${data['id'] ?? ''}'.trim();
+    if (id.isEmpty) {
+      throw const SyncApiException('服务端没有返回订单号');
+    }
+    return BillingOrder(
+      id: id,
+      days: BillingPlan._int(data['days']),
+      amountCents: BillingPlan._int(data['amountCents']),
+      status: '${data['status'] ?? 'pending'}'.trim(),
+      shortCode: '${data['shortCode'] ?? ''}'.trim(),
+      expiresAt: _time(data['expiresAt']),
+      paidAt: _time(data['paidAt']),
+      reused: data['reused'] == true,
+    );
+  }
+
+  static DateTime? _time(Object? value) {
+    final ms = BillingPlan._int(value);
+    return ms > 0 ? DateTime.fromMillisecondsSinceEpoch(ms) : null;
+  }
+}
+
 /// 服务端概况，设置页用来显示「云端有多少条」。
 class SyncServerStatus {
   const SyncServerStatus({
@@ -109,12 +302,16 @@ class SyncServerStatus {
     required this.changes,
     required this.devices,
     required this.lastSeq,
+    this.subscription,
   });
 
   final int records;
   final int changes;
   final int devices;
   final int lastSeq;
+
+  /// 专业版状态。老部署的服务端不返回这个字段，所以允许为空。
+  final SyncSubscription? subscription;
 }
 
 /// 新建空间的结果。
@@ -226,6 +423,7 @@ class AccountInfo {
     required this.devices,
     this.email = '',
     this.emailVerified = false,
+    this.subscription,
   });
 
   final String username;
@@ -238,6 +436,9 @@ class AccountInfo {
   /// 邮箱是否已验证过。未验证的邮箱不能用来找回密码。
   final bool emailVerified;
 
+  /// 专业版状态。老部署的服务端不返回这个字段，所以允许为空。
+  final SyncSubscription? subscription;
+
   static AccountInfo fromJson(Map<String, dynamic> data) {
     final raw = data['devices'];
     return AccountInfo(
@@ -245,6 +446,7 @@ class AccountInfo {
       spaceId: '${data['spaceId'] ?? ''}',
       email: '${data['email'] ?? ''}'.trim(),
       emailVerified: data['emailVerified'] == true,
+      subscription: SyncSubscription.tryParse(data['subscription']),
       devices: <AccountDevice>[
         if (raw is List)
           for (final item in raw)
@@ -322,6 +524,7 @@ class SyncClient {
       changes: _asInt(data['changes']),
       devices: _asInt(data['devices']),
       lastSeq: _asInt(data['lastSeq']),
+      subscription: SyncSubscription.tryParse(data['subscription']),
     );
   }
 
@@ -522,6 +725,53 @@ class SyncClient {
   Future<AccountInfo> me() async {
     final data = await _get('/account/me');
     return AccountInfo.fromJson(data);
+  }
+
+  /// 用兑换码开通 / 续期专业版。
+  ///
+  /// 一个码只能用一次；重复兑换服务端会回 409，这里直接抛出那句人话。
+  /// 老部署的服务端没有这个接口（返回 404），会走通用的「找不到同步接口」。
+  Future<SyncSubscription> redeem(String code) async {
+    final data = await _post('/account/redeem', <String, dynamic>{
+      'code': code,
+    });
+    final subscription = SyncSubscription.tryParse(data);
+    if (subscription == null) {
+      throw const SyncApiException('服务端没有返回订阅信息，确认地址指向的是新版同步服务');
+    }
+    return subscription;
+  }
+
+  // ---------------------------------------------------------------- 购买
+
+  /// 价格、收款码、提示语。都从服务端拿，改价格不用发新版 App。
+  Future<BillingConfig> billingConfig() async {
+    return BillingConfig.fromJson(await _get('/billing/config'));
+  }
+
+  /// 下一单。
+  ///
+  /// 服务端可能直接复用一张还没关的单（`reused` 为 true）—— 用户重复点
+  /// 「开通」不该在后台堆一屏订单。
+  Future<BillingOrder> createOrder(int days) async {
+    final data = await _post('/billing/order', <String, dynamic>{
+      'days': days,
+    });
+    return BillingOrder.fromJson(data);
+  }
+
+  /// 查订单状态。购买页靠它轮询「有没有被核销」。
+  Future<BillingOrder> getOrder(String id) async {
+    return BillingOrder.fromJson(await _get('/billing/order/$id'));
+  }
+
+  /// 用户点「我已付款」：把单子推到 submitted，等你核对。
+  Future<BillingOrder> submitOrder(String id) async {
+    final data = await _post(
+      '/billing/order/$id/submit',
+      const <String, dynamic>{},
+    );
+    return BillingOrder.fromJson(data);
   }
 
   /// 改密码。

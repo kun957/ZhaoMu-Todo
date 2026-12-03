@@ -7,8 +7,12 @@
 | 文件 | 用途 | 规格 | 大小 |
 |---|---|---|---|
 | `zhaomu-promo-preview.gif` | README 里自动播放的完整演示（无声） | 640×360 / 8 fps / 68 秒 / 96 色 | 约 9.8 MB |
-| `zhaomu-promo-720p.mp4` | 720p 带声音版，文字链指向 Release 下载 | 1280×720 / H.264 CRF 22 / AAC 96k / 68 秒 | 约 5.2 MB |
 | `zhaomu-promo-poster.jpg` | 封面图（Release 页 / 外链预览用） | 1280×720 JPEG | 约 30 KB |
+
+> **720p 带声音那版不进仓库。** README 里指向的是 Release 资产，本地这份
+> 放在仓库外（`internal/video/zhaomu-promo-720p.mp4`）—— 5 MB 的二进制
+> 进了 git 就再也删不掉了，而它只作为上传 Release 的中间产物。
+> GIF 是例外：README 顶部直接引用它，必须留在仓库里。
 
 > **首帧就是封面**：源片开场是从黑场淡入的，直接放到浏览器里只会看到一片暗色。
 > 所以压片时在前面拼了一张 1.5 秒的标题卡（logo + 「朝暮Todo」+ 「把今天，做完成」），
@@ -64,7 +68,7 @@ $tmp = "promo-video\out"
 # 5) 720p 下载版
 & $ff -y -i "$tmp\master.mp4" -vf "scale=1280:720" -c:v libx264 -profile:v high `
   -preset slow -crf 22 -pix_fmt yuv420p -g 60 -c:a aac -b:a 96k -ac 2 `
-  -movflags +faststart "todo\docs\video\zhaomu-promo-720p.mp4"
+  -movflags +faststart "internal\video\zhaomu-promo-720p.mp4"
 
 # 6) 完整 GIF（8 fps + 96 色 + 有序抖动）
 & $ff -y -i "$tmp\master.mp4" -filter_complex "scale=640:-2:flags=lanczos,split[a][b];[a]palettegen=max_colors=96:stats_mode=diff[p];[b][p]paletteuse=dither=bayer:bayer_scale=4:diff_mode=rectangle" `

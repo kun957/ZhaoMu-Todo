@@ -73,17 +73,26 @@ npm run db:init
 npm run db:migrate
 ```
 
-迁移做四件事，按顺序都要跑：
+迁移按顺序都要跑：
 
 ```bash
 npm run db:migrate         # 0002：accounts / tokens / login_attempts
 npm run db:migrate:email   # 0003：accounts.email + email_codes
 npm run db:migrate:invite  # 0004：invite_codes（一次性邀请码）
 npm run db:migrate:signup  # 0005：signup_codes（注册前发邮箱验证码）
+npm run db:migrate:subs    # 0006：subscriptions + redeem_codes（专业版订阅）
+npm run db:migrate:orders  # 0007：orders（扫码付费订单）
+npm run db:migrate:email-unique  # 0008：一个邮箱只归一个账号（部分唯一索引）
 ```
 
+`0008` 建索引前**必须先查重**，有重复时语句会失败（这是刻意的），
+先跑 `SELECT email, COUNT(*) FROM accounts WHERE email IS NOT NULL
+AND email != '' AND email_verified = 1 GROUP BY email HAVING COUNT(*) > 1`
+人工确认留哪个账号，再执行迁移。详见迁移文件头部注释。
+
 `0002` 建账号体系，`0003` 加邮箱联动，`0004` 加一次性邀请码，`0005`
-加注册验证码表。旧数据（`spaces` / `records` / `changes` / `devices` /
+加注册验证码表，`0006` 加专业版订阅和兑换码（**会给所有存量空间补 90 天**，
+避免上线当天全员断供）。旧数据（`spaces` / `records` / `changes` / `devices` /
 `pair_codes`）不动，老同步码**继续有效** —— 老设备升级后可以在 App 里
 「绑定账号」转正。
 
@@ -109,6 +118,12 @@ PASSWORD_ITERATIONS = "100000"
 
 # 发件人。必须和 Resend 里验证过的域名一致。
 MAIL_FROM = "朝暮Todo <noreply@sync.example.com>"
+
+# 订阅拦截总开关。不配 = 不拦截（新装的时候先用这个）。
+# 设 "1" 之后，专业版过期（含 7 天宽限期）的空间不能再 /sync/push。
+# 上线顺序必须是「先部署（关）、观察一两天、再打开」，否则存量用户会
+# 在部署那一刻集体同步失败。
+SUBSCRIPTION_ENFORCE = "0"
 ```
 
 ### 只给指定的人开空间（一次性邀请码）
@@ -228,6 +243,7 @@ curl -H "Authorization: Bearer <token>" https://sync.example.com/sync/status
 | POST | `/account/bind` | 老空间补绑账号（迁移用）；当前 token 会转正进 `tokens` 表 |
 | POST | `/account/password` | 改密码。已登录设备**不需要旧密码**（传了 `oldPassword` 才会校验） |
 | POST | `/account/recovery/rotate` | **已停用**：固定返回 410，不会再生出恢复码 |
+| POST | `/account/redeem` | 用兑换码开通 / 续期专业版，一个码只能用一次 |
 | POST | `/account/email` | 设置 / 更换邮箱，发验证码 |
 | POST | `/account/email/verify` | 提交 6 位验证码，邮箱绑定生效 |
 | POST | `/account/logout` | 吊销当前这枚 token，其它设备不受影响 |
@@ -265,6 +281,108 @@ curl -H "Authorization: Bearer <token>" https://sync.example.com/sync/status
   - `/account/password/forgot` 对不存在的邮箱也返回同一句，防邮箱枚举
 - 登录失败：同一用户名 5 次锁 15 分钟；同一 IP 30 次锁 1 小时。
   用户名不存在时也照样跑一遍 PBKDF2，避免「响应快 = 这个名字没注册」的枚举。
+
+### 专业版订阅（自己搭的人可以整段忽略）
+
+官方服务器按订阅收费；**自己部署的不受影响**：不配 `SUBSCRIPTION_ENFORCE`
+就完全不拦同步，`subscriptions` 表里没有行也照常用。
+
+状态全由 `expires_at` 推出来（不存 status 列，避免状态和时间打架）：
+
+| 距到期 | 状态 | 能拉 | 能推 |
+|---|---|---|---|
+| 未到期 | `trial` / `active` | ✅ | ✅ |
+| 过期 0–7 天 | `grace` | ✅ | ❌ |
+| 过期 7 天以上 | `expired` | ✅ | ❌ |
+
+- **新账号送 14 天**（`TRIAL_DAYS`，在 `src/index.ts` 顶部）
+- **拉取永远不拦**：到期后用户仍然能把数据全部导出去，这是不被骂的底线
+- 推送被拒时返回 **402**，body 里有 `expiresAt` 和一句给用户看的人话
+- 迁移脚本会给**所有存量空间补 90 天**（`source = 'grandfather'`），
+  不做这一步的话，打开拦截的那一刻就是全员断供
+
+生成兑换码（一个码只能用一次，用掉即作废）：
+
+```powershell
+cd todo/worker
+powershell -ExecutionPolicy Bypass -File new-redeem.ps1 -Days 30 -Note "给老王"
+powershell -ExecutionPolicy Bypass -File new-redeem.ps1 -Days 365 -Note "年付"
+```
+
+服务端只存 SHA-256，**脚本跑完就看不到明文了**。用户在 App 的
+「设置 → 云同步 → 续费 / 兑换码」里输入，剩余天数往后顺延（还没到期就续
+不会吞掉剩下的天数）。
+
+上线顺序（重要，别跳步）：
+
+1. `npm run db:migrate:subs`
+2. `npx wrangler deploy` —— 这一版**先别配** `SUBSCRIPTION_ENFORCE`
+3. 观察一两天，确认 `/sync/status` 里每个人都有 `subscription`
+4. 配上 `SUBSCRIPTION_ENFORCE = "1"` 再部署一次
+
+上线顺序不照做的话，最坏情况是存量用户集体断供：先跑迁移（里面有 90 天
+补丁），部署时先别开 `SUBSCRIPTION_ENFORCE`，观察一两天再打开。
+
+### 扫码付费（可选，自己搭的人可以整段忽略）
+
+个人收款码**没有支付回调**，所以这里走半自动闭环：
+
+```
+下单 → 用户付款时把 6 位短码填进备注 → 点「我已付款」
+     → 你核对到账，跑一条命令核销 → 订阅自动加天数
+```
+
+App 里「设置 → 云同步 → 开通 / 续费」就是这个流程；用户付完钱回页面
+点一下，购买页会自己轮询到你核销为止。
+
+要配三个东西（都可以不配，不配就走默认）：
+
+```toml
+[vars]
+# 收款码图片地址（https）。App 购买页直接显示它，换码不用发新版 App。
+PAY_QR_URL = "https://你的图床/pay-qr.png"
+
+# 价格（分）。默认月付 800 = ¥8，年付 6800 = ¥68。
+PRICE_MONTH_CENTS = "800"
+PRICE_YEAR_CENTS = "6800"
+```
+
+管理密钥必须用 secret 存（**不配的话核销接口直接 503**，不会变成人人可核销）：
+
+```bash
+npx wrangler secret put ADMIN_TOKEN
+```
+
+日常操作：
+
+```powershell
+cd todo/worker
+$env:ADMIN_TOKEN = "你配的那个密钥"
+
+# 看近 48 小时待核销的订单
+powershell -ExecutionPolicy Bypass -File confirm-order.ps1 -List
+
+# 按用户付款备注里的短码核销（也可以直接给订单 uuid）
+powershell -ExecutionPolicy Bypass -File confirm-order.ps1 -Order AB12CD
+```
+
+核销是幂等的：同一笔重复执行只会提示「之前已经核销过」，不会重复加天数。
+
+新增接口：
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/billing/config` | 价格档位、收款码、提示语 |
+| POST | `/billing/order` | 下单（同一空间只保留一张未支付的单） |
+| GET | `/billing/order/:id` | 查订单状态（App 轮询用） |
+| POST | `/billing/order/:id/submit` | 用户点「我已付款」 |
+| GET | `/billing/orders` | 待核销列表（需 `x-admin-token`） |
+| POST | `/billing/confirm` | 核销并开通（需 `x-admin-token`） |
+| POST | `/billing/notify` | 第三方平台回调，**现在是 501 占位** |
+
+> 以后要接第三方聚合支付：在 `/billing/notify` 里补验签、把平台订单号写进
+> `orders.external_id`（唯一索引挡住重复回调），然后复用 `confirm` 那套
+> 「条件更新 + 加天数」。订单模型和 App 界面都不用动。
 
 ### 注销账号（删除同步空间）
 

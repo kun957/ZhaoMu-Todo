@@ -114,6 +114,23 @@ class SyncService {
     );
 
     final client = _clientFor(config);
+
+    // 顺手刷新专业版状态。放在最前面：即使后面 push 被 402 挡下，
+    // 本地缓存也已经变成准确的「已到期」，界面不会还挂着「剩余 20 天」。
+    // 刷新失败不抛：老部署的服务端不返回这个字段，订阅状态沿用缓存即可，
+    // 连接问题留给后面的 pull / push 去报。
+    try {
+      final subscription = (await client.status()).subscription;
+      if (subscription != null) {
+        await _store.saveSubscription(
+          state: subscription.state,
+          expiresAt: subscription.expiresAt,
+        );
+      }
+    } on SyncApiException {
+      // 忽略：真正的错误由下面的拉取和推送来报。
+    }
+
     var lastSeq = config.lastSeq;
     var pulled = 0;
     var pushed = 0;
@@ -452,6 +469,56 @@ class SyncService {
       _clientKey = key;
     }
     return _client!;
+  }
+
+  /// 用兑换码开通 / 续期专业版。
+  ///
+  /// 成功后把新到期时间写进本地缓存：界面立刻能显示新的剩余天数，
+  /// 下次离线开机也不会退回旧值。
+  Future<SyncSubscription> redeem(String code) async {
+    final config = await _store.load();
+    if (!config.configured) {
+      throw const SyncApiException('还没有填写服务地址和同步码');
+    }
+    final subscription = await _clientFor(config).redeem(code);
+    await _store.saveSubscription(
+      state: subscription.state,
+      expiresAt: subscription.expiresAt,
+    );
+    return subscription;
+  }
+
+  /// 购买页的价格、收款码和提示语。
+  Future<BillingConfig> billingConfig() async {
+    final client = await _clientForConfig();
+    return client.billingConfig();
+  }
+
+  /// 下一单。价格和天数由服务端定，这里只传档位。
+  Future<BillingOrder> createOrder(int days) async {
+    final client = await _clientForConfig();
+    return client.createOrder(days);
+  }
+
+  /// 查订单状态（购买页轮询用）。
+  Future<BillingOrder> getOrder(String id) async {
+    final client = await _clientForConfig();
+    return client.getOrder(id);
+  }
+
+  /// 用户点「我已付款」。
+  Future<BillingOrder> submitOrder(String id) async {
+    final client = await _clientForConfig();
+    return client.submitOrder(id);
+  }
+
+  /// 拿一个已经读好配置的客户端；没配置就直接报人话。
+  Future<SyncClient> _clientForConfig() async {
+    final config = await _store.load();
+    if (!config.configured) {
+      throw const SyncApiException('还没有填写服务地址和同步码');
+    }
+    return _clientFor(config);
   }
 
   /// 应用退出时关掉连接池。

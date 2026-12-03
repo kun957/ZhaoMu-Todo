@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.17.2';
+const String kAppVersion = '0.17.5';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 56;
+const int kAppBuild = 59;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,86 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.17.5',
+    date: '2026-12-03',
+    title: '账号挪到了设置页最上面',
+    summary: '和大多数 App 一样，进「设置」第一眼就是账号：登录了显示账号名，'
+        '没登录就摆一个「登录」，不用再往下滑找云同步。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '「设置」页最上面新增账号卡：已登录时显示头像和账号名，'
+        '同步中、等待上传、上次同步失败都会直接写在卡片上',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '没登录时卡片只留一行「不登录也能离线使用」加一个「登录」按钮，'
+        '点一下直接到登录框，不用先进云同步页',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '点卡片本身仍然进云同步页；原来排在中间的「云同步」那一项已经合并进这张卡',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.17.4',
+    date: '2026-12-03',
+    title: '开通专业版可以直接扫码付款了',
+    summary: '以前只有兑换码，还得先找你要码。现在「设置 → 云同步 → 开通 / 续费」'
+        '里选月付或年付，直接扫收款码付款，付完回页面点一下就会自动开通。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '新增「开通专业版」页：选月付 / 年付 → 扫码付款 → 填订单号 → 点「我已付款」',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '付款后不用反复退出重进：页面会自己盯着订单，确认到账后直接变成「已开通」',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '兑换码入口挪到了同一个页面（「有兑换码？」），买单次卡密的人还从这里进',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '价格和收款码都由服务端下发：以后调价、换收款码都不用更新 App',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.17.3',
+    date: '2026-12-03',
+    title: '用官方同步要订阅了，自己搭服务器照旧免费',
+    summary: '云同步分两条路：自己部署同步服务器的人继续免费用，'
+        '不想折腾、直接用官方服务器的，注册后先送 14 天，之后按月订阅。'
+        '到期也不会锁住你的数据，随时能把待办全部下载下来。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '新注册的账号送 14 天专业版，到期前都能正常同步',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '「设置 → 云同步」的账号卡上会显示「专业版 · 剩余 N 天」，'
+        '只剩 7 天以内时变成醒目的红色',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '账号卡新增「续费 / 兑换码」：买到兑换码后填进去立刻开通，剩余天数往后顺延',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '到期后仍然可以下载云端数据、也能导出备份，只是新的改动不再上传；'
+        '续费后剩下没上传的改动会自动补上',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '自己部署同步服务器的人不受影响：不显示订阅、不限制同步，和以前完全一样',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.17.2',
     date: '2026-12-02',
@@ -266,7 +346,7 @@ const List<ChangelogEntry> kChangelog = [
       ChangeItem(
         ChangeKind.fix,
         '注册时填了邮箱、点「注册」却提示邮箱验证码没发出去的问题修好了；'
-            '现在注册完会正常弹出输入验证码，验证通过邮箱就绑上了',
+        '现在注册完会正常弹出输入验证码，验证通过邮箱就绑上了',
       ),
     ],
   ),
@@ -296,7 +376,7 @@ const List<ChangelogEntry> kChangelog = [
       ChangeItem(
         ChangeKind.improve,
         '注册时的「邀请码」不再标「可选」：服务端开了邀请制就必须填，'
-            '一个码只能创建一份同步空间',
+        '一个码只能创建一份同步空间',
       ),
     ],
   ),
@@ -311,17 +391,17 @@ const List<ChangelogEntry> kChangelog = [
       ChangeItem(
         ChangeKind.improve,
         '「设置 → 云同步」改成账号优先：没登录时只有「登录账号」「注册新账号」两个按钮，'
-            '不再一上来就要填服务地址和同步码',
+        '不再一上来就要填服务地址和同步码',
       ),
       ChangeItem(
         ChangeKind.improve,
         '登录后这一页就显示你的账号名和同步状态，可以直接点「立即同步」'
-            '「账号安全」「退出登录」',
+        '「账号安全」「退出登录」',
       ),
       ChangeItem(
         ChangeKind.improve,
         '服务地址、同步码、配对二维码都收进了最下面的「连接设置」折叠区，'
-            '默认看不见；老用户和自建服务的人照样找得到',
+        '默认看不见；老用户和自建服务的人照样找得到',
       ),
       ChangeItem(
         ChangeKind.improve,
@@ -330,7 +410,7 @@ const List<ChangelogEntry> kChangelog = [
       ChangeItem(
         ChangeKind.improve,
         '用旧同步码连着的设备会直接提示「给这台设备绑一个账号」，'
-            '绑完换手机就只要登录',
+        '绑完换手机就只要登录',
       ),
     ],
   ),
@@ -371,7 +451,8 @@ const List<ChangelogEntry> kChangelog = [
     version: '0.16.13',
     date: '2026-12-02',
     title: '删待办的提示会自己收掉了',
-    summary: '上一版删完待办，底部那条「已移到回收站 · 撤销」会一直挂着不走，得点掉才干净。现在显示 4 秒就自己收起来，想反悔照样能点「撤销」。',
+    summary:
+        '上一版删完待办，底部那条「已移到回收站 · 撤销」会一直挂着不走，得点掉才干净。现在显示 4 秒就自己收起来，想反悔照样能点「撤销」。',
     items: [
       ChangeItem(
         ChangeKind.fix,
@@ -407,7 +488,8 @@ const List<ChangelogEntry> kChangelog = [
     version: '0.16.11',
     date: '2026-12-01',
     title: '新建待办不用再点保存了',
-    summary: '以前新建或编辑待办都要点一下底部按钮才存下来，写了一堆才发现一关就没了。现在边写边存：标题、备注、日期、重复、优先级改完就自动进库，直接退出也不会丢。',
+    summary:
+        '以前新建或编辑待办都要点一下底部按钮才存下来，写了一堆才发现一关就没了。现在边写边存：标题、备注、日期、重复、优先级改完就自动进库，直接退出也不会丢。',
     items: [
       ChangeItem(
         ChangeKind.improve,
@@ -459,7 +541,8 @@ const List<ChangelogEntry> kChangelog = [
     version: '0.16.8',
     date: '2026-12-01',
     title: '云同步改用账号登录了',
-    summary: '以前换设备要手抄同步码，一断开就很难找回。现在注册一个账号就等于开通一份同步空间，手机和电脑登录同一个账号就自动对上；忘记密码还有恢复码兜底。',
+    summary:
+        '以前换设备要手抄同步码，一断开就很难找回。现在注册一个账号就等于开通一份同步空间，手机和电脑登录同一个账号就自动对上；忘记密码还有恢复码兜底。',
     items: [
       ChangeItem(
         ChangeKind.feature,
@@ -615,7 +698,8 @@ const List<ChangelogEntry> kChangelog = [
     version: '0.16.1',
     date: '2026-11-30',
     title: '笔记图片跟着备份走了',
-    summary: '之前备份只带笔记正文，卸载或换机后笔记里的图片会变成「图片缺失」。现在图片会自动存到「文档/朝暮Todo/attachments」，恢复时一起回来。',
+    summary:
+        '之前备份只带笔记正文，卸载或换机后笔记里的图片会变成「图片缺失」。现在图片会自动存到「文档/朝暮Todo/attachments」，恢复时一起回来。',
     items: [
       ChangeItem(
         ChangeKind.fix,

@@ -20,6 +20,7 @@ class SyncState {
     this.lastSyncedAt,
     this.error,
     this.message,
+    this.subscription,
   });
 
   /// 地址和同步码都填了。
@@ -43,6 +44,11 @@ class SyncState {
   /// 最近一次成功的提示文案。
   final String? message;
 
+  /// 专业版状态。null 表示「还没同步过」或「服务端是老部署、不返回这个字段」。
+  ///
+  /// 内容是最后一次同步时从服务端抄下来的缓存，离线也能显示剩余天数。
+  final SyncSubscription? subscription;
+
   SyncState copyWith({
     bool? configured,
     bool? syncing,
@@ -51,8 +57,10 @@ class SyncState {
     DateTime? lastSyncedAt,
     String? error,
     String? message,
+    SyncSubscription? subscription,
     bool clearError = false,
     bool clearMessage = false,
+    bool clearSubscription = false,
   }) {
     return SyncState(
       configured: configured ?? this.configured,
@@ -62,6 +70,8 @@ class SyncState {
       lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
       error: clearError ? null : (error ?? this.error),
       message: clearMessage ? null : (message ?? this.message),
+      subscription:
+          clearSubscription ? null : (subscription ?? this.subscription),
     );
   }
 }
@@ -158,6 +168,27 @@ class SyncController extends StateNotifier<SyncState> {
       pending: pending,
       lastSyncedAt: config.lastSyncedAt,
       accountName: config.accountName,
+      subscription: _cachedSubscription(config),
+      // 退出登录 / 断开连接后本地缓存已经清空，界面上的剩余天数也要跟着消失，
+      // 否则会显示上一个账号的到期日。
+      clearSubscription: config.subscriptionState.isEmpty,
+    );
+  }
+
+  /// 用本地缓存拼一个订阅视图，供离线或还没同步时显示。
+  ///
+  /// 剩余天数用缓存时间现算（[SyncConfig.cachedDaysLeft]）—— 缓存里存的是
+  /// 「上次同步那一刻的剩余天数」的话，放两天就会偏，现算才不会骗人。
+  SyncSubscription? _cachedSubscription(SyncConfig config) {
+    if (config.subscriptionState.isEmpty) return null;
+    return SyncSubscription(
+      plan: 'official',
+      state: config.subscriptionState,
+      expiresAt: config.subscriptionExpiresAt,
+      daysLeft: config.cachedDaysLeft,
+      // 和服务端同一个口径：只有 active / trial 能推，grace 只能拉。
+      canPush: config.subscriptionState == 'active' ||
+          config.subscriptionState == 'trial',
     );
   }
 
@@ -191,6 +222,28 @@ class SyncController extends StateNotifier<SyncState> {
 
   /// 测试地址和同步码是否可用。
   Future<SyncServerStatus> testConnection() => _service.testConnection();
+
+  /// 用兑换码开通 / 续期专业版。成功后立刻刷新界面，不必等下一次同步。
+  Future<void> redeem(String code) async {
+    final subscription = await _service.redeem(code);
+    if (!mounted) return;
+    state = state.copyWith(subscription: subscription, clearError: true);
+    // 再读一次缓存配置：refresh 会用到期时间现算剩余天数（和服务端口径
+    // 一致），也顺手把待上传条数刷新一下。
+    await refresh();
+  }
+
+  /// 购买页的价格、收款码和提示语。
+  Future<BillingConfig> billingConfig() => _service.billingConfig();
+
+  /// 下一单。价格和天数由服务端定。
+  Future<BillingOrder> createOrder(int days) => _service.createOrder(days);
+
+  /// 查订单状态（购买页轮询用）。
+  Future<BillingOrder> getOrder(String id) => _service.getOrder(id);
+
+  /// 用户点「我已付款」。
+  Future<BillingOrder> submitOrder(String id) => _service.submitOrder(id);
 
   /// 距上一次成功同步不足这个间隔时，「回到前台」不再拉取。
   ///

@@ -33,6 +33,8 @@ class SyncConfig {
     this.accountName = '',
     this.lastSeq = 0,
     this.lastSyncedAt,
+    this.subscriptionState = '',
+    this.subscriptionExpiresAt,
   });
 
   /// 服务地址，例如 `https://sync.example.com`。
@@ -59,6 +61,27 @@ class SyncConfig {
   /// 最近一次成功同步的时间。
   final DateTime? lastSyncedAt;
 
+  /// 缓存的订阅状态（`trial` / `active` / `grace` / `expired`）。
+  ///
+  /// 缓存它是为了**离线也能显示剩余天数**。真实状态永远以服务端返回为准，
+  /// 这里只是上次同步时抄下来的一份。
+  final String subscriptionState;
+
+  /// 缓存的到期时间；null 表示还没同步过或从未开通。
+  final DateTime? subscriptionExpiresAt;
+
+  /// 离线时按缓存时间估算剩余天数（服务端在线时会用它的值覆盖）。
+  ///
+  /// 已经过了缓存到期时间就返回 0 —— 宁可显示「已到期」，也不能让用户
+  /// 以为还能同步。
+  int get cachedDaysLeft {
+    final at = subscriptionExpiresAt;
+    if (at == null) return 0;
+    final left = at.difference(DateTime.now()).inMilliseconds;
+    if (left <= 0) return 0;
+    return (left / Duration.millisecondsPerDay).ceil();
+  }
+
   /// 端点填全了才允许同步。
   bool get configured => baseUrl.trim().isNotEmpty && token.trim().isNotEmpty;
 
@@ -80,7 +103,10 @@ class SyncConfig {
     String? accountName,
     int? lastSeq,
     DateTime? lastSyncedAt,
+    String? subscriptionState,
+    DateTime? subscriptionExpiresAt,
     bool clearProgress = false,
+    bool clearSubscription = false,
   }) {
     return SyncConfig(
       baseUrl: baseUrl ?? this.baseUrl,
@@ -90,6 +116,14 @@ class SyncConfig {
       accountName: accountName ?? this.accountName,
       lastSeq: clearProgress ? 0 : (lastSeq ?? this.lastSeq),
       lastSyncedAt: clearProgress ? null : (lastSyncedAt ?? this.lastSyncedAt),
+      // 断开连接 / 换账号时订阅也要清：那可能是另一个账号的到期时间，
+      // 留着会让新账号一上来就显示错的剩余天数。
+      subscriptionState: clearProgress || clearSubscription
+          ? ''
+          : (subscriptionState ?? this.subscriptionState),
+      subscriptionExpiresAt: clearProgress || clearSubscription
+          ? null
+          : (subscriptionExpiresAt ?? this.subscriptionExpiresAt),
     );
   }
 }
@@ -113,6 +147,8 @@ class SyncStore {
   static const String _lastSeqKey = 'sync_last_seq';
   static const String _lastSyncedAtKey = 'sync_last_synced_at';
   static const String _lastRevKey = 'sync_last_rev';
+  static const String _subscriptionStateKey = 'sync_subscription_state';
+  static const String _subscriptionExpiresKey = 'sync_subscription_expires_at';
 
   /// 读配置；[deviceId] 不存在时顺手生成一个并写回。
   ///
@@ -124,6 +160,7 @@ class SyncStore {
       await _prefs.setString(_deviceIdKey, deviceId);
     }
     final syncedAt = _prefs.getInt(_lastSyncedAtKey);
+    final subscriptionExpires = _prefs.getInt(_subscriptionExpiresKey);
     return SyncConfig(
       baseUrl: _prefs.getString(_baseUrlKey) ?? '',
       token: _prefs.getString(_tokenKey) ?? '',
@@ -134,6 +171,10 @@ class SyncStore {
       lastSyncedAt: syncedAt == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(syncedAt),
+      subscriptionState: _prefs.getString(_subscriptionStateKey) ?? '',
+      subscriptionExpiresAt: subscriptionExpires == null
+          ? null
+          : DateTime.fromMillisecondsSinceEpoch(subscriptionExpires),
     );
   }
 
@@ -165,6 +206,25 @@ class SyncStore {
   /// 上一次生成的版本戳，用来让 HLC 重启后仍然单调。
   String? readLastRev() => _prefs.getString(_lastRevKey);
 
+  /// 记住订阅状态，供下次离线时显示。
+  ///
+  /// [expiresAt] 传 null 表示「服务端没返回」或「从未开通」，这时清掉
+  /// 时间戳即可 —— 留着旧值会让界面显示一个早就不成立的到期日。
+  Future<void> saveSubscription({
+    required String state,
+    required DateTime? expiresAt,
+  }) async {
+    await _prefs.setString(_subscriptionStateKey, state);
+    if (expiresAt == null) {
+      await _prefs.remove(_subscriptionExpiresKey);
+    } else {
+      await _prefs.setInt(
+        _subscriptionExpiresKey,
+        expiresAt.millisecondsSinceEpoch,
+      );
+    }
+  }
+
   Future<void> saveLastRev(String rev) async {
     await _prefs.setString(_lastRevKey, rev);
   }
@@ -184,6 +244,9 @@ class SyncStore {
     await _prefs.remove(_accountKey);
     await _prefs.remove(_lastSeqKey);
     await _prefs.remove(_lastSyncedAtKey);
+    // 订阅跟着账号走：留着会让换账号后一上来就显示别人的剩余天数。
+    await _prefs.remove(_subscriptionStateKey);
+    await _prefs.remove(_subscriptionExpiresKey);
   }
 
   /// 用户填的地址容错：去掉首尾空格和结尾的 `/`，没写协议时补 `https://`。

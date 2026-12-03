@@ -4,4 +4,10 @@
          to allow setting breakpoints, to provide hot reload, etc.
     -->
     <uses-permission android:name="android.permission.INTERNET"/>
+
+    <!-- 调试构建允许明文 HTTP。
+         Android 9+ 默认禁止明文流量，而本地同步服务跑的是
+         http://10.0.2.2:<port>（模拟器访问宿主机）。只在 debug 生效，
+         release 包仍然只走 HTTPS，不影响交付产物的安全策略。 -->
+    <application android:usesCleartextTraffic="true" />
 </manifest>

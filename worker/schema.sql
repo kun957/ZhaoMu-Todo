@@ -89,6 +89,15 @@ CREATE TABLE IF NOT EXISTS accounts (
 CREATE INDEX IF NOT EXISTS idx_accounts_space ON accounts (space_id);
 CREATE INDEX IF NOT EXISTS idx_accounts_email ON accounts (email);
 
+-- 一个已验证的邮箱只能挂在一个账号下。应用层（注册 / 绑账号 / 换邮箱 /
+-- 验证邮箱）每一处都会先查一次，但「先查后写」挡不住并发：两个请求可以
+-- 在对方写库前都查完、然后都写成功。这条部分唯一索引是最后一道墙 ——
+-- 未绑邮箱（NULL）和空串的行不进索引，老数据不受影响。
+-- 存量库走 migrations/0008_email_unique.sql 单独加。
+CREATE UNIQUE INDEX IF NOT EXISTS idx_accounts_email_unique
+  ON accounts (email)
+  WHERE email IS NOT NULL AND email != '' AND email_verified = 1;
+
 -- 邮箱验证码 / 重置码。
 --
 -- 只存 hash，明文只出现在邮件里。一条记录一次性：用完置 used = 1，
@@ -202,4 +211,67 @@ CREATE TABLE IF NOT EXISTS blob_purge (
   space_id   TEXT PRIMARY KEY,
   created_at INTEGER NOT NULL
 );
+
+-- ---------------------------------------------------------------- 订阅
+--
+-- 云同步从「免费」改成「自己的服务器免费 / 用官方服务器收费」。
+-- 主键用 space_id（不是 account_id）：鉴权拿到的就是 spaceId，
+-- 同步接口查订阅多一次点查就够，不用再关联 accounts。
+--
+-- 不存 status 列：有效 / 宽限 / 过期全由 `expires_at` 推导
+-- （见 index.ts 的 readSubscription），避免状态和时间打架。
+--
+-- 存量空间补 90 天的语句在 migrations/0006_subscriptions.sql 里，不在
+-- 这份 schema 里 —— 建新库时还没有任何 space，插了也是空跑。
+CREATE TABLE IF NOT EXISTS subscriptions (
+  space_id    TEXT PRIMARY KEY,
+  plan        TEXT NOT NULL DEFAULT 'official',
+  expires_at  INTEGER NOT NULL DEFAULT 0,   -- 毫秒时间戳；0 = 从未开通
+  source      TEXT NOT NULL DEFAULT 'trial',-- trial | grandfather | redeem | manual | platform
+  external_id TEXT,                          -- 外部订单号，支付回调幂等用
+  created_at  INTEGER NOT NULL,
+  updated_at  INTEGER NOT NULL
+);
+
+-- 兑换码：只存 SHA-256，明文只在生成时显示一次。
+CREATE TABLE IF NOT EXISTS redeem_codes (
+  code_hash     TEXT PRIMARY KEY,
+  days          INTEGER NOT NULL,
+  note          TEXT,
+  created_at    INTEGER NOT NULL,
+  used_at       INTEGER,
+  used_space_id TEXT
+);
+
+CREATE INDEX IF NOT EXISTS idx_redeem_codes_used ON redeem_codes (used_at);
+
+-- ---------------------------------------------------------------- 付费订单
+--
+-- 「扫码支付 → 开通专业版」的订单台账。个人收款码没有回调，所以用
+-- `short_code`（6 位码）把一笔到账和一份订单对上：用户付款时把码填在备注里，
+-- 你在管理端看着到账通知点一下「确认」。
+--
+-- 状态：pending（等付款）→ submitted（用户说付了）→ paid（已开通）；
+-- 超时未付则 expired。paid 是不可逆终态，核销和加天数在同一个 batch 里。
+--
+-- 以后接第三方聚合支付时，`external_id` 存平台订单号（唯一索引防重复回调），
+-- 订单模型不用改。
+CREATE TABLE IF NOT EXISTS orders (
+  id           TEXT PRIMARY KEY,
+  space_id     TEXT NOT NULL,
+  days         INTEGER NOT NULL,
+  amount_cents INTEGER NOT NULL,
+  status       TEXT NOT NULL DEFAULT 'pending',
+  short_code   TEXT NOT NULL UNIQUE,
+  source       TEXT NOT NULL DEFAULT 'manual',
+  external_id  TEXT,
+  created_at   INTEGER NOT NULL,
+  expires_at   INTEGER NOT NULL,
+  paid_at      INTEGER
+);
+
+CREATE INDEX IF NOT EXISTS idx_orders_space ON orders (space_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_orders_status ON orders (status, created_at);
+CREATE UNIQUE INDEX IF NOT EXISTS idx_orders_external
+  ON orders (external_id) WHERE external_id IS NOT NULL;
 

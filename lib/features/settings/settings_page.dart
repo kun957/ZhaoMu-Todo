@@ -19,6 +19,7 @@ import '../../data/public_backup_exporter.dart';
 import '../../data/sync_controller.dart';
 import '../calendar/calendar_providers.dart';
 import '../tasks/task_providers.dart';
+import 'account_page.dart';
 import 'changelog_page.dart';
 import 'data_view_page.dart';
 import 'sync_page.dart';
@@ -31,8 +32,7 @@ class SettingsPage extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final trashCount =
-        ref.watch(trashTasksProvider).valueOrNull?.length ?? 0;
+    final trashCount = ref.watch(trashTasksProvider).valueOrNull?.length ?? 0;
     return Scaffold(
       body: SafeArea(
         child: Center(
@@ -46,6 +46,8 @@ class SettingsPage extends ConsumerWidget {
                   style: theme.textTheme.headlineMedium,
                 ),
                 const SizedBox(height: 20),
+                const _AccountCard(),
+                const SizedBox(height: 16),
                 if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) ...[
                   const _SectionCard(children: [_CalendarAccessTile()]),
                   const SizedBox(height: 16),
@@ -91,8 +93,6 @@ class SettingsPage extends ConsumerWidget {
                 const _SectionCard(children: [_CatchUpTile()]),
                 const SizedBox(height: 16),
                 const _SectionCard(children: [_BackupTile()]),
-                const SizedBox(height: 16),
-                const _SectionCard(children: [_SyncTile()]),
                 const SizedBox(height: 16),
                 _SectionCard(
                   children: [
@@ -629,9 +629,8 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
     try {
       final result = await service.importContent(content, overwrite: overwrite);
       if (!mounted) return;
-      final images = result.attachmentCount > 0
-          ? '、${result.attachmentCount} 张笔记图片'
-          : '';
+      final images =
+          result.attachmentCount > 0 ? '、${result.attachmentCount} 张笔记图片' : '';
       var message = result.overwritten
           ? '已恢复 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录$images'
           : '已合并 ${result.taskCount} 条任务、${result.sessionCount} 条专注记录$images'
@@ -639,8 +638,7 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
 
       // 笔记里引用了图，但公共目录里没有对应文件：多半是只拷了 .json。
       // 这时候要明确告诉用户去补 attachments 目录，否则笔记里是「图片缺失」。
-      final missing =
-          result.expectedAttachmentCount - result.attachmentCount;
+      final missing = result.expectedAttachmentCount - result.attachmentCount;
       if (missing > 0) {
         message += '。还有 $missing 张笔记图片没在备份目录找到，'
             '请把「文档/朝暮Todo/attachments」一起放回去再导入一次';
@@ -816,38 +814,141 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
   }
 }
 
-/// 更新日志入口：有新版本没看过时，右边挂一个「新」徽章。
-/// 云同步入口。副标题直接反映当前状态，不用点进去就知道有没有问题。
-class _SyncTile extends ConsumerWidget {
-  const _SyncTile();
+/// 设置页顶部的账号卡。
+///
+/// 账号是设置页里唯一带「身份」性质的东西，放在最上面和大多数 App 一致。
+/// 但朝暮Todo 不登录也能完整使用，所以未登录时不放大按钮催注册：标题照常
+/// 写「登录账号」，右边只挂一个轻量的「登录」，点整卡还是进云同步页看细节。
+class _AccountCard extends ConsumerWidget {
+  const _AccountCard();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
     final state = ref.watch(syncControllerProvider);
-    final account = state.accountName.trim();
-    final subtitle = switch (state) {
-      SyncState(configured: false) => '登录账号，手机和电脑共用一份待办',
-      SyncState(syncing: true) => '正在同步…',
-      SyncState(error: final error?) => '上次同步失败：$error',
-      SyncState(pending: final pending) when pending > 0 =>
-        '${account.isEmpty ? '已连接' : '已登录 $account'} · $pending 条待上传',
-      _ => account.isEmpty
-          ? _connectedLabel(state.lastSyncedAt)
-          : '已登录 $account · ${_whenLabel(state.lastSyncedAt)}',
-    };
-    return ListTile(
-      leading: const Icon(Icons.cloud_outlined),
-      title: const Text('云同步'),
-      subtitle: Text(subtitle),
-      trailing: const Icon(Icons.chevron_right),
-      onTap: () => Navigator.of(context).push(
-        MaterialPageRoute<void>(builder: (_) => const SyncPage()),
+    final name = state.accountName.trim();
+    final loggedIn = state.configured && name.isNotEmpty;
+    final initial = name.isEmpty ? '?' : name.substring(0, 1).toUpperCase();
+    final (subtitle, isError) = _describe(state);
+
+    return Material(
+      color: scheme.surface,
+      borderRadius: BorderRadius.circular(16),
+      clipBehavior: Clip.antiAlias,
+      child: InkWell(
+        onTap: () => _openSyncPage(context),
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 12, 14),
+          child: Row(
+            children: [
+              Container(
+                width: 44,
+                height: 44,
+                alignment: Alignment.center,
+                decoration: loggedIn
+                    ? BoxDecoration(
+                        shape: BoxShape.circle,
+                        gradient: LinearGradient(
+                          begin: Alignment.topLeft,
+                          end: Alignment.bottomRight,
+                          colors: [
+                            scheme.primary,
+                            Color.lerp(scheme.primary, Colors.black, 0.22)!,
+                          ],
+                        ),
+                      )
+                    : BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: scheme.onSurface.withValues(alpha: 0.06),
+                      ),
+                child: loggedIn
+                    ? Text(
+                        initial,
+                        style: TextStyle(
+                          color: scheme.onPrimary,
+                          fontSize: 18,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      )
+                    : Icon(Icons.person_outline,
+                        color: scheme.onSurfaceVariant),
+              ),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      loggedIn ? name : '登录账号',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style:
+                          theme.textTheme.titleMedium?.copyWith(fontSize: 16),
+                    ),
+                    const SizedBox(height: 3),
+                    Text(
+                      subtitle,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: isError ? scheme.error : scheme.onSurfaceVariant,
+                        height: 1.4,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+              if (!state.configured) ...[
+                const SizedBox(width: 8),
+                FilledButton.tonal(
+                  onPressed: () => _openLogin(context, ref),
+                  child: const Text('登录'),
+                ),
+              ] else
+                Icon(Icons.chevron_right, color: scheme.onSurfaceVariant),
+            ],
+          ),
+        ),
       ),
     );
   }
 
-  static String _connectedLabel(DateTime? time) =>
-      time == null ? '已连接，还没有同步过' : '已连接 · ${_whenLabel(time)}';
+  /// 副标题跟着同步状态走，出问题时直接写在脸上，不用点进去才知道。
+  static (String, bool) _describe(SyncState state) {
+    if (!state.configured) {
+      return ('手机和电脑共用一份待办，不登录也能离线使用', false);
+    }
+    final error = state.error;
+    if (error != null) return ('上次同步失败：$error', true);
+    if (state.syncing) return ('正在同步…', false);
+    if (state.pending > 0) return ('${state.pending} 条改动等待上传', false);
+    final when = _whenLabel(state.lastSyncedAt);
+    if (state.accountName.trim().isEmpty) {
+      return (state.lastSyncedAt == null ? '已连接，还没有同步过' : '已连接 · $when', false);
+    }
+    return (when, false);
+  }
+
+  Future<void> _openSyncPage(BuildContext context) async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const SyncPage()),
+    );
+  }
+
+  /// 未登录时的快捷入口：跳过云同步页，直接到登录框。
+  ///
+  /// 成功后刷新一次同步状态，卡片立刻从「登录账号」变成账号名，
+  /// 不用等回到设置页再手动同步一次。
+  Future<void> _openLogin(BuildContext context, WidgetRef ref) async {
+    final changed = await Navigator.of(context).push<bool>(
+      MaterialPageRoute<bool>(builder: (_) => const AccountPage()),
+    );
+    if (changed == true) {
+      await ref.read(syncControllerProvider.notifier).refresh();
+    }
+  }
 
   static String _whenLabel(DateTime? time) {
     if (time == null) return '还没有同步过';
