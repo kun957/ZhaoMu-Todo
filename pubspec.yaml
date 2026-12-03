@@ -1,7 +1,7 @@
 name: todo
 description: 朝暮Todo —— 一款跨平台的待办事项与时间管理应用
 publish_to: 'none'
-version: 0.17.5+59
+version: 0.17.7+61
 
 environment:
   sdk: '>=3.6.0 <4.0.0'
@@ -83,6 +83,15 @@ flutter:
     - assets/icon/app_icon.ico
     # 侧边栏 logo：32px 专用版，环更粗、勾更大，直接缩主图会糊
     - assets/icon/app_logo.png
+    # 收款码：内置在安装包里，购买页直接显示。
+    #
+    # 真实收款码 `assets/pay/qr.png` **不进仓库**（见 .gitignore）——它包含
+    # 收款方信息，不该公开。仓库里只留 `qr.example.png` 示例图：
+    # 自己构建时把真实收款码存成 qr.png 放进来即可；克隆者没有这个文件时，
+    # 购买页会显示占位提示，不影响其他功能。
+    #
+    # 不想发版换码，就在服务端配 PAY_QR_URL 覆盖内置图。
+    - assets/pay/
   fonts:
     # Noto Sans SC（思源黑体，SIL OFL 1.1，免费商用，可随应用分发）
     # 字形方正饱满，和第三方待办 App 的观感一致；已按常用字符子集化压缩体积

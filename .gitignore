@@ -99,3 +99,7 @@ __pycache__/
 
 # 双击用的批处理包装（中文文件名在 git 里会乱码，命令行照用 .ps1）
 /*.cmd
+
+# 真实收款码：含收款方信息，不进公开仓库。
+# 仓库里只留 assets/pay/qr.example.png；自己构建时把真图存成 qr.png。
+/assets/pay/qr.png

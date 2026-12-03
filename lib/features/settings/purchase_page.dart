@@ -62,6 +62,11 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
               .days;
         }
       });
+      // 截图 / 演示用：构建时传 `--dart-define=DEMO_AUTO_ORDER=true`
+      // 就自动下一单，直接落到「收款码 + 订单号」那一屏。正式包不传就是 false。
+      if (const bool.fromEnvironment('DEMO_AUTO_ORDER')) {
+        await _createOrder();
+      }
     } on SyncApiException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -369,19 +374,24 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
         padding: const EdgeInsets.fromLTRB(18, 18, 18, 18),
         child: Column(
           children: [
-            if (qr.isNotEmpty && !expired)
+            if (expired)
+              _qrPlaceholder(theme)
+            else
               ClipRRect(
                 borderRadius: BorderRadius.circular(12),
-                child: Image.network(
-                  qr,
-                  width: 200,
-                  height: 200,
-                  fit: BoxFit.contain,
-                  errorBuilder: (_, __, ___) => _qrPlaceholder(theme),
-                ),
-              )
-            else
-              _qrPlaceholder(theme),
+                // 默认用打进安装包的那张（assets/pay/qr.png）；
+                // 服务端配了 PAY_QR_URL 就用远程那张覆盖，换码不用发版。
+                child: qr.isEmpty
+                    ? _builtinQr(theme)
+                    : Image.network(
+                        qr,
+                        width: 200,
+                        height: 200,
+                        fit: BoxFit.contain,
+                        // 图床挂了 / 断网时退回内置那张，别让用户看空框。
+                        errorBuilder: (_, __, ___) => _builtinQr(theme),
+                      ),
+              ),
             const SizedBox(height: 14),
             Text(
               '请支付 ${order.priceText}',
@@ -505,6 +515,19 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
               ),
             )
           : null,
+    );
+  }
+
+  /// 内置收款码：`assets/pay/qr.png`，随安装包一起发布。
+  ///
+  /// 换码要么替换这个文件重新打包，要么在服务端配 `PAY_QR_URL` 覆盖。
+  Widget _builtinQr(ThemeData theme) {
+    return Image.asset(
+      'assets/pay/qr.png',
+      width: 200,
+      height: 200,
+      fit: BoxFit.contain,
+      errorBuilder: (_, __, ___) => _qrPlaceholder(theme),
     );
   }
 
