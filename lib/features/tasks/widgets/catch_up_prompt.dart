@@ -14,6 +14,10 @@ import '../task_providers.dart';
 ///
 /// 只在**选中的是今天**、并且今天还没提醒过时出现；第一帧画完就把
 /// 「今天已提醒」写进偏好，所以切去日历再回来不会又弹一遍。
+///
+/// 但「画完」得是**用户真看得见**的那一帧：首页在 IndexedStack 里一直会被
+/// build，停在别的 tab、或被别的页面盖住时也照样重建。那种时候不记账，
+/// 否则当天这次提醒就被悄悄消耗掉了（第二天早上冷启动什么都不弹）。
 class CatchUpPrompt extends ConsumerStatefulWidget {
   const CatchUpPrompt({super.key});
 
@@ -34,6 +38,11 @@ class _CatchUpPromptState extends ConsumerState<CatchUpPrompt> {
   bool _handledOn(DateTime day) =>
       _handledFor != null && isSameDay(_handledFor!, day);
 
+  /// 日志里用的 `yyyy-MM-dd`，方便对着偏好文件排查「今天到底有没有提醒过」。
+  static String _dayLabel(DateTime day) =>
+      '${day.year}-${day.month.toString().padLeft(2, '0')}-'
+      '${day.day.toString().padLeft(2, '0')}';
+
   @override
   Widget build(BuildContext context) {
     final today = ref.watch(todayProvider);
@@ -42,7 +51,16 @@ class _CatchUpPromptState extends ConsumerState<CatchUpPrompt> {
     final overdue =
         ref.watch(overdueTasksProvider).valueOrNull ?? const <Task>[];
 
-    final canOffer = !_handledOn(today) &&
+    // 卡片是不是真的画在用户眼前。两个来源都会订阅：
+    // 切回首页（IndexedStack 换 index）或关掉盖在上面的页面时，
+    // 这里会跟着重建，提醒就不会被「看不见的那几帧」白白用掉。
+    final observable = catchUpIsObservable(
+      tabVisible: Visibility.of(context),
+      routeCurrent: ModalRoute.of(context)?.isCurrent ?? true,
+    );
+
+    final canOffer = observable &&
+        !_handledOn(today) &&
         isSameDay(selected, today) &&
         shouldOfferCatchUp(
           enabled: settings.enabled,
@@ -56,6 +74,9 @@ class _CatchUpPromptState extends ConsumerState<CatchUpPrompt> {
       // 显示即算提醒过：一天只弹一次。放到帧后写，避免 build 里改 provider。
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
+        debugPrint(
+          '[catchup] 记下 ${_dayLabel(today)} 已提醒（遗留 ${overdue.length} 条）',
+        );
         ref.read(catchUpSettingsProvider.notifier).markPrompted(today);
       });
     }

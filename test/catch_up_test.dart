@@ -1,9 +1,11 @@
 // 「新的一天，把没做完的挪到今天」的回归测试。
 //
 // 三块分开测：
-// 1. 纯规则（该不该弹、文案怎么说）——不碰界面；
+// 1. 纯规则（该不该弹、文案怎么说、什么算「真的看得见」）——不碰界面；
 // 2. 仓储层（哪些算遗留、挪动只动该动的）——内存数据库；
 // 3. 卡片交互（一键挪 / 逐条勾选 / 今日不再提醒 / 已提醒过就不再弹）。
+import 'dart:async';
+
 import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -110,6 +112,20 @@ void main() {
           overdueCount: 1,
         ),
         isTrue,
+      );
+    });
+
+    test('只有「首页可见 + 页面在最上层」才算真的看得见', () {
+      expect(catchUpIsObservable(tabVisible: true, routeCurrent: true), isTrue);
+      expect(
+        catchUpIsObservable(tabVisible: false, routeCurrent: true),
+        isFalse,
+        reason: '停在别的 tab 时首页还在树里，但用户看不见',
+      );
+      expect(
+        catchUpIsObservable(tabVisible: true, routeCurrent: false),
+        isFalse,
+        reason: '被别的页面盖住时也一样',
       );
     });
 
@@ -365,6 +381,111 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('尚未完成'), findsNothing);
+    });
+
+    testWidgets('停在别的 tab 时不记账，切回首页才提醒并记下今天', (tester) async {
+      await addTask(id: 'a', title: '写周报', due: _yesterday);
+
+      final container = makeContainer();
+      final tab = ValueNotifier<int>(1); // 1 = 停在日历页
+      addTearDown(tab.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ValueListenableBuilder<int>(
+                valueListenable: tab,
+                builder: (context, index, _) => IndexedStack(
+                  index: index,
+                  children: const [
+                    Align(
+                      alignment: Alignment.topCenter,
+                      child: CatchUpPrompt(),
+                    ),
+                    Center(child: Text('日历页')),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      expect(
+        find.textContaining('尚未完成'),
+        findsNothing,
+        reason: '用户此刻看的是日历页，卡片不该出现',
+      );
+      expect(
+        prefs.getString(CatchUpController.promptedDayKey),
+        isNull,
+        reason: '看不见的那几帧不该把当天唯一的提醒额度用掉',
+      );
+
+      // 切回首页：卡片这时才真正露面，并记下「今天提醒过」。
+      tab.value = 0;
+      await tester.pumpAndSettle();
+
+      expect(find.text('昨天，您有 1 条待办尚未完成'), findsOneWidget);
+      expect(prefs.getString(CatchUpController.promptedDayKey), '2026-11-19');
+    });
+
+    testWidgets('被别的页面盖住时不记账，退回首页才提醒', (tester) async {
+      await addTask(id: 'a', title: '写周报', due: _yesterday);
+
+      final container = makeContainer();
+      final navKey = GlobalKey<NavigatorState>();
+      final showCard = ValueNotifier<bool>(false);
+      addTearDown(showCard.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            navigatorKey: navKey,
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ValueListenableBuilder<bool>(
+                valueListenable: showCard,
+                builder: (context, value, _) =>
+                    value ? const CatchUpPrompt() : const SizedBox.shrink(),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 先推开一页，再让卡片在被盖住的首页里出现（模拟「停在详情页过夜」）。
+      unawaited(
+        navKey.currentState!.push(
+          MaterialPageRoute<void>(
+            builder: (_) => const Scaffold(body: Center(child: Text('全部待办'))),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      showCard.value = true;
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('尚未完成'), findsNothing);
+      expect(
+        prefs.getString(CatchUpController.promptedDayKey),
+        isNull,
+        reason: '被盖住的首页不该记账',
+      );
+
+      // 退回首页：卡片出现并记账。
+      navKey.currentState!.pop();
+      await tester.pumpAndSettle();
+
+      expect(find.text('昨天，您有 1 条待办尚未完成'), findsOneWidget);
+      expect(prefs.getString(CatchUpController.promptedDayKey), '2026-11-19');
     });
 
     testWidgets('跨过零点后重新提醒，昨天点过「今日不再提醒」也照问', (tester) async {

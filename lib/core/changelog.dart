@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.17.8';
+const String kAppVersion = '0.17.9';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 63;
+const int kAppBuild = 64;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,26 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.17.9',
+    date: '2026-12-03',
+    title: '每日遗留提醒，不再被「看不见的首页」偷偷用掉',
+    summary: '之前停在日历、专注或别的页面上过夜，第二天的提醒会不声不响地消失；'
+        '现在只有首页真的出现在眼前，才算今天提醒过。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '修掉「昨天有 N 条待办尚未完成」偶尔整天不出现的问题：'
+        '停在日历、专注、统计、设置页（或被别的页面盖住）时，'
+        '首页其实还在后台跟着换日期，之前会把当天这次提醒提前用掉',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '现在切回首页、或关掉压在上面的页面时，提醒会当场补出来，'
+        '并照旧一天只提醒一次',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.17.8',
     date: '2026-12-03',

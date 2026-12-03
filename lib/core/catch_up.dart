@@ -27,6 +27,19 @@ class CatchUpSettings {
       promptedOn != null && isSameDay(promptedOn!, day);
 }
 
+/// 这张卡片现在是不是真的落在用户眼前。
+///
+/// 「显示即算提醒过」只在这种时候才成立：首页在 IndexedStack 里**始终**
+/// 会被 build（停在日历、专注、统计、设置页时也一样），被别的页面盖住时
+/// 也仍然在树里。如果只按「build 到就算提醒过」记账，这些用户根本没看见的帧
+/// 会把当天唯一的一次提醒额度用掉——凌晨停在别的 tab 过夜，第二天早上
+/// 冷启动就什么都不弹了。
+bool catchUpIsObservable({
+  required bool tabVisible,
+  required bool routeCurrent,
+}) =>
+    tabVisible && routeCurrent;
+
 /// 现在该不该弹「把遗留待办移到今天」。
 ///
 /// 只有「开着开关 + 确实有没做完的 + 今天还没提醒过」三个条件同时成立才弹。
