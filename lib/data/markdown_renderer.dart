@@ -576,3 +576,47 @@ String renderDataMarkdown(
 
   return _tidy(buffer.toString());
 }
+
+/// 一条任务的笔记导出成可存档的 Markdown。
+///
+/// 正文原样保留：标题、清单、图片引用都不动，只在前面补一行任务元信息，
+/// 末尾不再追加别的内容。图片是 `attachments/<文件名>` 相对路径，只在 App
+/// 的私有目录里有效——导出后的 `.md` 拿不到图片，页面上会另外提示。
+///
+/// [markdown] 不传时用任务里已存的内容；编辑区里还没落库的改动可以直接传进来，
+/// 保证导出的就是眼下看到的那份。
+String renderTaskNoteMarkdown(
+  Task task, {
+  String? markdown,
+  DateTime? now,
+}) {
+  final clock = now ?? DateTime.now();
+  final body = (markdown ?? task.noteMarkdown ?? '').trim();
+
+  final buffer = StringBuffer();
+  buffer.writeln('# ${task.title.replaceAll('\n', ' ')}');
+  buffer.writeln();
+  buffer.writeln('> ${noteMetaLine(task, clock)}');
+  buffer.writeln();
+  if (body.isNotEmpty) {
+    buffer.writeln(body);
+    buffer.writeln();
+  }
+  return _tidy(buffer.toString());
+}
+
+/// 笔记头部的任务信息：安排日期、优先级、完成状态、导出时间。
+///
+/// Markdown 导出和 PDF 导出共用这一份，免得两边写的日期/状态对不上。
+String noteMetaLine(Task task, DateTime clock) {
+  final parts = <String>[
+    if (task.dueAt != null) '安排 ${_formatDate(task.dueAt!)}',
+    '优先级 ${_priorityLabel(task.priority)}',
+    task.done ? '已完成' : '未完成',
+    if (task.done && task.completedAt != null)
+      '完成于 ${_formatDate(task.completedAt!)}',
+    '导出于 ${_formatDateTime(clock)}',
+  ];
+  return parts.join(' · ');
+}
+

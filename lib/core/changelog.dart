@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.17.13';
+const String kAppVersion = '0.17.17';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 68;
+const int kAppBuild = 72;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,88 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.17.17',
+    date: '2026-12-04',
+    title: 'PDF 排版更清爽，文件名也不再带前缀',
+    summary: '去掉页眉里重复的任务标题，文件名从「qingdan-note-」简化成'
+        '「标题-日期」；正文的行距、间距和长截图也都重新调过。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '导出的 PDF 去掉页眉里的任务标题，第二页起顶部直接接正文；'
+        '页码保留在右下角',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        'PDF 和 Markdown 的文件名简化成「标题-日期.pdf」，不再带 '
+        'qingdan-note- 前缀；标题为空时用「笔记」',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        'PDF 正文行距、段落间距放宽，标题层级更分明，引用、代码块、表格的'
+        '内边距更舒展；手机长截图按正文宽度铺满、分页显示，不再缩成小小一条',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.17.16',
+    date: '2026-12-04',
+    title: '笔记可以直接导出 PDF 了',
+    summary: '以前只能导出 .md，想发 PDF 还得自己找工具转；现在笔记页的「导出」里'
+        '多了一项，App 里直接排好版，笔记里的图片也会一起带进去。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '笔记页「导出」菜单新增「导出为 PDF」：A4 版式，标题、日期、段落、'
+        '任务清单、表格、代码块、引用都按笔记里的结构排版，图片会嵌进 PDF；'
+        '第二页起页眉带任务标题，页脚有页码',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        'PDF 文件名沿用「qingdan-note-标题-日期.pdf」，和导出的 .md 放在一起好找；'
+        '图片缺失时会在原位置留一个占位框，不影响其它内容',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.17.15',
+    date: '2026-12-04',
+    title: '回车换行更可靠，链接处打字不再错位',
+    summary: '编辑笔记时，个别输入法会把回车当成「完成」，按下去既不换行也不提醒；'
+        '这次把「回车 = 换行」明确告诉输入法，并补了一层兜底。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '回车换行更可靠：显式告诉输入法回车就是换行；遇到仍把回车当「完成」的输入法，'
+        '会自动补一个换行并保持输入框焦点，不用退出再点一次',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '修掉笔记里带链接（`[文字](地址)`）时输入错位的问题：'
+        '以前编辑区只给链接文字留位置，后面打字、回车会插到别的地方',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.17.14',
+    date: '2026-12-04',
+    title: '笔记能带走了，编辑和预览也不再跳回顶部',
+    summary: '以前笔记写好只能留在 App 里，想拿出来只能手动一段段复制；'
+        '现在右上角能直接复制 Markdown 或另存为 .md，标题和日期也一并带上。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '笔记页右上角新增「导出」菜单：可以复制 Markdown，也可以另存为 .md 文件；'
+        '导出的文档带着任务标题、安排日期、优先级和导出时间，正文原样保留。'
+        '笔记里的图片不会跟着导出，存完会提示一句',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '在编辑和预览之间来回切换时，会停在刚才看到的位置，不再每次都跳回笔记顶部',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.17.13',
     date: '2026-12-04',

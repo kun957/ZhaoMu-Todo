@@ -8,6 +8,7 @@ import 'dart:io';
 
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -136,6 +137,35 @@ void main() {
   });
 
   group('笔记页', () {
+    testWidgets('编辑器的着色不改动正文：span 与原文等长', (tester) async {
+      final controller = MarkdownHighlightingController(
+        text: '看 [链接](https://example.com) 和 **粗体** 还有 `代码`、'
+            '![图](attachments/a.jpg)',
+      );
+      addTearDown(controller.dispose);
+
+      late BuildContext context;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (ctx) {
+              context = ctx;
+              return const SizedBox();
+            },
+          ),
+        ),
+      );
+
+      final span = controller.buildTextSpan(
+        context: context,
+        style: const TextStyle(fontSize: 15),
+        withComposing: false,
+      );
+      // span 比正文短一个字符，光标定位就会从链接处开始整体错位，
+      // 表现为「打字/回车插到别的地方」。
+      expect(span.toPlainText(), controller.text);
+    });
+
     testWidgets('默认预览态，点铅笔才进编辑态', (tester) async {
       final task = await seed(noteMarkdown: '## 现象\n\n卡住');
       final container = makeContainer();
@@ -210,6 +240,150 @@ void main() {
 
       expect(find.text('这条还没有笔记'), findsOneWidget);
       expect(find.text('写点什么'), findsOneWidget);
+    });
+
+    testWidgets('导出菜单能复制带标题的 Markdown', (tester) async {
+      String? copied;
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        if (call.method == 'Clipboard.setData') {
+          copied = (call.arguments as Map)['text'] as String?;
+        }
+        return null;
+      });
+      addTearDown(
+        () => messenger.setMockMethodCallHandler(SystemChannels.platform, null),
+      );
+
+      final task = await seed(
+        noteMarkdown: '## 现象\n\n- [ ] 抓 log',
+      );
+      final container = makeContainer();
+
+      await tester.pumpWidget(
+        wrap(
+          container,
+          TaskNotePage(
+            taskId: task.id,
+            initialTitle: task.title,
+            initialMarkdown: task.noteMarkdown ?? '',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('导出'));
+      await tester.pumpAndSettle();
+      expect(find.text('复制 Markdown'), findsOneWidget);
+      expect(find.text('导出为 .md 文件'), findsOneWidget);
+      expect(find.text('导出为 PDF'), findsOneWidget);
+
+      await tester.tap(find.text('复制 Markdown'));
+      await tester.pumpAndSettle();
+
+      expect(copied, isNotNull);
+      expect(copied, contains('# 卡顿'));
+      expect(copied, contains('导出于'));
+      // 正文原样带着走
+      expect(copied, contains('## 现象'));
+      expect(copied, contains('- [ ] 抓 log'));
+      expect(find.text('Markdown 已复制到剪贴板'), findsOneWidget);
+    });
+
+    testWidgets('笔记为空时导出项不可点', (tester) async {
+      final task = await seed();
+      final container = makeContainer();
+
+      await tester.pumpWidget(
+        wrap(
+          container,
+          TaskNotePage(
+            taskId: task.id,
+            initialTitle: task.title,
+            initialMarkdown: '',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byTooltip('导出'));
+      await tester.pumpAndSettle();
+
+      // PopupMenuItem 的泛型参数是页面私有的枚举，byType 比 runtimeType
+      // 会失配，这里按类型判断取到菜单项本身。
+      final item = tester.widget<PopupMenuItem<dynamic>>(
+        find
+            .ancestor(
+              of: find.text('导出为 .md 文件'),
+              matching: find.byWidgetPredicate((w) => w is PopupMenuItem),
+            )
+            .first,
+      );
+      expect(item.enabled, isFalse);
+    });
+
+    testWidgets('编辑与预览来回切换时保留滚动位置', (tester) async {      final longNote = List.generate(
+        80,
+        (i) => '第 $i 段：这是一段用来把页面撑长的笔记内容。',
+      ).join('\n\n');
+      final task = await seed(noteMarkdown: longNote);
+      final container = makeContainer();
+
+      await tester.pumpWidget(
+        wrap(
+          container,
+          TaskNotePage(
+            taskId: task.id,
+            initialTitle: task.title,
+            initialMarkdown: task.noteMarkdown ?? '',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      double previewOffset() => tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(NoteView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position
+          .pixels;
+
+      double editorOffset() => tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(NoteSourceEditor),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position
+          .pixels;
+
+      // 先在预览态往下翻一段
+      await tester.drag(find.byType(NoteView), const Offset(0, -500));
+      await tester.pumpAndSettle();
+      final before = previewOffset();
+      expect(before, greaterThan(0), reason: '测试内容要够长，先滚起来');
+
+      // 切到编辑：位置要跟过去，而不是回到顶部
+      await tester.tap(find.byIcon(Icons.edit_outlined));
+      await tester.pumpAndSettle();
+      expect(find.byType(NoteSourceEditor), findsOneWidget);
+      expect(editorOffset(), greaterThan(0));
+      expect(editorOffset(), closeTo(before, 1));
+
+      // 再切回预览：仍然停在原处
+      await tester.tap(find.byIcon(Icons.visibility_outlined));
+      await tester.pumpAndSettle();
+      expect(find.byType(NoteView), findsOneWidget);
+      expect(previewOffset(), closeTo(before, 1));
     });
   });
 }

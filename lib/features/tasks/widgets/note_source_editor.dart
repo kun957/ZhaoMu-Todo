@@ -115,15 +115,22 @@ class MarkdownHighlightingController extends TextEditingController {
         // 图片在源码态里就是一串路径，整段压灰，别让它抢正文的视线
         out.add(TextSpan(text: m.group(0), style: mark));
       } else {
+        // 链接：`[文字](地址)` 整段都要出现在 span 里，只把文字上色。
+        // 之前这里只保留了文字、丢掉方括号和地址，span 比正文短一截，
+        // 光标从链接处开始整体错位——打字看着正常，回车/删除却插错地方。
+        final full = m.group(0)!;
+        final label = m.group(5)!;
+        out.add(TextSpan(text: '[', style: mark));
         out.add(
           TextSpan(
-            text: m.group(5),
+            text: label,
             style: base.copyWith(
               color: scheme.primary,
               decoration: TextDecoration.underline,
             ),
           ),
         );
+        out.add(TextSpan(text: full.substring(label.length + 1), style: mark));
       }
       last = m.end;
     }
@@ -245,11 +252,19 @@ class NoteSourceEditor extends StatelessWidget {
     super.key,
     required this.controller,
     required this.focusNode,
+    this.scrollController,
     this.hintText = '写点什么…支持 # 标题、**粗体**、- [ ] 清单、![](图片)',
   });
 
   final TextEditingController controller;
   final FocusNode focusNode;
+
+  /// 外部接管的滚动控制器。
+  ///
+  /// 笔记页在编辑 ↔ 预览之间切换时靠它恢复滚动位置：`TextField` 自己新建
+  /// 一个内部控制器的话，一换回来就停在顶部了。
+  final ScrollController? scrollController;
+
   final String hintText;
 
   @override
@@ -259,10 +274,21 @@ class NoteSourceEditor extends StatelessWidget {
       child: TextField(
         controller: controller,
         focusNode: focusNode,
+        scrollController: scrollController,
         maxLines: null,
         expands: true,
         textAlignVertical: TextAlignVertical.top,
         keyboardType: TextInputType.multiline,
+        // 显式点名「回车 = 换行」。不写的话部分安卓输入法会按默认动作把
+        // 回车当成「完成/提交」，键盘上不显示换行键，按下去也不插换行。
+        textInputAction: TextInputAction.newline,
+        // 兜底：万一某个输入法仍把回车当提交发过来（这种动作不会插入
+        // \n，只会让输入框失焦），这里补一个换行并保持焦点，
+        // 让「回车换行」在任何输入法下都成立。
+        onSubmitted: (_) {
+          MarkdownEditing.insert(controller, '\n');
+          focusNode.requestFocus();
+        },
         style: const TextStyle(fontSize: 15, height: 1.6),
         cursorColor: Theme.of(context).colorScheme.primary,
         decoration: InputDecoration(

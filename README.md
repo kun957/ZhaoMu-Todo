@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white" alt="Flutter">
   <img src="https://img.shields.io/badge/Dart-3.6+-0175C2?logo=dart&logoColor=white" alt="Dart">
   <img src="https://img.shields.io/badge/Android%20%7C%20Windows-verified-2E7D6B" alt="Platform">
-  <img src="https://img.shields.io/badge/version-0.17.13-2E7D6B" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.17.17-2E7D6B" alt="Version">
   <img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL-3.0">
   <a href="https://github.com/kun957/ZhaoMu-Todo/releases/latest"><img src="https://img.shields.io/badge/Download-APK-2E7D6B?logo=android&logoColor=white" alt="下载 APK"></a>
 </p>
@@ -25,8 +25,8 @@
 ## 下载
 
 - **官网**：[ykp957.xyz](https://ykp957.xyz) — 下载页、云同步收费说明、隐私政策与更新日志都在这里
-- **Android 安装包**：[zhaomu-todo-0.17.13.apk](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.13/zhaomu-todo-0.17.13.apk) — arm64 单架构，约 45 MB，可直接覆盖安装旧版本，装好后的应用名是「朝暮Todo」
-- **Windows 安装包**：[zhaomu-todo-0.17.13-windows-setup.exe](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.13/zhaomu-todo-0.17.13-windows-setup.exe) — 64 位安装程序，约 31 MB，装完带开始菜单和桌面快捷方式；数据库和备份都在「文档」目录，覆盖升级不会动数据
+- **Android 安装包**：[zhaomu-todo-0.17.17.apk](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.17/zhaomu-todo-0.17.17.apk) — arm64 单架构，约 46 MB，可直接覆盖安装旧版本，装好后的应用名是「朝暮Todo」
+- **Windows 安装包**：[zhaomu-todo-0.17.17-windows-setup.exe](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.17/zhaomu-todo-0.17.17-windows-setup.exe) — 64 位安装程序，约 32 MB，装完带开始菜单和桌面快捷方式；数据库和备份都在「文档」目录，覆盖升级不会动数据
 - **完整演示视频**：[zhaomu-promo-720p.mp4](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.8/zhaomu-promo-720p.mp4) — 68 秒 / 720p / 带声音 / 约 5.2 MB
 - **历史版本**：[Releases](https://github.com/kun957/ZhaoMu-Todo/releases)
 
@@ -159,6 +159,7 @@ npx wrangler deploy
 - **先读后改**：进去默认是阅读态，点右上角铅笔才进编辑态；编辑时停手 900ms 自动存一次，返回时再补一次，不用手动点保存
 - **插图**：选一张照片或直接拍一张，自动压到长边 1600px、JPEG 质量 85 再落盘，存在私有目录 `attachments/` 下，点图片全屏看大图
 - **列表预览**：卡片上只显示笔记开头一小段纯文本（图片折成 `[图片]`），不打开也知道写了什么
+- **带走这篇笔记**：右上角「导出」可以复制 Markdown、另存 `.md`，或直接在 App 里排成 A4 的 PDF（标题、清单、表格、代码块、图片都按原样排版，图片一起嵌进去），文件名是「标题-日期」
 - **备份**：导出的 `.json` 带笔记正文；图片会自动备份到「文档/朝暮Todo/attachments」，恢复时一起回来
 - **图片云同步**：开启云同步后，图片会传到云端，换设备或重装后打开旧笔记能逐张取回；正文先显示、图片后补，不阻塞阅读
 

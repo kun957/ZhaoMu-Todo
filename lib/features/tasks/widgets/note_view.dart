@@ -16,6 +16,7 @@ class NoteView extends StatelessWidget {
     required this.source,
     this.attachmentsDir,
     this.padding = const EdgeInsets.fromLTRB(20, 0, 20, 32),
+    this.scrollController,
     this.onTapImage,
     this.imageProviderBuilder,
     this.revision = 0,
@@ -30,6 +31,12 @@ class NoteView extends StatelessWidget {
   final Directory? attachmentsDir;
 
   final EdgeInsets padding;
+
+  /// 外部接管的滚动控制器。
+  ///
+  /// 笔记页在预览 ↔ 编辑之间切换时，靠它把滚动位置带过去：
+  /// 两种视图是不同的 widget，不接管的话每次切换都会回到顶部。
+  final ScrollController? scrollController;
 
   /// 点图片：传文件名（不含 `attachments/` 前缀），由调用方决定怎么放大。
   final void Function(String fileName)? onTapImage;
@@ -72,6 +79,7 @@ class NoteView extends StatelessWidget {
 
     return SelectionArea(
       child: SingleChildScrollView(
+        controller: scrollController,
         padding: padding,
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,

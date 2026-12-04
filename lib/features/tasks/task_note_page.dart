@@ -1,7 +1,10 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
@@ -11,7 +14,9 @@ import '../../core/recurrence_rule.dart';
 import '../../core/theme.dart';
 import '../../data/attachment_sync.dart';
 import '../../data/database.dart';
+import '../../data/markdown_renderer.dart';
 import '../../data/note_attachments.dart';
+import '../../data/note_pdf.dart';
 import 'task_providers.dart';
 import 'widgets/note_source_editor.dart';
 import 'widgets/note_view.dart';
@@ -52,6 +57,9 @@ class TaskNotePage extends ConsumerStatefulWidget {
 /// 插图时的来源：手机上是拍照或相册，桌面端直接选文件。
 enum _ImageOrigin { camera, gallery, file }
 
+/// 笔记页「更多」菜单里的导出方式。
+enum _NoteExportAction { copy, saveFile, pdf }
+
 class _TaskNotePageState extends ConsumerState<TaskNotePage> {
   late final MarkdownHighlightingController _controller =
       MarkdownHighlightingController(text: widget.initialMarkdown);
@@ -65,6 +73,9 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
 
   /// 正在压缩/写盘图片，期间禁用重复插入。
   bool _busy = false;
+
+  /// 正在生成 PDF（首次要解析字体，可能等一会儿），期间禁用重复导出。
+  bool _exportingPdf = false;
 
   Directory? _attachmentsDir;
 
@@ -85,6 +96,13 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
   /// 上一次写进数据库的内容，用来判断「真的变了没有」。
   late String _saved = widget.initialMarkdown;
 
+  /// 预览态与编辑态各自的滚动控制器。
+  ///
+  /// 两个视图切换时整棵子树会被替换，各自新建的滚动位置都从 0 开始。
+  /// 切换前记下当前 offset、切完在新视图上恢复，免得每次都要从头翻。
+  final ScrollController _previewScroll = ScrollController();
+  final ScrollController _editorScroll = ScrollController();
+
   /// 保存串行化：防止两次保存并发写同一条记录。
   Future<void> _saveChain = Future<void>.value();
 
@@ -103,6 +121,8 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
     _controller.removeListener(_onChanged);
     _controller.dispose();
     _focus.dispose();
+    _previewScroll.dispose();
+    _editorScroll.dispose();
     super.dispose();
   }
 
@@ -229,15 +249,188 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
   }
 
   Future<void> _toggleEditing() async {
+    // 先记下当前视图滚到哪了：切换后新旧视图是两棵子树，位置不会自己过去。
+    final current = _editing ? _editorScroll : _previewScroll;
+    final offset = current.hasClients ? current.offset : 0.0;
+
     if (_editing) {
       // 回预览：先把没存的存了，否则预览里看到的还是旧的
       await _save();
       if (!mounted) return;
-      setState(() => _editing = false);
       _focus.unfocus();
+      setState(() => _editing = false);
+      _restoreScroll(_previewScroll, offset);
     } else {
       setState(() => _editing = true);
+      _restoreScroll(_editorScroll, offset);
     }
+  }
+
+  /// 等新视图完成布局后，把滚动位置挪回切换前的 offset。
+  ///
+  /// 首帧的 `maxScrollExtent` 可能还是 0（文本和图片刚进布局），所以先等几帧
+  /// 再试；目标超过内容长度时贴到底部，而不是让位置校正动画把界面抖一下。
+  void _restoreScroll(ScrollController controller, double offset) {
+    if (offset <= 0) return;
+    var attempts = 0;
+
+    void attempt(Duration _) {
+      if (!mounted) return;
+      attempts++;
+      final position = controller.hasClients ? controller.position : null;
+      if (position == null || position.maxScrollExtent <= 0) {
+        if (attempts < 5) {
+          WidgetsBinding.instance.addPostFrameCallback(attempt);
+          // addPostFrameCallback 不会自己排下一帧，手动排一次，否则内容
+          // 晚一帧才撑开时这个重试就永远等在那里。
+          WidgetsBinding.instance.scheduleFrame();
+        }
+        return;
+      }
+      controller.jumpTo(offset.clamp(0.0, position.maxScrollExtent));
+    }
+
+    WidgetsBinding.instance.addPostFrameCallback(attempt);
+  }
+
+  // ---- 导出 ----
+
+  /// 当前编辑区里的笔记（含还没落库的改动）拼成导出用的 Markdown。
+  String _exportMarkdown() {
+    final task = ref.read(taskByIdProvider(widget.taskId)).valueOrNull;
+    final body = _controller.text;
+    if (task == null) {
+      // 任务流还没送到：至少把标题和正文带出去，别让导出按钮点了没反应
+      final title = widget.initialTitle.trim();
+      final trimmed = body.trim();
+      if (trimmed.isEmpty) return '';
+      return title.isEmpty ? '$trimmed\n' : '# $title\n\n$trimmed\n';
+    }
+    return renderTaskNoteMarkdown(task, markdown: body);
+  }
+
+  /// 文件名：`<标题>-<yyyymmdd>.<扩展名>`。
+  ///
+  /// 标题来自用户输入，得先去掉 `\ / : * ? " < > |` 这类在 Windows 上非法
+  /// 的字符，再截断，否则另存为对话框会直接失败。
+  String _exportFileName({String extension = 'md'}) {
+    final title = ref.read(taskByIdProvider(widget.taskId)).valueOrNull?.title ??
+        widget.initialTitle;
+    final cleaned = title
+        .replaceAll(RegExp(r'[\\/:*?"<>|\r\n\t]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    final base = cleaned.isEmpty
+        ? '笔记'
+        : (cleaned.length > 40 ? cleaned.substring(0, 40) : cleaned);
+    final today = DateTime.now();
+    final stamp = '${today.year}${_two(today.month)}${_two(today.day)}';
+    return '$base-$stamp.$extension';
+  }
+
+  static String _two(int value) => value.toString().padLeft(2, '0');
+
+  /// 复制 Markdown 到剪贴板。
+  Future<void> _copyNote() async {
+    final content = _exportMarkdown();
+    if (content.trim().isEmpty) {
+      _toast('还没有可导出的内容');
+      return;
+    }
+    await Clipboard.setData(ClipboardData(text: content));
+    _toast('Markdown 已复制到剪贴板');
+  }
+
+  /// 另存为 `.md`。网页版和个别不支持保存对话框的机型退回复制。
+  Future<void> _saveNoteFile() async {
+    final content = _exportMarkdown();
+    if (content.trim().isEmpty) {
+      _toast('还没有可导出的内容');
+      return;
+    }
+    if (kIsWeb) {
+      await Clipboard.setData(ClipboardData(text: content));
+      _toast('网页版不支持另存为，已复制到剪贴板');
+      return;
+    }
+    try {
+      final path = await FilePicker.saveFile(
+        dialogTitle: '导出笔记',
+        fileName: _exportFileName(),
+        allowedExtensions: const ['md'],
+        bytes: Uint8List.fromList(utf8.encode(content)),
+      );
+      if (!mounted || path == null) return; // 用户取消
+      _toast(
+        NoteAttachments.referencedFiles(_controller.text).isNotEmpty
+            ? '已导出：$path（笔记里的图片不会一起导出）'
+            : '已导出：$path',
+      );
+    } catch (_) {
+      // 部分安卓机型的保存对话框不可用：退回复制，保证内容拿得走
+      await Clipboard.setData(ClipboardData(text: content));
+      _toast('当前设备不支持另存为，已复制到剪贴板');
+    }
+  }
+
+  /// 另存为 PDF。App 内直接排版，笔记里的图片也会嵌进去。
+  ///
+  /// 首次导出要解析两份中文字体（各 7MB 左右），会有一两秒等待，所以先弹
+  /// 一条「正在生成」的提示，避免用户以为按钮没反应。
+  Future<void> _saveNotePdf() async {
+    if (_exportingPdf) return;
+    final task = ref.read(taskByIdProvider(widget.taskId)).valueOrNull;
+    if (task == null) {
+      _toast('任务还没加载好，稍等一下再试');
+      return;
+    }
+    final body = _controller.text;
+    if (body.trim().isEmpty) {
+      _toast('还没有可导出的内容');
+      return;
+    }
+
+    setState(() => _exportingPdf = true);
+    _toast('正在生成 PDF…');
+    try {
+      // 图片目录可能还没加载完（刚进页面就点导出），先等一下；
+      // 拿不到也只影响图片，文字照常导出。
+      Directory? dir = _attachmentsDir;
+      if (dir == null) {
+        try {
+          dir = await ref.read(attachmentsDirProvider.future);
+        } catch (_) {
+          // 忽略：下面的渲染会把图片显示成占位
+        }
+      }
+
+      final bytes = await buildNotePdf(task, markdown: body, attachmentsDir: dir);
+      if (!mounted) return;
+      final path = await FilePicker.saveFile(
+        dialogTitle: '导出 PDF',
+        fileName: _exportFileName(extension: 'pdf'),
+        allowedExtensions: const ['pdf'],
+        bytes: bytes,
+      );
+      if (!mounted) return;
+      if (path != null) _toast('已导出：$path');
+    } catch (error) {
+      if (mounted) _toast('导出 PDF 失败：$error');
+    } finally {
+      if (mounted) setState(() => _exportingPdf = false);
+    }
+  }
+
+  void _toast(String message) {
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(message),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
   /// 点「插入图片」：手机先问拍照还是从相册选，桌面端直接开文件选择器。
@@ -426,6 +619,49 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
               ),
               tooltip: _editing ? '预览' : '编辑',
             ),
+            PopupMenuButton<_NoteExportAction>(
+              tooltip: '导出',
+              icon: const Icon(Icons.more_vert),
+              onSelected: (action) {
+                switch (action) {
+                  case _NoteExportAction.copy:
+                    _copyNote();
+                  case _NoteExportAction.saveFile:
+                    _saveNoteFile();
+                  case _NoteExportAction.pdf:
+                    _saveNotePdf();
+                }
+              },
+              itemBuilder: (context) => [
+                PopupMenuItem(
+                  value: _NoteExportAction.copy,
+                  enabled: hasContent,
+                  child: _ExportMenuRow(
+                    icon: Icons.copy_all_outlined,
+                    label: '复制 Markdown',
+                    enabled: hasContent,
+                  ),
+                ),
+                PopupMenuItem(
+                  value: _NoteExportAction.saveFile,
+                  enabled: hasContent,
+                  child: _ExportMenuRow(
+                    icon: Icons.save_alt,
+                    label: '导出为 .md 文件',
+                    enabled: hasContent,
+                  ),
+                ),
+                PopupMenuItem(
+                  value: _NoteExportAction.pdf,
+                  enabled: hasContent && !_exportingPdf,
+                  child: _ExportMenuRow(
+                    icon: Icons.picture_as_pdf_outlined,
+                    label: _exportingPdf ? '正在生成 PDF…' : '导出为 PDF',
+                    enabled: hasContent && !_exportingPdf,
+                  ),
+                ),
+              ],
+            ),
             const SizedBox(width: 4),
           ],
         ),
@@ -452,11 +688,13 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
                   ? NoteSourceEditor(
                       controller: _controller,
                       focusNode: _focus,
+                      scrollController: _editorScroll,
                     )
                   : hasContent
                       ? NoteView(
                           source: text,
                           attachmentsDir: _attachmentsDir,
+                          scrollController: _previewScroll,
                           onTapImage: _openImage,
                           imageProviderBuilder: widget.imageProviderBuilder,
                           revision: _revision,
@@ -562,6 +800,46 @@ class _Chip extends StatelessWidget {
           ),
         ],
       ),
+    );
+  }
+}
+
+/// 笔记页「更多」菜单里的一行：图标 + 文字。
+///
+/// 直接塞 `ListTile` 会带上自己的内边距和水波纹，在弹出菜单里显得比系统菜单
+/// 重一层；这里只画图标和字。`PopupMenuItem` 禁用时不会自动把自定义内容
+/// 变灰，所以 [enabled] 要显式传进来。
+class _ExportMenuRow extends StatelessWidget {
+  const _ExportMenuRow({
+    required this.icon,
+    required this.label,
+    required this.enabled,
+  });
+
+  final IconData icon;
+  final String label;
+  final bool enabled;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final color = enabled
+        ? scheme.onSurfaceVariant
+        : scheme.onSurfaceVariant.withValues(alpha: 0.4);
+    return Row(
+      children: [
+        Icon(icon, size: 19, color: color),
+        const SizedBox(width: 12),
+        Text(
+          label,
+          style: enabled
+              ? null
+              : theme.textTheme.bodyMedium?.copyWith(
+                  color: scheme.onSurface.withValues(alpha: 0.38),
+                ),
+        ),
+      ],
     );
   }
 }

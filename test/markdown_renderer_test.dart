@@ -15,6 +15,7 @@ Task makeTask({
   required String id,
   String title = '测试任务',
   String notes = '',
+  String? noteMarkdown,
   DateTime? dueAt,
   bool done = false,
   bool deleted = false,
@@ -30,6 +31,7 @@ Task makeTask({
     id: id,
     title: title,
     notes: notes,
+    noteMarkdown: noteMarkdown,
     dueAt: dueAt,
     priority: priority,
     done: done,
@@ -609,6 +611,78 @@ void main() {
         now: DateTime(2026, 11, 17, 15),
       );
       expect(again, contains('写周报'));
+    });
+  });
+
+  group('单条笔记导出', () {
+    test('标题、元信息和正文都在，正文原样保留', () {
+      final task = makeTask(
+        id: 'n1',
+        title: '修登录闪退',
+        noteMarkdown: '## 现象\n\n- [ ] 抓 log\n\n![截图](attachments/a.jpg)',
+        dueAt: DateTime(2026, 12, 4),
+        priority: 2,
+      );
+
+      final md = renderTaskNoteMarkdown(
+        task,
+        now: DateTime(2026, 12, 4, 16, 5),
+      );
+
+      expect(md, startsWith('# 修登录闪退\n'));
+      expect(md, contains('安排 2026-12-04'));
+      expect(md, contains('优先级 高'));
+      expect(md, contains('未完成'));
+      expect(md, contains('导出于 2026-12-04 16:05'));
+      // 正文一个字都不改：标题层级、清单、图片引用都留着
+      expect(md, contains('## 现象'));
+      expect(md, contains('- [ ] 抓 log'));
+      expect(md, contains('![截图](attachments/a.jpg)'));
+    });
+
+    test('已完成的笔记带上完成日期', () {
+      final task = makeTask(
+        id: 'n2',
+        title: '归档',
+        done: true,
+        completedAt: DateTime(2026, 12, 3),
+        noteMarkdown: '收尾',
+      );
+
+      final md = renderTaskNoteMarkdown(
+        task,
+        now: DateTime(2026, 12, 4, 9),
+      );
+
+      expect(md, contains('已完成'));
+      expect(md, contains('完成于 2026-12-03'));
+    });
+
+    test('还没写笔记时只导出标题和元信息，不留空白正文', () {
+      final task = makeTask(id: 'n3', title: '空笔记');
+      final md = renderTaskNoteMarkdown(
+        task,
+        now: DateTime(2026, 12, 4, 9),
+      );
+      expect(md, contains('# 空笔记'));
+      expect(md.endsWith('\n'), isTrue);
+      // 标题 → 空行 → 引用行，后面不再多出空段落
+      expect(md.trimRight().split('\n').last, contains('导出于'));
+    });
+
+    test('传进来的未保存内容优先于任务里存的那份', () {
+      final task = makeTask(
+        id: 'n4',
+        title: '草稿',
+        noteMarkdown: '旧内容',
+      );
+      final md = renderTaskNoteMarkdown(
+        task,
+        markdown: '刚写的新内容',
+        now: DateTime(2026, 12, 4, 9),
+      );
+      expect(md, contains('刚写的新内容'));
+      expect(md, isNot(contains('旧内容')));
     });
   });
 }
