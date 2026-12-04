@@ -4,6 +4,8 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
+import 'space.dart';
+
 const Uuid _uuid = Uuid();
 
 /// 这台设备的默认名字，登录 / 同步状态里用来区分「哪台设备」。
@@ -133,45 +135,47 @@ class SyncConfig {
 /// 说明：token 是「读到你全部待办」的凭证，理论上该放
 /// `flutter_secure_storage`。这里先用 SharedPreferences —— 它在各平台都落在
 /// 应用私有目录里，非 root 的其他应用读不到，对个人使用够了；
-/// 将来要暴露给别人用，把 [_tokenKey] 这条读写换掉即可，调用方不用改。
+/// 将来要暴露给别人用，把 token 这条读写换掉即可，调用方不用改。
 class SyncStore {
-  SyncStore(this._prefs);
+  SyncStore(this._prefs, {this.space = Space.local});
 
   final SharedPreferences _prefs;
 
-  static const String _baseUrlKey = 'sync_base_url';
-  static const String _tokenKey = 'sync_token';
-  static const String _deviceIdKey = 'sync_device_id';
-  static const String _deviceNameKey = 'sync_device_name';
-  static const String _accountKey = 'sync_account_name';
-  static const String _lastSeqKey = 'sync_last_seq';
-  static const String _lastSyncedAtKey = 'sync_last_synced_at';
+  /// 这份配置属于哪个空间。
+  ///
+  /// 本机空间沿用老版本无前缀的 key（升级后不掉线）；账号空间用自己的 id
+  /// 做前缀，所以退出登录再登录另一个账号，绝不会读到上一个账号的 token。
+  final Space space;
+
+  /// 按空间取 key。本机空间返回的就是老 key，保证老配置能被读出来。
+  String _key(String suffix) =>
+      space.isLocal ? 'sync_$suffix' : 'sync_${space.id}_$suffix';
+
   static const String _lastRevKey = 'sync_last_rev';
-  static const String _subscriptionStateKey = 'sync_subscription_state';
-  static const String _subscriptionExpiresKey = 'sync_subscription_expires_at';
 
   /// 读配置；[deviceId] 不存在时顺手生成一个并写回。
   ///
   /// 这一步是幂等的：同一台设备反复调用只会拿到同一个 id。
   Future<SyncConfig> load() async {
-    var deviceId = _prefs.getString(_deviceIdKey) ?? '';
+    final deviceIdKey = _key('device_id');
+    var deviceId = _prefs.getString(deviceIdKey) ?? '';
     if (deviceId.isEmpty) {
       deviceId = _uuid.v4();
-      await _prefs.setString(_deviceIdKey, deviceId);
+      await _prefs.setString(deviceIdKey, deviceId);
     }
-    final syncedAt = _prefs.getInt(_lastSyncedAtKey);
-    final subscriptionExpires = _prefs.getInt(_subscriptionExpiresKey);
+    final syncedAt = _prefs.getInt(_key('last_synced_at'));
+    final subscriptionExpires = _prefs.getInt(_key('subscription_expires_at'));
     return SyncConfig(
-      baseUrl: _prefs.getString(_baseUrlKey) ?? '',
-      token: _prefs.getString(_tokenKey) ?? '',
+      baseUrl: _prefs.getString(_key('base_url')) ?? '',
+      token: _prefs.getString(_key('token')) ?? '',
       deviceId: deviceId,
-      deviceName: _prefs.getString(_deviceNameKey) ?? '',
-      accountName: _prefs.getString(_accountKey) ?? '',
-      lastSeq: _prefs.getInt(_lastSeqKey) ?? 0,
+      deviceName: _prefs.getString(_key('device_name')) ?? '',
+      accountName: _prefs.getString(_key('account_name')) ?? '',
+      lastSeq: _prefs.getInt(_key('last_seq')) ?? 0,
       lastSyncedAt: syncedAt == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(syncedAt),
-      subscriptionState: _prefs.getString(_subscriptionStateKey) ?? '',
+      subscriptionState: _prefs.getString(_key('subscription_state')) ?? '',
       subscriptionExpiresAt: subscriptionExpires == null
           ? null
           : DateTime.fromMillisecondsSinceEpoch(subscriptionExpires),
@@ -182,25 +186,25 @@ class SyncStore {
     required String baseUrl,
     required String token,
   }) async {
-    await _prefs.setString(_baseUrlKey, normalizeBaseUrl(baseUrl));
-    await _prefs.setString(_tokenKey, token.trim());
+    await _prefs.setString(_key('base_url'), normalizeBaseUrl(baseUrl));
+    await _prefs.setString(_key('token'), token.trim());
   }
 
   Future<void> saveDeviceName(String name) async {
-    await _prefs.setString(_deviceNameKey, name.trim());
+    await _prefs.setString(_key('device_name'), name.trim());
   }
 
   /// 记住当前登录的账号名。只影响界面文案，不参与认证。
   Future<void> saveAccountName(String name) async {
-    await _prefs.setString(_accountKey, name.trim());
+    await _prefs.setString(_key('account_name'), name.trim());
   }
 
   Future<void> saveProgress({
     required int lastSeq,
     required DateTime at,
   }) async {
-    await _prefs.setInt(_lastSeqKey, lastSeq);
-    await _prefs.setInt(_lastSyncedAtKey, at.millisecondsSinceEpoch);
+    await _prefs.setInt(_key('last_seq'), lastSeq);
+    await _prefs.setInt(_key('last_synced_at'), at.millisecondsSinceEpoch);
   }
 
   /// 上一次生成的版本戳，用来让 HLC 重启后仍然单调。
@@ -214,12 +218,12 @@ class SyncStore {
     required String state,
     required DateTime? expiresAt,
   }) async {
-    await _prefs.setString(_subscriptionStateKey, state);
+    await _prefs.setString(_key('subscription_state'), state);
     if (expiresAt == null) {
-      await _prefs.remove(_subscriptionExpiresKey);
+      await _prefs.remove(_key('subscription_expires_at'));
     } else {
       await _prefs.setInt(
-        _subscriptionExpiresKey,
+        _key('subscription_expires_at'),
         expiresAt.millisecondsSinceEpoch,
       );
     }
@@ -238,15 +242,15 @@ class SyncStore {
   /// 重启会从 0 起算，一旦设备时钟被回拨过，新戳可能比云端旧记录还小，
   /// 推送就会被判成冲突、让旧数据盖回来。这两个 key 都不含账号隐私。
   Future<void> clearEndpoint() async {
-    await _prefs.remove(_baseUrlKey);
-    await _prefs.remove(_tokenKey);
-    await _prefs.remove(_deviceNameKey);
-    await _prefs.remove(_accountKey);
-    await _prefs.remove(_lastSeqKey);
-    await _prefs.remove(_lastSyncedAtKey);
+    await _prefs.remove(_key('base_url'));
+    await _prefs.remove(_key('token'));
+    await _prefs.remove(_key('device_name'));
+    await _prefs.remove(_key('account_name'));
+    await _prefs.remove(_key('last_seq'));
+    await _prefs.remove(_key('last_synced_at'));
     // 订阅跟着账号走：留着会让换账号后一上来就显示别人的剩余天数。
-    await _prefs.remove(_subscriptionStateKey);
-    await _prefs.remove(_subscriptionExpiresKey);
+    await _prefs.remove(_key('subscription_state'));
+    await _prefs.remove(_key('subscription_expires_at'));
   }
 
   /// 用户填的地址容错：去掉首尾空格和结尾的 `/`，没写协议时补 `https://`。

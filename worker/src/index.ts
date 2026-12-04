@@ -2672,6 +2672,35 @@ async function handleGetOrder(
   return json({ version: 1, ...orderView(row) });
 }
 
+/**
+ * GET /billing/order/current —— 我手上还有没有没结的单。
+ *
+ * 购买页重新进入时靠它把「已付款、等确认」接回来。没有这个接口的话，
+ * 用户付完款、点过「我已付款」、退出页面再进来，只看到「账号还没开通」和
+ * 一个空白的下单入口 —— 他的感受是「钱被吞了」。
+ *
+ * 只认两种单：
+ *   - `submitted`：已经点过「我已付款」，等你核对，**永久有效**；
+ *   - 未超时的 `pending`：还在付款窗口里。
+ * `paid` / 超时的 `pending` 都不返回 —— 前者已经体现在订阅里，后者该重新下单。
+ */
+async function handleCurrentOrder(
+  env: Env,
+  spaceId: string,
+): Promise<Response> {
+  const now = Date.now();
+  const row = await env.DB.prepare(
+    `SELECT * FROM orders
+      WHERE space_id = ?
+        AND (status = 'submitted' OR (status = 'pending' AND expires_at > ?))
+      ORDER BY created_at DESC
+      LIMIT 1`,
+  )
+    .bind(spaceId, now)
+    .first<OrderRow>();
+  return json({ version: 1, order: row ? orderView(row) : null });
+}
+
 /** POST /billing/order/:id/submit —— 用户点「我已付款」。 */
 async function handleSubmitOrder(
   env: Env,
@@ -3266,6 +3295,10 @@ export default {
     }
     if (req.method === 'POST' && url.pathname === '/billing/order') {
       return handleCreateOrder(req, env, auth);
+    }
+    // 必须在 /billing/order/:id 那条正则之前：否则 current 会被当成订单 id。
+    if (req.method === 'GET' && url.pathname === '/billing/order/current') {
+      return handleCurrentOrder(env, auth.spaceId);
     }
     const orderSubmit = /^\/billing\/order\/([^/]+)\/submit$/.exec(url.pathname);
     if (req.method === 'POST' && orderSubmit) {

@@ -47,8 +47,18 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
   }
 
   Future<void> _load() async {
+    final controller = ref.read(syncControllerProvider.notifier);
     try {
-      final config = await ref.read(syncControllerProvider.notifier).billingConfig();
+      final config = await controller.billingConfig();
+      // 把「我手上还有没有没结的单」一起拉回来：用户付完款退出页面再进来，
+      // 要靠它显示「已付款、等待确认」，而不是一片空白让人以为钱被吞了。
+      // 老部署没有这个接口，404 当「没有未结的单」。
+      BillingOrder? current;
+      try {
+        current = await controller.currentOrder();
+      } on SyncApiException {
+        current = null;
+      }
       if (!mounted) return;
       setState(() {
         _config = config;
@@ -61,12 +71,22 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
               )
               .days;
         }
+        if (current != null) {
+          _order = current;
+          _paid = current.isPaid;
+        }
       });
+      // 已提交的单继续轮询，核销后自动切到「已开通」。
+      if (current != null && current.status == 'submitted') {
+        _startPolling();
+      }
       // 截图 / 演示用：构建时传 `--dart-define=DEMO_AUTO_ORDER=true`
       // 就自动下一单，直接落到「收款码 + 订单号」那一屏。正式包不传就是 false。
       if (const bool.fromEnvironment('DEMO_AUTO_ORDER')) {
         await _createOrder();
       }
+      // 本地缓存可能还停在「未开通」，进页面顺手和服务端对一次。
+      await controller.refreshSubscription();
     } on SyncApiException catch (error) {
       if (!mounted) return;
       setState(() {
@@ -181,8 +201,9 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
   Future<void> _finishPaid() async {
     _poll?.cancel();
     if (mounted) setState(() => _paid = true);
-    // 让云同步页/账号卡立刻变成新的剩余天数。
-    await ref.read(syncControllerProvider.notifier).refresh();
+    // 真正去服务端拉一次订阅：refresh() 只读本地缓存、不请求网络，
+    // 光调它界面不会变，用户会以为核销没生效。
+    await ref.read(syncControllerProvider.notifier).refreshSubscription();
     if (!mounted) return;
     _toast('已开通，专业版生效');
   }
@@ -262,12 +283,22 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
     final scheme = theme.colorScheme;
     final String text;
     Color color = scheme.onSurface;
-    if (sub == null) {
+
+    // 有未结的订单时先说订单：用户最关心的是「我付的钱去哪了」。
+    // 这时候订阅往往还是「未开通」，只显示那个会让人以为钱被吞了。
+    final open = _order;
+    if (open != null && open.status == 'submitted') {
+      text = '已付款 · 等待确认（订单 ${open.shortCode}）';
+      color = scheme.tertiary;
+    } else if (open != null && open.status == 'pending') {
+      text = '订单待付款 · 短码 ${open.shortCode}';
+      color = scheme.tertiary;
+    } else if (sub == null) {
       text = '还没同步过订阅状态';
     } else if (sub.isPermanent) {
       text = '专业版 · 永久';
     } else if (sub.isActive) {
-      text = '专业版 · 剩余 ${sub.daysLeft} 天';
+      text = '专业版 · 有效期至 ${sub.expiryDateText ?? '—'}';
       if (sub.expiringSoon) color = scheme.error;
     } else if (sub.inGrace) {
       text = '专业版已到期 · 续费后才能继续上传';
@@ -400,7 +431,9 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
               ),
             const SizedBox(height: 14),
             Text(
-              '请支付 ${order.priceText}',
+              order.status == 'submitted'
+                  ? '已支付 ${order.priceText}'
+                  : '请支付 ${order.priceText}',
               style: theme.textTheme.titleMedium?.copyWith(
                 fontWeight: FontWeight.w600,
               ),
@@ -421,7 +454,9 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
             ),
             const SizedBox(height: 6),
             Text(
-              '订单号 ${order.shortCode}，30 分钟内有效',
+              order.status == 'submitted'
+                  ? '订单号 ${order.shortCode} · 已提交，等待核对'
+                  : '订单号 ${order.shortCode}，30 分钟内有效',
               style: theme.textTheme.bodySmall,
             ),
             if (_config?.hint.isNotEmpty == true) ...[
@@ -459,11 +494,15 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
                 onPressed: _busy ? null : _submitPaid,
                 child: Text(_busy ? '提交中…' : '我已付款'),
               ),
-            const SizedBox(height: 8),
-            TextButton(
-              onPressed: _busy ? null : _createOrder,
-              child: const Text('重新生成订单'),
-            ),
+            // 已提交的单不能再「重新生成」—— 服务端会复用同一张，
+            // 点了只会让人以为换了个订单号，徒增困惑。
+            if (order.status != 'submitted') ...[
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: _busy ? null : _createOrder,
+                child: const Text('重新生成订单'),
+              ),
+            ],
           ],
         ),
       ),

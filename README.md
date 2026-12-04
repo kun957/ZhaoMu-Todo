@@ -11,7 +11,7 @@
   <img src="https://img.shields.io/badge/Flutter-3.50-02569B?logo=flutter&logoColor=white" alt="Flutter">
   <img src="https://img.shields.io/badge/Dart-3.6+-0175C2?logo=dart&logoColor=white" alt="Dart">
   <img src="https://img.shields.io/badge/Android%20%7C%20Windows-verified-2E7D6B" alt="Platform">
-  <img src="https://img.shields.io/badge/version-0.17.10-2E7D6B" alt="Version">
+  <img src="https://img.shields.io/badge/version-0.17.13-2E7D6B" alt="Version">
   <img src="https://img.shields.io/badge/License-GPLv3-blue.svg" alt="License: GPL-3.0">
   <a href="https://github.com/kun957/ZhaoMu-Todo/releases/latest"><img src="https://img.shields.io/badge/Download-APK-2E7D6B?logo=android&logoColor=white" alt="下载 APK"></a>
 </p>
@@ -25,8 +25,8 @@
 ## 下载
 
 - **官网**：[ykp957.xyz](https://ykp957.xyz) — 下载页、云同步收费说明、隐私政策与更新日志都在这里
-- **Android 安装包**：[zhaomu-todo-0.17.10.apk](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.10/zhaomu-todo-0.17.10.apk) — arm64 单架构，约 45 MB，可直接覆盖安装旧版本，装好后的应用名是「朝暮Todo」
-- **Windows 安装包**：[zhaomu-todo-0.17.10-windows-setup.exe](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.10/zhaomu-todo-0.17.10-windows-setup.exe) — 64 位安装程序，约 31 MB，装完带开始菜单和桌面快捷方式；数据库和备份都在「文档」目录，覆盖升级不会动数据
+- **Android 安装包**：[zhaomu-todo-0.17.13.apk](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.13/zhaomu-todo-0.17.13.apk) — arm64 单架构，约 45 MB，可直接覆盖安装旧版本，装好后的应用名是「朝暮Todo」
+- **Windows 安装包**：[zhaomu-todo-0.17.13-windows-setup.exe](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.13/zhaomu-todo-0.17.13-windows-setup.exe) — 64 位安装程序，约 31 MB，装完带开始菜单和桌面快捷方式；数据库和备份都在「文档」目录，覆盖升级不会动数据
 - **完整演示视频**：[zhaomu-promo-720p.mp4](https://github.com/kun957/ZhaoMu-Todo/releases/download/v0.17.8/zhaomu-promo-720p.mp4) — 68 秒 / 720p / 带声音 / 约 5.2 MB
 - **历史版本**：[Releases](https://github.com/kun957/ZhaoMu-Todo/releases)
 

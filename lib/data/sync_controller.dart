@@ -245,6 +245,22 @@ class SyncController extends StateNotifier<SyncState> {
   /// 用户点「我已付款」。
   Future<BillingOrder> submitOrder(String id) => _service.submitOrder(id);
 
+  /// 查「我手上还有没有没结的单」，没有返回 null。
+  Future<BillingOrder?> currentOrder() => _service.currentOrder();
+
+  /// 拉一次订阅状态并刷新界面（购买页进入 / 核销成功后调用）。
+  ///
+  /// [refresh] 只读本地缓存，不请求网络 —— 所以核销后光调它界面不会变，
+  /// 必须先把服务端的订阅字段抄回缓存。
+  Future<void> refreshSubscription() async {
+    try {
+      await _service.refreshSubscription();
+    } on SyncApiException {
+      // 拉不到就沿用缓存；购买页上的订单状态仍能说明「在等确认」。
+    }
+    await refresh();
+  }
+
   /// 距上一次成功同步不足这个间隔时，「回到前台」不再拉取。
   ///
   /// 用户在两台设备之间来回切窗口很常见，每次都发一轮请求既慢又没必要。
@@ -322,10 +338,11 @@ class SyncController extends StateNotifier<SyncState> {
   }
 }
 
-/// 配置存储。
-final syncStoreProvider = Provider<SyncStore>(
-  (ref) => SyncStore(ref.watch(sharedPreferencesProvider)),
-);
+/// 配置存储。按当前空间取：每个账号的 token、同步进度各存各的。
+final syncStoreProvider = Provider<SyncStore>((ref) {
+  final space = ref.watch(activeSpaceProvider);
+  return SyncStore(ref.watch(sharedPreferencesProvider), space: space);
+});
 
 /// 同步引擎。
 final syncServiceProvider = Provider<SyncService>((ref) {

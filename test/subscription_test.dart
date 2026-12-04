@@ -103,6 +103,32 @@ void main() {
     });
   });
 
+  group('到期日文案', () {
+    test('按本地日期格式化成 yyyy-MM-dd', () {
+      final sub = SyncSubscription(
+        plan: 'official',
+        state: 'active',
+        expiresAt: DateTime(2027, 3, 3, 11, 47, 35),
+        daysLeft: 90,
+        canPush: true,
+      );
+      expect(sub.expiryDateText, '2027-03-03');
+      expect(sub.expiryShortText, '03-03');
+    });
+
+    test('没有到期时间就没有文案，不显示 1970 年', () {
+      final sub = SyncSubscription(
+        plan: 'official',
+        state: 'active',
+        expiresAt: null,
+        daysLeft: 0,
+        canPush: true,
+      );
+      expect(sub.expiryDateText, isNull);
+      expect(sub.expiryShortText, isNull);
+    });
+  });
+
   group('SyncConfig.cachedDaysLeft', () {
     test('按到期时间现算，不用缓存那一刻的天数', () {
       final config = SyncConfig(

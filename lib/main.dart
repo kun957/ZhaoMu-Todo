@@ -7,11 +7,15 @@ import 'core/changelog.dart';
 import 'core/desktop_shell.dart';
 import 'core/notification_service.dart';
 import 'core/theme_controller.dart';
+import 'data/space_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   // 主题偏好要同步可读，所以先把 SharedPreferences 实例准备好再 runApp
   final prefs = await SharedPreferences.getInstance();
+  // 赶在任何数据库打开之前确定「当前空间」：有哪几个空间、每个用哪个库名、
+  // 老版本单库时代的同步配置归哪个账号。分配错了再改就要动文件。
+  await SpaceStore(prefs).bootstrap();
   // 首次安装直接记为已读：更新日志只在升级之后提示「有新版本」
   await ChangelogSeenController.ensureInitialized(prefs);
   await NotificationService.instance.init();

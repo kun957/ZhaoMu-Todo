@@ -1,4 +1,4 @@
-﻿package cn.lighttodo.todo
+package cn.lighttodo.todo
 
 import android.annotation.TargetApi
 import android.app.Activity
@@ -46,23 +46,47 @@ class MainActivity : FlutterActivity() {
             .setMethodCallHandler { call, result ->
                 when (call.method) {
                     "saveToDocuments" ->
-                        saveToDocuments(call.argument<Map<*, *>>("files"), result)
+                        saveToDocuments(
+                            call.argument<Map<*, *>>("files"),
+                            call.argument<String>("subdir"),
+                            result,
+                        )
 
                     "readFromDocuments" ->
-                        result.success(readFromDocuments(call.argument<String>("name")))
+                        result.success(
+                            readFromDocuments(
+                                call.argument<String>("name"),
+                                call.argument<String>("subdir"),
+                            ),
+                        )
 
-                    // 笔记图片旁挂在「朝暮Todo/attachments」下：
+                    // 笔记图片旁挂在「朝暮Todo[/子目录]/attachments」下：
                     // 手动备份拷整个目录、卸载重装后恢复图片都靠这组方法。
-                    "listAttachments" -> result.success(listAttachments())
+                    // 子目录按「空间」区分，两个人的图片各放各的。
+                    "listAttachments" ->
+                        result.success(listAttachments(call.argument<String>("subdir")))
 
                     "writeAttachments" ->
-                        writeAttachments(call.argument<Map<*, *>>("files"), result)
+                        writeAttachments(
+                            call.argument<Map<*, *>>("files"),
+                            call.argument<String>("subdir"),
+                            result,
+                        )
 
                     "deleteAttachments" ->
-                        deleteAttachments(call.argument<List<*>>("names"), result)
+                        deleteAttachments(
+                            call.argument<List<*>>("names"),
+                            call.argument<String>("subdir"),
+                            result,
+                        )
 
                     "readAttachment" ->
-                        result.success(readAttachment(call.argument<String>("name")))
+                        result.success(
+                            readAttachment(
+                                call.argument<String>("name"),
+                                call.argument<String>("subdir"),
+                            ),
+                        )
 
                     // 目录授权：让用户把「文档」（或其中的「朝暮Todo」）交给 App 管。
                     "pickBackupFolder" -> pickBackupFolder(result)
@@ -81,7 +105,27 @@ class MainActivity : FlutterActivity() {
 
     // ---------------------------------------------------------------- 写入
 
-    private fun saveToDocuments(raw: Map<*, *>?, result: MethodChannel.Result) {
+    /** Dart 传进来的空间子目录：只允许一层安全名字，避免写到「朝暮Todo」之外。 */
+    private fun normalizedSubdir(raw: String?): String =
+        raw?.trim()?.replace(Regex("[/\\\\]"), "_") ?: ""
+
+    /** 「文档/朝暮Todo」或它在某个空间下的子目录（MediaStore 用的相对路径）。 */
+    private fun documentsRelativeDir(subdir: String): String =
+        if (subdir.isEmpty()) {
+            "${Environment.DIRECTORY_DOCUMENTS}/$FOLDER"
+        } else {
+            "${Environment.DIRECTORY_DOCUMENTS}/$FOLDER/$subdir"
+        }
+
+    /** 返回给 Dart 的位置描述：「朝暮Todo」，或「朝暮Todo/张三」。 */
+    private fun backupLocationLabel(subdir: String): String =
+        if (subdir.isEmpty()) FOLDER else "$FOLDER/$subdir"
+
+    private fun saveToDocuments(
+        raw: Map<*, *>?,
+        rawSubdir: String?,
+        result: MethodChannel.Result,
+    ) {
         if (raw == null || raw.isEmpty()) {
             result.error("empty", "没有需要写入的备份文件", null)
             return
@@ -100,24 +144,28 @@ class MainActivity : FlutterActivity() {
             return
         }
 
+        val subdir = normalizedSubdir(rawSubdir)
         try {
             // 有目录授权就走 tree：能覆盖同名文件、顺带清掉旧变体。
-            val viaTree = writeViaTree(files)
+            val viaTree = writeViaTree(files, subdir)
             if (viaTree != null) {
                 result.success(viaTree)
                 return
             }
-            result.success(writeToPublicDocuments(files))
+            result.success(writeToPublicDocuments(files, subdir))
         } catch (e: Exception) {
             result.error("write_failed", e.message ?: "写入公共目录失败", null)
         }
     }
 
-    private fun writeToPublicDocuments(files: Map<String, String>): Map<String, Any> =
+    private fun writeToPublicDocuments(
+        files: Map<String, String>,
+        subdir: String,
+    ): Map<String, Any> =
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            writeViaMediaStore(files)
+            writeViaMediaStore(files, subdir)
         } else {
-            writeToLegacyDocuments(files)
+            writeToLegacyDocuments(files, subdir)
         }
 
     /**
@@ -132,8 +180,11 @@ class MainActivity : FlutterActivity() {
      * IS_PENDING 保证别的 App/扫描器看不到写了一半的文件。
      */
     @TargetApi(Build.VERSION_CODES.Q)
-    private fun writeViaMediaStore(files: Map<String, String>): Map<String, Any> {
-        val relativeDir = "${Environment.DIRECTORY_DOCUMENTS}/$FOLDER"
+    private fun writeViaMediaStore(
+        files: Map<String, String>,
+        subdir: String,
+    ): Map<String, Any> {
+        val relativeDir = documentsRelativeDir(subdir)
         val resolver = contentResolver
         val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val written = mutableListOf<String>()
@@ -273,9 +324,12 @@ class MainActivity : FlutterActivity() {
      * 需要 WRITE_EXTERNAL_STORAGE（Manifest 里限定了 maxSdkVersion=28）。
      */
     @Suppress("DEPRECATION")
-    private fun writeToLegacyDocuments(files: Map<String, String>): Map<String, Any> {
+    private fun writeToLegacyDocuments(
+        files: Map<String, String>,
+        subdir: String,
+    ): Map<String, Any> {
         val root = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
-        val dir = File(root, FOLDER)
+        val dir = legacySpaceDir(root, subdir)
         if (!dir.exists() && !dir.mkdirs()) {
             throw IOException("无法创建目录 ${dir.absolutePath}")
         }
@@ -394,10 +448,22 @@ class MainActivity : FlutterActivity() {
     )
 
     /**
+     * 定位到「朝暮Todo」下属于某个空间的目录。
+     *
+     * [subdir] 非空时再往里走一层（没有就建）；空串表示老版本的位置，
+     * 也就是「朝暮Todo」根目录本身。
+     */
+    private fun backupDirUri(subdir: String): Uri? {
+        val base = baseBackupDirUri() ?: return null
+        if (subdir.isEmpty()) return base
+        return childDirUri(base, subdir)
+    }
+
+    /**
      * 定位到备份目录：如果用户授权的是「文档」，就在里面找/建「朝暮Todo」；
      * 如果用户直接授权的就是「朝暮Todo」，就用它本身。
      */
-    private fun backupDirUri(): Uri? {
+    private fun baseBackupDirUri(): Uri? {
         val tree = savedTreeUri() ?: return null
         val rootId = DocumentsContract.getTreeDocumentId(tree)
         val rootDoc = DocumentsContract.buildDocumentUriUsingTree(tree, rootId)
@@ -413,6 +479,21 @@ class MainActivity : FlutterActivity() {
                 rootDoc,
                 DocumentsContract.Document.MIME_TYPE_DIR,
                 FOLDER,
+            )
+        }.getOrNull()
+    }
+
+    /** 在已授权目录里找（必要时建）一个子目录；建不出来就返回 null，让调用方回退。 */
+    private fun childDirUri(parent: Uri, name: String): Uri? {
+        listChildren(parent).firstOrNull { it.isDir && it.name == name }?.let {
+            return it.uri
+        }
+        return runCatching {
+            DocumentsContract.createDocument(
+                contentResolver,
+                parent,
+                DocumentsContract.Document.MIME_TYPE_DIR,
+                name,
             )
         }.getOrNull()
     }
@@ -473,8 +554,11 @@ class MainActivity : FlutterActivity() {
      * 关键点：写之前先把同名文件及被系统改名过的 `xxx (1).json`、`xxx (2).json`
      * 一起收出来 —— 有目录授权就能真的删掉它们，目录里永远只留一份。
      */
-    private fun writeViaTree(files: Map<String, String>): Map<String, Any>? {
-        val dir = backupDirUri() ?: return null
+    private fun writeViaTree(
+        files: Map<String, String>,
+        subdir: String,
+    ): Map<String, Any>? {
+        val dir = backupDirUri(subdir) ?: return null
         val written = mutableListOf<String>()
 
         for ((name, content) in files) {
@@ -512,7 +596,7 @@ class MainActivity : FlutterActivity() {
             written.add(name)
         }
 
-        return mapOf("location" to FOLDER, "files" to written)
+        return mapOf("location" to backupLocationLabel(subdir), "files" to written)
     }
 
     /** `qingdan-autosave.json` → 匹配系统自动改名出来的 `qingdan-autosave (2).json`。 */
@@ -527,19 +611,20 @@ class MainActivity : FlutterActivity() {
 
     // ---------------------------------------------------------------- 读取
 
-    private fun readFromDocuments(name: String?): String? {
+    private fun readFromDocuments(name: String?, rawSubdir: String?): String? {
         if (name.isNullOrBlank()) return null
+        val subdir = normalizedSubdir(rawSubdir)
         // 优先走已授权目录：重装后即使 MediaStore 读不回来，这里也读得到。
-        readViaTree(name)?.let { return it }
+        readViaTree(name, subdir)?.let { return it }
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
-            readViaMediaStore("${Environment.DIRECTORY_DOCUMENTS}/$FOLDER", name)
+            readViaMediaStore(documentsRelativeDir(subdir), name)
         } else {
-            readFromLegacyDocuments(name)
+            readFromLegacyDocuments(name, subdir)
         }
     }
 
-    private fun readViaTree(name: String): String? {
-        val dir = backupDirUri() ?: return null
+    private fun readViaTree(name: String, subdir: String): String? {
+        val dir = backupDirUri(subdir) ?: return null
         val entry = listChildren(dir).firstOrNull { !it.isDir && it.name == name } ?: return null
         return try {
             contentResolver.openInputStream(entry.uri)
@@ -566,9 +651,9 @@ class MainActivity : FlutterActivity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun readFromLegacyDocuments(name: String): String? {
+    private fun readFromLegacyDocuments(name: String, subdir: String): String? {
         val root = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS)
-        val file = File(File(root, FOLDER), name)
+        val file = File(legacySpaceDir(root, subdir), name)
         if (!file.exists()) return null
         return try {
             file.readText(Charsets.UTF_8)
@@ -577,6 +662,11 @@ class MainActivity : FlutterActivity() {
         }
     }
 
+    /** 「文档/朝暮Todo」或它在某个空间下的子目录（老式文件 API 用）。 */
+    @Suppress("DEPRECATION")
+    private fun legacySpaceDir(root: File, subdir: String): File =
+        if (subdir.isEmpty()) File(root, FOLDER) else File(File(root, FOLDER), subdir)
+
     // ------------------------------------------------------------ 笔记图片
     //
     // 图片不塞进 JSON（一张压缩后的照片 200~400KB，几十张就能把备份撑到
@@ -584,17 +674,17 @@ class MainActivity : FlutterActivity() {
     // 目录下的 `attachments/` 里：手动备份拷整个目录、恢复时按文件名读回。
     // 三条通道和文字备份保持一致的优先级：tree → MediaStore → legacy。
 
-    /** 图片子目录在 MediaStore 里的相对路径。 */
-    private fun attachmentsRelativeDir(): String =
-        "${Environment.DIRECTORY_DOCUMENTS}/$FOLDER/$ATTACHMENT_DIR"
+    /** 图片子目录在 MediaStore 里的相对路径（按空间分子目录）。 */
+    private fun attachmentsRelativeDir(subdir: String): String =
+        "${documentsRelativeDir(subdir)}/$ATTACHMENT_DIR"
 
     /**
      * 取（必要时创建）已授权目录下的 `attachments/`。
      *
      * 没有目录授权时返回 null，调用方回退到 MediaStore。
      */
-    private fun attachmentTreeDir(create: Boolean): Uri? {
-        val base = backupDirUri() ?: return null
+    private fun attachmentTreeDir(subdir: String, create: Boolean): Uri? {
+        val base = backupDirUri(subdir) ?: return null
         listChildren(base).firstOrNull { it.isDir && it.name == ATTACHMENT_DIR }
             ?.let { return it.uri }
         if (!create) return null
@@ -608,12 +698,13 @@ class MainActivity : FlutterActivity() {
         }.getOrNull()
     }
 
-    private fun listAttachments(): List<Map<String, Any>> = try {
-        val treeDir = attachmentTreeDir(create = false)
+    private fun listAttachments(rawSubdir: String?): List<Map<String, Any>> = try {
+        val subdir = normalizedSubdir(rawSubdir)
+        val treeDir = attachmentTreeDir(subdir, create = false)
         when {
             treeDir != null -> listAttachmentTree(treeDir)
-            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> listAttachmentMediaStore()
-            else -> listAttachmentLegacy()
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q -> listAttachmentMediaStore(subdir)
+            else -> listAttachmentLegacy(subdir)
         }
     } catch (e: Exception) {
         emptyList()
@@ -625,7 +716,7 @@ class MainActivity : FlutterActivity() {
             .map { mapOf<String, Any>("name" to it.name, "size" to it.size) }
 
     @TargetApi(Build.VERSION_CODES.Q)
-    private fun listAttachmentMediaStore(): List<Map<String, Any>> {
+    private fun listAttachmentMediaStore(subdir: String): List<Map<String, Any>> {
         val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val out = mutableListOf<Map<String, Any>>()
         try {
@@ -633,7 +724,7 @@ class MainActivity : FlutterActivity() {
                 collection,
                 arrayOf(MediaStore.MediaColumns.DISPLAY_NAME, MediaStore.MediaColumns.SIZE),
                 "${MediaStore.MediaColumns.RELATIVE_PATH}=?",
-                arrayOf("${attachmentsRelativeDir()}/"),
+                arrayOf("${attachmentsRelativeDir(subdir)}/"),
                 null,
             )?.use { cursor ->
                 while (cursor.moveToNext()) {
@@ -649,15 +740,19 @@ class MainActivity : FlutterActivity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun listAttachmentLegacy(): List<Map<String, Any>> {
-        val dir = legacyAttachmentDir()
+    private fun listAttachmentLegacy(subdir: String): List<Map<String, Any>> {
+        val dir = legacyAttachmentDir(subdir)
         val files = dir.listFiles() ?: return emptyList()
         return files
             .filter { it.isFile && it.name.endsWith(".jpg", ignoreCase = true) }
             .map { mapOf<String, Any>("name" to it.name, "size" to it.length()) }
     }
 
-    private fun writeAttachments(raw: Map<*, *>?, result: MethodChannel.Result) {
+    private fun writeAttachments(
+        raw: Map<*, *>?,
+        rawSubdir: String?,
+        result: MethodChannel.Result,
+    ) {
         if (raw == null || raw.isEmpty()) {
             result.success(0)
             return
@@ -672,13 +767,14 @@ class MainActivity : FlutterActivity() {
             result.success(0)
             return
         }
+        val subdir = normalizedSubdir(rawSubdir)
         try {
-            val treeDir = attachmentTreeDir(create = true)
+            val treeDir = attachmentTreeDir(subdir, create = true)
             val written = when {
                 treeDir != null -> writeAttachmentsViaTree(treeDir, files)
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
-                    writeAttachmentsViaMediaStore(files)
-                else -> writeAttachmentsLegacy(files)
+                    writeAttachmentsViaMediaStore(files, subdir)
+                else -> writeAttachmentsLegacy(files, subdir)
             }
             result.success(written)
         } catch (e: Exception) {
@@ -713,8 +809,11 @@ class MainActivity : FlutterActivity() {
     }
 
     @TargetApi(Build.VERSION_CODES.Q)
-    private fun writeAttachmentsViaMediaStore(files: Map<String, ByteArray>): Int {
-        val relativeDir = attachmentsRelativeDir()
+    private fun writeAttachmentsViaMediaStore(
+        files: Map<String, ByteArray>,
+        subdir: String,
+    ): Int {
+        val relativeDir = attachmentsRelativeDir(subdir)
         val resolver = contentResolver
         val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         var written = 0
@@ -734,8 +833,11 @@ class MainActivity : FlutterActivity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun writeAttachmentsLegacy(files: Map<String, ByteArray>): Int {
-        val dir = legacyAttachmentDir()
+    private fun writeAttachmentsLegacy(
+        files: Map<String, ByteArray>,
+        subdir: String,
+    ): Int {
+        val dir = legacyAttachmentDir(subdir)
         if (!dir.exists() && !dir.mkdirs()) {
             throw IOException("无法创建目录 ${dir.absolutePath}")
         }
@@ -745,20 +847,25 @@ class MainActivity : FlutterActivity() {
         return files.size
     }
 
-    private fun deleteAttachments(rawNames: List<*>?, result: MethodChannel.Result) {
+    private fun deleteAttachments(
+        rawNames: List<*>?,
+        rawSubdir: String?,
+        result: MethodChannel.Result,
+    ) {
         val names = (rawNames ?: emptyList<Any?>())
             .mapNotNull { it?.toString()?.trim()?.takeIf { name -> name.isNotEmpty() } }
         if (names.isEmpty()) {
             result.success(0)
             return
         }
+        val subdir = normalizedSubdir(rawSubdir)
         try {
-            val treeDir = attachmentTreeDir(create = false)
+            val treeDir = attachmentTreeDir(subdir, create = false)
             val deleted = when {
                 treeDir != null -> deleteAttachmentViaTree(treeDir, names)
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
-                    deleteAttachmentViaMediaStore(names)
-                else -> deleteAttachmentLegacy(names)
+                    deleteAttachmentViaMediaStore(names, subdir)
+                else -> deleteAttachmentLegacy(names, subdir)
             }
             result.success(deleted)
         } catch (e: Exception) {
@@ -780,8 +887,8 @@ class MainActivity : FlutterActivity() {
     }
 
     @TargetApi(Build.VERSION_CODES.Q)
-    private fun deleteAttachmentViaMediaStore(names: List<String>): Int {
-        val relativeDir = attachmentsRelativeDir()
+    private fun deleteAttachmentViaMediaStore(names: List<String>, subdir: String): Int {
+        val relativeDir = attachmentsRelativeDir(subdir)
         val resolver = contentResolver
         val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         var deleted = 0
@@ -794,8 +901,8 @@ class MainActivity : FlutterActivity() {
     }
 
     @Suppress("DEPRECATION")
-    private fun deleteAttachmentLegacy(names: List<String>): Int {
-        val dir = legacyAttachmentDir()
+    private fun deleteAttachmentLegacy(names: List<String>, subdir: String): Int {
+        val dir = legacyAttachmentDir(subdir)
         var deleted = 0
         for (name in names) {
             if (File(dir, name).delete()) deleted++
@@ -803,15 +910,16 @@ class MainActivity : FlutterActivity() {
         return deleted
     }
 
-    private fun readAttachment(name: String?): ByteArray? {
+    private fun readAttachment(name: String?, rawSubdir: String?): ByteArray? {
         if (name.isNullOrBlank()) return null
+        val subdir = normalizedSubdir(rawSubdir)
         return try {
-            val treeDir = attachmentTreeDir(create = false)
+            val treeDir = attachmentTreeDir(subdir, create = false)
             when {
                 treeDir != null -> readAttachmentViaTree(treeDir, name)
                 Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q ->
-                    readAttachmentViaMediaStore(name)
-                else -> readAttachmentLegacy(name)
+                    readAttachmentViaMediaStore(name, subdir)
+                else -> readAttachmentLegacy(name, subdir)
             }
         } catch (e: Exception) {
             null
@@ -825,29 +933,29 @@ class MainActivity : FlutterActivity() {
     }
 
     @TargetApi(Build.VERSION_CODES.Q)
-    private fun readAttachmentViaMediaStore(name: String): ByteArray? {
+    private fun readAttachmentViaMediaStore(name: String, subdir: String): ByteArray? {
         val collection = MediaStore.Files.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
         val uri = findExistingUri(
             contentResolver,
             collection,
-            attachmentsRelativeDir(),
+            attachmentsRelativeDir(subdir),
             name,
         ) ?: return null
         return contentResolver.openInputStream(uri)?.use { it.readBytes() }
     }
 
     @Suppress("DEPRECATION")
-    private fun readAttachmentLegacy(name: String): ByteArray? {
-        val file = File(legacyAttachmentDir(), name)
+    private fun readAttachmentLegacy(name: String, subdir: String): ByteArray? {
+        val file = File(legacyAttachmentDir(subdir), name)
         if (!file.exists()) return null
         return file.readBytes()
     }
 
     @Suppress("DEPRECATION")
-    private fun legacyAttachmentDir(): File = File(
-        File(
+    private fun legacyAttachmentDir(subdir: String): File = File(
+        legacySpaceDir(
             Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_DOCUMENTS),
-            FOLDER,
+            subdir,
         ),
         ATTACHMENT_DIR,
     )

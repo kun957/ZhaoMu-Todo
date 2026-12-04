@@ -50,11 +50,30 @@ class PublicExportException implements Exception {
 ///   「文件」App 里看到并拷走 —— iOS 沙盒本身卸载也会删，只能靠用户取走；
 /// * 桌面：写用户的「文档」目录，程序被删掉也不影响。
 class PublicBackupExporter {
-  const PublicBackupExporter({Future<Directory> Function()? documentsDirectory})
-      : _documentsDirectory = documentsDirectory;
+  const PublicBackupExporter({
+    Future<Directory> Function()? documentsDirectory,
+    this.subdir = '',
+    this.fallbackToRoot = false,
+  }) : _documentsDirectory = documentsDirectory;
 
   /// 测试注入用；为 null 时用 path_provider 的标准文档目录。
   final Future<Directory> Function()? _documentsDirectory;
+
+  /// 当前空间在「朝暮Todo」下的子目录；空串表示直接写根目录。
+  ///
+  /// 本机空间和老版本迁移过来的账号空间用根目录或 `本机/`，账号空间用
+  /// 自己的账号名，这样两个人的备份永远不会互相覆盖。
+  final String subdir;
+
+  /// 读不到自己的子目录时，是否回退去老版本的根目录找。
+  ///
+  /// 只给本机空间开：老版本把备份直接写在根目录，升级后本机空间第一次
+  /// 读不到 `本机/`，需要回退才不会让用户以为备份丢了。账号空间不开，
+  /// 否则会把本机（或别的账号）的备份当成自己的数据恢复进来。
+  final bool fallbackToRoot;
+
+  /// 过通道用的安全子目录名：不允许出现路径分隔符。
+  String get _safeSubdir => subdir.replaceAll(RegExp(r'[/\\]'), '_').trim();
 
   static const MethodChannel _channel =
       MethodChannel('cn.lighttodo.todo/public_storage');
@@ -88,7 +107,7 @@ class PublicBackupExporter {
     try {
       final raw = await _channel.invokeMapMethod<String, dynamic>(
         'saveToDocuments',
-        <String, dynamic>{'files': files},
+        <String, dynamic>{'files': files, 'subdir': _safeSubdir},
       );
       if (raw == null) {
         throw const PublicExportException('系统没有返回保存结果');
@@ -119,11 +138,22 @@ class PublicBackupExporter {
     if (kIsWeb) return null;
     // 和写入保持一致：文件名里不允许出现路径分隔符
     final safeName = fileName.replaceAll(RegExp(r'[/\\]'), '_');
+    final primary = await _readInDir(safeName, _safeSubdir);
+    if (primary != null || !fallbackToRoot || _safeSubdir.isEmpty) {
+      return primary;
+    }
+    // 老版本的备份写在根目录，本机空间升级后第一次读不到自己的子目录。
+    return _readInDir(safeName, '');
+  }
+
+  /// 在指定子目录里读一个文件（空串 = 根目录）。
+  Future<String?> _readInDir(String safeName, String dir) async {
+    final safeDir = dir.replaceAll(RegExp(r'[/\\]'), '_').trim();
     if (Platform.isAndroid) {
       try {
         return await _channel.invokeMethod<String>(
           'readFromDocuments',
-          <String, dynamic>{'name': safeName},
+          <String, dynamic>{'name': safeName, 'subdir': safeDir},
         );
       } on MissingPluginException {
         return null;
@@ -136,8 +166,7 @@ class PublicBackupExporter {
       final base =
           await (_documentsDirectory ?? getApplicationDocumentsDirectory)();
       final file = File(
-        '${base.path}${Platform.pathSeparator}$folderName'
-        '${Platform.pathSeparator}$safeName',
+        '${_dirFor(base, safeDir).path}${Platform.pathSeparator}$safeName',
       );
       if (!await file.exists()) return null;
       return await file.readAsString();
@@ -205,12 +234,25 @@ class PublicBackupExporter {
   ///
   /// 目录不存在、平台不支持（网页版）、通道缺失时都返回空表 ——
   /// 图片同步是尽力而为，不能因此让文字备份失败。
+  ///
+  /// 本机空间会额外合并老版本根目录 `attachments/` 里的图片（[fallbackToRoot]），
+  /// 同名以子目录那份为准。
   Future<Map<String, int>> listAttachments() async {
+    final primary = await _listAttachmentsIn(_safeSubdir);
+    if (!fallbackToRoot || _safeSubdir.isEmpty) return primary;
+    final legacy = await _listAttachmentsIn('');
+    if (legacy.isEmpty) return primary;
+    return <String, int>{...legacy, ...primary};
+  }
+
+  Future<Map<String, int>> _listAttachmentsIn(String dir) async {
+    final safeDir = dir.replaceAll(RegExp(r'[/\\]'), '_').trim();
     if (kIsWeb) return const <String, int>{};
     if (Platform.isAndroid) {
       try {
         final raw = await _channel.invokeMethod<List<Object?>>(
           'listAttachments',
+          <String, dynamic>{'subdir': safeDir},
         );
         final out = <String, int>{};
         for (final row in raw ?? const <Object?>[]) {
@@ -226,10 +268,10 @@ class PublicBackupExporter {
         return const <String, int>{};
       }
     }
-    final dir = await _attachmentsDirectory(create: false);
-    if (dir == null) return const <String, int>{};
+    final folder = await _attachmentsDirectory(create: false, dir: safeDir);
+    if (folder == null) return const <String, int>{};
     final out = <String, int>{};
-    await for (final entity in dir.list()) {
+    await for (final entity in folder.list()) {
       if (entity is File) {
         out[_baseName(entity.path)] = await entity.length();
       }
@@ -256,7 +298,7 @@ class PublicBackupExporter {
         if (batch.isEmpty) return;
         await _channel.invokeMethod<void>(
           'writeAttachments',
-          <String, dynamic>{'files': batch},
+          <String, dynamic>{'files': batch, 'subdir': _safeSubdir},
         );
         batch = <String, Uint8List>{};
         bytes = 0;
@@ -280,7 +322,21 @@ class PublicBackupExporter {
   }
 
   /// 删除公共目录里的若干图片。
+  ///
+  /// 本机空间会连老版本根目录 `attachments/` 里的同名文件一起删（[fallbackToRoot]），
+  /// 否则升级后旧图片会一直留在根目录里。
   Future<void> deleteAttachments(Iterable<String> names) async {
+    await _deleteAttachmentsIn(names, _safeSubdir);
+    if (fallbackToRoot && _safeSubdir.isNotEmpty) {
+      await _deleteAttachmentsIn(names, '');
+    }
+  }
+
+  Future<void> _deleteAttachmentsIn(
+    Iterable<String> names,
+    String dir,
+  ) async {
+    final safeDir = dir.replaceAll(RegExp(r'[/\\]'), '_').trim();
     final safe = <String>[];
     for (final name in names) {
       final cleaned = _safeName(name);
@@ -291,17 +347,17 @@ class PublicBackupExporter {
     if (Platform.isAndroid) {
       await _channel.invokeMethod<void>(
         'deleteAttachments',
-        <String, dynamic>{'names': safe},
+        <String, dynamic>{'names': safe, 'subdir': safeDir},
       );
       return;
     }
 
-    final dir = await _attachmentsDirectory(create: false);
-    if (dir == null) return;
+    final folder = await _attachmentsDirectory(create: false, dir: safeDir);
+    if (folder == null) return;
     final separator = Platform.pathSeparator;
     for (final name in safe) {
       try {
-        final file = File('${dir.path}$separator$name');
+        final file = File('${folder.path}$separator$name');
         if (await file.exists()) await file.delete();
       } on FileSystemException {
         // 删不掉就留着，下次同步再试；不能因此打断恢复流程。
@@ -312,11 +368,31 @@ class PublicBackupExporter {
   /// 读回公共目录里的图片，只返回真实存在的。
   ///
   /// 一张一张读：恢复时没必要把几十 MB 一次性读进内存。
+  /// 本机空间在主目录里找不到的图片会再去老根目录找一次（[fallbackToRoot]）。
   Future<Map<String, Uint8List>> readAttachments(Iterable<String> names) async {
+    final primary = await _readAttachmentsIn(names, _safeSubdir);
+    if (!fallbackToRoot || _safeSubdir.isEmpty) return primary;
+
+    final missing = <String>[
+      for (final raw in names)
+        if (!primary.containsKey(_safeName(raw))) raw,
+    ];
+    if (missing.isEmpty) return primary;
+    final legacy = await _readAttachmentsIn(missing, '');
+    if (legacy.isEmpty) return primary;
+    return <String, Uint8List>{...legacy, ...primary};
+  }
+
+  Future<Map<String, Uint8List>> _readAttachmentsIn(
+    Iterable<String> names,
+    String dir,
+  ) async {
+    final safeDir = dir.replaceAll(RegExp(r'[/\\]'), '_').trim();
     final out = <String, Uint8List>{};
     final android = Platform.isAndroid;
     // 桌面/iOS 只需定位一次目录，别在循环里反复 stat。
-    final dir = android ? null : await _attachmentsDirectory(create: false);
+    final folder =
+        android ? null : await _attachmentsDirectory(create: false, dir: safeDir);
     for (final raw in names) {
       final name = _safeName(raw);
       if (name.isEmpty) continue;
@@ -324,13 +400,13 @@ class PublicBackupExporter {
         if (android) {
           final bytes = await _channel.invokeMethod<Uint8List>(
             'readAttachment',
-            <String, dynamic>{'name': name},
+            <String, dynamic>{'name': name, 'subdir': safeDir},
           );
           if (bytes != null && bytes.isNotEmpty) out[name] = bytes;
           continue;
         }
-        if (dir == null) return out;
-        final file = File('${dir.path}${Platform.pathSeparator}$name');
+        if (folder == null) return out;
+        final file = File('${folder.path}${Platform.pathSeparator}$name');
         if (!await file.exists()) continue;
         out[name] = await file.readAsBytes();
       } on Exception {
@@ -342,17 +418,36 @@ class PublicBackupExporter {
   }
 
   /// 公共目录下的 `attachments/`。桌面/iOS 直接建目录，Android 走平台通道。
-  Future<Directory?> _attachmentsDirectory({required bool create}) async {
+  ///
+  /// [dir] 为空时用当前空间的子目录；传空串表示老版本的根目录。
+  Future<Directory?> _attachmentsDirectory({
+    required bool create,
+    String? dir,
+  }) async {
     final base =
         await (_documentsDirectory ?? getApplicationDocumentsDirectory)();
     final separator = Platform.pathSeparator;
-    final dir = Directory(
-      '${base.path}$separator$folderName$separator$attachmentsFolderName',
+    final spaceDir = _dirFor(base, dir ?? _safeSubdir);
+    final folder = Directory(
+      '${spaceDir.path}$separator$attachmentsFolderName',
     );
-    if (await dir.exists()) return dir;
+    if (await folder.exists()) return folder;
     if (!create) return null;
-    await dir.create(recursive: true);
-    return dir;
+    await folder.create(recursive: true);
+    return folder;
+  }
+
+  /// 备份目录：`文档/朝暮Todo` 或 `文档/朝暮Todo/<子目录>`。
+  ///
+  /// 子目录为空表示老版本的位置（根目录），从老版本迁移过来的账号空间还在用，
+  /// 这样升级后第一份备份仍然写回原处，不会突然找不到。
+  Directory _dirFor(Directory base, String dir) {
+    final safe = dir.replaceAll(RegExp(r'[/\\]'), '_').trim();
+    final separator = Platform.pathSeparator;
+    if (safe.isEmpty) {
+      return Directory('${base.path}$separator$folderName');
+    }
+    return Directory('${base.path}$separator$folderName$separator$safe');
   }
 
   /// 文件名里不允许出现路径分隔符，避免写到目录外。
@@ -369,7 +464,7 @@ class PublicBackupExporter {
     final base =
         await (_documentsDirectory ?? getApplicationDocumentsDirectory)();
     final separator = Platform.pathSeparator;
-    final dir = Directory('${base.path}$separator$folderName');
+    final dir = _dirFor(base, _safeSubdir);
     try {
       if (!await dir.exists()) {
         await dir.create(recursive: true);

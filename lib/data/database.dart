@@ -221,9 +221,14 @@ class AppDatabase extends _$AppDatabase {
   /// 数据库文件交给 drift_flutter 管理：Android/iOS/Windows/macOS/Linux
   /// 都会落到各平台标准的应用数据目录里。
   ///
+  /// [name] 由调用方按当前「空间」决定：本机空间是 `qingdan`（老版本唯一的
+  /// 库名，升级后原地继续用），账号空间是 `qingdan_s_xxx`。也就是说一个空间
+  /// 就是一个独立的库文件，换空间等于换库，数据物理隔离。
+  ///
   /// 项目不再维护 Web 端（`web/` 目录与 wasm 运行时已移除），
   /// 所以这里不需要 `DriftWebOptions`。
-  AppDatabase() : super(driftDatabase(name: 'qingdan'));
+  AppDatabase({String name = 'qingdan'})
+      : super(driftDatabase(name: name));
 
   /// 测试用：接一个内存数据库（`NativeDatabase.memory()`），不碰磁盘。
   AppDatabase.forTesting(super.e);

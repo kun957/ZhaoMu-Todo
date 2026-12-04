@@ -9,6 +9,7 @@ import 'core/theme.dart';
 import 'core/theme_controller.dart';
 import 'core/theme_presets.dart';
 import 'features/tasks/home_shell.dart';
+import 'features/tasks/task_providers.dart';
 
 /// 应用根组件。
 ///
@@ -26,6 +27,9 @@ class QingdanApp extends ConsumerWidget {
     final seed = ref.watch(themeSeedProvider);
     final preset = ref.watch(activePresetProvider);
     final wantDynamic = _allowDynamicColor && seed == AppThemeSeed.auto;
+    // 换空间时整棵树重建：旧空间的页面、滚动位置、弹层都不该被带进新空间，
+    // 用 key 让 HomeShell 连同它的导航栈一起重新创建。
+    final spaceId = ref.watch(activeSpaceProvider).id;
 
     return DynamicColorBuilder(
       builder: (lightDynamic, darkDynamic) {
@@ -35,7 +39,10 @@ class QingdanApp extends ConsumerWidget {
           theme: AppTheme.light(wantDynamic ? lightDynamic : null, preset),
           darkTheme: AppTheme.dark(wantDynamic ? darkDynamic : null, preset),
           themeMode: ThemeMode.system,
-          home: const HomeShell(),
+          home: KeyedSubtree(
+            key: ValueKey<String>(spaceId),
+            child: const HomeShell(),
+          ),
         );
       },
     );

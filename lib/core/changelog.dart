@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.17.10';
+const String kAppVersion = '0.17.13';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 65;
+const int kAppBuild = 68;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,86 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.17.13',
+    date: '2026-12-04',
+    title: '换账号不再把两个账号的数据混在一起',
+    summary: '以前全机只有一个数据抽屉，退出再登录另一个账号，两边的任务会混在同一个'
+        '列表里，没传完的改动还会跟着新账号上传。现在每个账号有自己的抽屉，各存各的。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '新增「空间」：不登录时是本机空间，登录后切到该账号的独立空间；'
+        '换账号后只看到这个账号自己的任务、专注记录和笔记',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '每个账号的同步配置、自动备份、笔记图片各存各的；'
+        '备份目录「文档/朝暮Todo」里按账号分子文件夹，本机数据放在「本机」文件夹',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '设置 → 云同步里能看到当前在哪个空间，也能切回之前登录过的账号',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '登录一个还没有数据的账号时会先问一句「本机空间的数据要不要带进来」：'
+        '先看清有多少条、最近改了哪些，再决定搬不搬；同一条记录不会重复。'
+        '设置页里也能随时再搬，并可勾选「搬完清空本机空间」',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '修掉「退出登录再登录另一个账号，没上传的改动被推到新账号」的问题：'
+        '没传完的改动现在留在这个账号自己的空间里',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '老版本升级后数据原地保留；老的自动备份仍然能读回来',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.17.12',
+    date: '2026-12-04',
+    title: '专业版不再显示「还剩几天」，直接看到期日',
+    summary: '原来「专业版 · 剩余 90 天」这一整天都不动，容易让人以为天数没扣；'
+        '现在改成显示具体到期日期，哪天到期一眼就能看到。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '设置页、云同步账号卡、开通专业版页里的「专业版 · 剩余 N 天」'
+        '统一改成「专业版 · 有效期至 + 具体日期」',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '快到期时账号卡徽章直接显示「03-03 到期」，红色提醒保持不变',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.17.11',
+    date: '2026-12-03',
+    title: '付过的款，开通页不再装作没发生过',
+    summary: '付完款退出页面再进来，会看到「已付款 · 等待确认」，而不是一片空白加'
+        '「账号还没开通」；核销之后进页面也能立刻看到已开通。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '「开通专业版」页重新进入时会带回还没结的订单：已经点过「我已付款」的'
+        '显示「已付款 · 等待确认」和订单号，还没付的显示待付款短码，'
+        '不再一律显示「账号还没开通」',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '核销之后进入开通页会主动向服务端对一次状态，'
+        '本地缓存还停在「未开通」时也会显示已开通',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '已提交的订单不再显示「重新生成订单」按钮，也不会再提示「30 分钟内有效」',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.17.10',
     date: '2026-12-03',

@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../data/sync_client.dart';
 import '../../data/sync_controller.dart';
 import '../../data/sync_store.dart';
+import '../tasks/task_providers.dart';
 
 /// 账号安全：邮箱绑定、改密码、退出登录、注销账号。
 ///
@@ -292,6 +293,8 @@ class _AccountSecurityPageState extends ConsumerState<AccountSecurityPage> {
     }
 
     await ref.read(syncStoreProvider).clearEndpoint();
+    // 和「退出登录」同一条规则：回到本机空间，账号空间的数据留在原处。
+    await ref.read(activeSpaceProvider.notifier).switchToLocal();
     await ref.read(syncControllerProvider.notifier).refresh();
     if (!mounted) return;
     Navigator.of(context).pop();
@@ -319,6 +322,9 @@ class _AccountSecurityPageState extends ConsumerState<AccountSecurityPage> {
     try {
       await client.deleteAccount(password: secret);
       await ref.read(syncStoreProvider).clearEndpoint();
+      // 账号已注销，但这个空间里的本地数据还留着（只是不再同步），
+      // 回本机空间继续用本机数据。
+      await ref.read(activeSpaceProvider.notifier).switchToLocal();
       await ref.read(syncControllerProvider.notifier).refresh();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(

@@ -23,6 +23,8 @@ class BackupPayload {
     required this.schemaVersion,
     required this.tasks,
     required this.focusSessions,
+    this.spaceId = '',
+    this.spaceLabel = '',
   });
 
   final DateTime exportedAt;
@@ -30,11 +32,22 @@ class BackupPayload {
   final List<Map<String, dynamic>> tasks;
   final List<Map<String, dynamic>> focusSessions;
 
+  /// 导出这份备份时所在的「空间」。
+  ///
+  /// 老版本没有这个概念，字段为空串；导入时如果和当前空间对不上，
+  /// 界面会提示一句「这是另一个空间的数据」，让用户确认后再覆盖。
+  final String spaceId;
+
+  /// 空间的人类可读名字（「本机」或账号名），只用于提示。
+  final String spaceLabel;
+
   Map<String, dynamic> toJson() => <String, dynamic>{
         'app': '朝暮Todo',
         'formatVersion': kBackupFormatVersion,
         'schemaVersion': schemaVersion,
         'exportedAt': exportedAt.toIso8601String(),
+        'spaceId': spaceId,
+        'spaceLabel': spaceLabel,
         'tasks': tasks,
         'focusSessions': focusSessions,
       };
@@ -77,6 +90,8 @@ class BackupPayload {
     return BackupPayload(
       exportedAt: DateTime.tryParse('${map['exportedAt']}') ?? DateTime.now(),
       schemaVersion: schema,
+      spaceId: '${map['spaceId'] ?? ''}',
+      spaceLabel: '${map['spaceLabel'] ?? ''}',
       tasks: readRows('tasks'),
       focusSessions: readRows('focusSessions'),
     );
@@ -175,12 +190,18 @@ class BackupService {
     PublicBackupExporter? publicExporter,
     Future<Directory> Function()? documentsDirectory,
     Future<Directory> Function()? attachmentsDirectory,
+    this.spaceId = '',
+    this.spaceLabel = '',
   })  : _publicExporter = publicExporter ?? const PublicBackupExporter(),
         _documentsDirectory =
             documentsDirectory ?? getApplicationDocumentsDirectory,
         _attachmentsDirectory = attachmentsDirectory ?? NoteAttachments.root;
 
   final AppDatabase _db;
+
+  /// 当前空间的 id 和名字，写进备份文件，导入时用来提示「这是哪个空间的数据」。
+  final String spaceId;
+  final String spaceLabel;
 
   /// 负责把备份再写一份到公共目录（Android 的「文档/朝暮Todo」等）。
   final PublicBackupExporter _publicExporter;
@@ -210,6 +231,8 @@ class BackupService {
     final payload = BackupPayload(
       exportedAt: DateTime.now(),
       schemaVersion: _db.schemaVersion,
+      spaceId: spaceId,
+      spaceLabel: spaceLabel,
       tasks: <Map<String, dynamic>>[
         for (final t in tasks) _taskToJson(t),
       ],

@@ -4,15 +4,52 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/bulk_move.dart';
 import '../../core/day.dart';
+import '../../core/theme_controller.dart';
 import '../../data/backup_service.dart';
 import '../../data/database.dart';
 import '../../data/note_attachments.dart';
 import '../../data/public_backup_exporter.dart';
+import '../../data/space.dart';
+import '../../data/space_store.dart';
 import '../../data/task_repository.dart';
 
-/// 全局唯一的数据库实例，随应用生命周期关闭。
+/// 当前空间：本机，或某个登录账号的独立空间。
+///
+/// 登录 / 退出 / 手动切换都会改它，而 [databaseProvider] 等所有依赖数据库的
+/// provider 都 watch 它，所以换空间会自动重建整条数据链（旧的库被关掉、
+/// 新的库被打开），页面不需要感知细节。
+final activeSpaceProvider =
+    StateNotifierProvider<ActiveSpaceController, Space>((ref) {
+  final store = SpaceStore(ref.watch(sharedPreferencesProvider));
+  return ActiveSpaceController(store, store.loadActive());
+});
+
+class ActiveSpaceController extends StateNotifier<Space> {
+  ActiveSpaceController(this._store, Space initial) : super(initial);
+
+  final SpaceStore _store;
+
+  /// 切到另一个空间：先落盘再改状态，保证下次启动记住。
+  Future<void> switchTo(Space space) async {
+    if (state.id == space.id) return;
+    await _store.saveActive(space);
+    if (mounted) state = space;
+  }
+
+  /// 回到本机空间（退出登录时用）。
+  Future<void> switchToLocal() async {
+    final local = _store.loadAll().firstWhere(
+          (space) => space.isLocal,
+          orElse: SpaceStore.defaultLocal,
+        );
+    await switchTo(local);
+  }
+}
+
+/// 当前空间的数据库实例，随应用生命周期关闭。
 final databaseProvider = Provider<AppDatabase>((ref) {
-  final db = AppDatabase();
+  final space = ref.watch(activeSpaceProvider);
+  final db = AppDatabase(name: space.dbName);
   ref.onDispose(db.close);
   return db;
 });
@@ -22,9 +59,17 @@ final taskRepositoryProvider = Provider<TaskRepository>(
 );
 
 /// 备份写入/读取的公共目录（Android 的「文档/朝暮Todo」等，卸载不会删）。
-final publicBackupExporterProvider = Provider<PublicBackupExporter>(
-  (ref) => const PublicBackupExporter(),
-);
+///
+/// 带上当前空间的子目录：每个空间的备份各写各的文件夹，不会互相覆盖。
+final publicBackupExporterProvider = Provider<PublicBackupExporter>((ref) {
+  final space = ref.watch(activeSpaceProvider);
+  return PublicBackupExporter(
+    subdir: space.backupSubdir,
+    // 本机空间要能读回老版本写在根目录的备份；账号空间不回退，
+    // 免得把别人的备份当成自己的数据恢复进来。
+    fallbackToRoot: space.isLocal,
+  );
+});
 
 /// 是否已经拿到备份目录的 SAF 授权。
 ///
@@ -38,12 +83,19 @@ final folderAccessProvider = FutureProvider<bool>(
 );
 
 /// 备份 / 恢复。导入后数据库是同一个连接，drift 的 stream 会自动把新数据推给界面。
-final backupServiceProvider = Provider<BackupService>(
-  (ref) => BackupService(
+final backupServiceProvider = Provider<BackupService>((ref) {
+  final space = ref.watch(activeSpaceProvider);
+  return BackupService(
     ref.watch(databaseProvider),
     publicExporter: ref.watch(publicBackupExporterProvider),
-  ),
-);
+    // 备份文件里记下「这是哪个空间的数据」，导入时才能提示跨空间。
+    spaceId: space.id,
+    spaceLabel: space.label,
+    // 图片也按空间分目录：本机用老位置，账号用 spaces/<id>。
+    attachmentsDirectory: () =>
+        NoteAttachments.root(subdir: space.attachmentsSubdir),
+  );
+});
 
 /// 「今天」的 00:00。由 HomeShell 在跨零点时刷新。
 final todayProvider = StateProvider<DateTime>(
@@ -76,12 +128,13 @@ final taskByIdProvider = StreamProvider.family<Task?, String>(
   (ref, id) => ref.watch(taskRepositoryProvider).watchById(id),
 );
 
-/// 笔记图片目录（应用私有目录下的 `attachments/`）。
+/// 笔记图片目录（应用私有目录下的 `attachments/`，按空间分）。
 ///
-/// 全局只创建一次，渲染器和插入图片都从这里拿路径。
-final attachmentsDirProvider = FutureProvider<Directory>(
-  (ref) => NoteAttachments.root(),
-);
+/// 每个空间只创建一次，渲染器和插入图片都从这里拿路径。
+final attachmentsDirProvider = FutureProvider<Directory>((ref) {
+  final space = ref.watch(activeSpaceProvider);
+  return NoteAttachments.root(subdir: space.attachmentsSubdir);
+});
 
 /// 批量移动面板里「选中的若干天」对应的任务流。
 ///

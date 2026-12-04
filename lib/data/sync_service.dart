@@ -524,6 +524,23 @@ class SyncService {
     return subscription;
   }
 
+  /// 只拉一次订阅状态写进本地缓存，不碰任务数据。
+  ///
+  /// 购买页进入、核销成功后用它：走完整 [sync] 要先拉一遍全部增量，太重，
+  /// 而且这里只需要一个几十字节的订阅字段。拉不到就沿用缓存。
+  Future<SyncSubscription?> refreshSubscription() async {
+    final config = await _store.load();
+    if (!config.configured) return null;
+    final subscription = (await _clientFor(config).status()).subscription;
+    if (subscription != null) {
+      await _store.saveSubscription(
+        state: subscription.state,
+        expiresAt: subscription.expiresAt,
+      );
+    }
+    return subscription;
+  }
+
   /// 购买页的价格、收款码和提示语。
   Future<BillingConfig> billingConfig() async {
     final client = await _clientForConfig();
@@ -546,6 +563,12 @@ class SyncService {
   Future<BillingOrder> submitOrder(String id) async {
     final client = await _clientForConfig();
     return client.submitOrder(id);
+  }
+
+  /// 查「我手上还有没有没结的单」，没有返回 null。
+  Future<BillingOrder?> currentOrder() async {
+    final client = await _clientForConfig();
+    return client.currentOrder();
   }
 
   /// 拿一个已经读好配置的客户端；没配置就直接报人话。

@@ -303,6 +303,11 @@ class _HomeShellState extends ConsumerState<HomeShell>
               ),
               const SizedBox(height: 12),
               const Text('这是上次卸载前自动保存的，要恢复到这台手机上吗？'),
+              const SizedBox(height: 8),
+              Text(
+                '如果不是你要的数据，点「不用了」即可，原备份文件不会被动。',
+                style: Theme.of(context).textTheme.bodySmall,
+              ),
             ],
           ),
           actions: [

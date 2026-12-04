@@ -3,10 +3,17 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/theme_controller.dart';
+import '../../data/database.dart';
+import '../../data/space.dart';
+import '../../data/space_store.dart';
+import '../../data/space_transfer.dart';
 import '../../data/sync_client.dart';
 import '../../data/sync_controller.dart';
 import '../../data/sync_store.dart';
+import '../tasks/task_providers.dart';
 import 'email_recover_page.dart';
+import 'space_transfer_dialog.dart';
 
 /// 账号页要干的事。
 enum AccountMode {
@@ -212,9 +219,35 @@ class _AccountPageState extends ConsumerState<AccountPage> {
           );
       }
 
-      await store.saveEndpoint(baseUrl: baseUrl, token: session.token);
-      await store.saveDeviceName(deviceName);
-      await store.saveAccountName(session.username);
+      // 登录 / 注册 = 切到该账号自己的空间；绑定账号 = 把当前空间原地
+      // 升级成账号空间（同步码时代的数据继续用，不搬库）。
+      //
+      // 顺序很重要：先确定目标空间、把 token 写进**目标空间**的配置，最后才
+      // 切空间。反过来写的话 token 会落在旧空间的 key 上，切过去就成了未登录。
+      final prefs = ref.read(sharedPreferencesProvider);
+      final spaceStore = SpaceStore(prefs);
+      final Space target;
+      // 第一次在这台设备登录这个账号 = 它的空间是新建的，里面一定没数据；
+      // 只有这种时候才值得问「本机数据要不要带进来」，老账号不重复打扰。
+      var firstLogin = false;
+      if (_mode == AccountMode.bind &&
+          ref.read(activeSpaceProvider).isLocal) {
+        target = await spaceStore.promoteLocalToAccount(session.username);
+      } else {
+        final existing = spaceStore.findAccount(session.username);
+        firstLogin = existing == null;
+        target = existing ?? await spaceStore.ensureAccount(session.username);
+      }
+      final targetStore = SyncStore(prefs, space: target);
+      await targetStore.saveEndpoint(baseUrl: baseUrl, token: session.token);
+      await targetStore.saveDeviceName(deviceName);
+      await targetStore.saveAccountName(session.username);
+      // 新账号空间是空的：先问一句「本机的数据要不要带进来」。
+      // 不带的话登录后首页就是空的，很容易被当成数据丢了。
+      if (firstLogin) {
+        await _offerBringLocalData(target);
+      }
+      await ref.read(activeSpaceProvider.notifier).switchTo(target);
       await ref.read(syncControllerProvider.notifier).refresh();
       // 顺手拉一次订阅状态：新注册的账号是「未开通」，登录的老账号是剩余
       // 天数。不 await —— 账号已经建好/登进来了，别让一次网络请求卡住页面
@@ -251,6 +284,71 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     } finally {
       client?.close();
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 登录到一个还空着的账号空间时，先问一句「本机的数据要不要带进来」。
+  ///
+  /// 这个账号有没有云同步权限都问：没开通只是不能上传，本地数据照样能搬；
+  /// 不搬也不会丢，本机空间一直留着。没这一步的话，登录后首页是空的，
+  /// 用户很容易以为登录把数据弄丢了。
+  Future<void> _offerBringLocalData(Space target) async {
+    final prefs = ref.read(sharedPreferencesProvider);
+    final spaceStore = SpaceStore(prefs);
+    final local = spaceStore.loadAll().firstWhere(
+          (space) => space.isLocal,
+          orElse: SpaceStore.defaultLocal,
+        );
+    if (local.id == target.id) return;
+
+    AppDatabase? targetDb;
+    AppDatabase? localDb;
+    var closeTarget = false;
+    var closeLocal = false;
+    try {
+      final AppDatabase localHandle;
+      if (ref.read(activeSpaceProvider).id == local.id) {
+        localHandle = ref.read(databaseProvider);
+      } else {
+        localHandle = AppDatabase(name: local.dbName);
+        localDb = localHandle;
+        closeLocal = true;
+      }
+      // 本机一条都没有就别打扰。先判断它，也把「打开账号库」挡在后面：
+      // 没有东西可搬时，根本不需要碰目标库。
+      if ((await localHandle.select(localHandle.tasks).get()).isEmpty) return;
+
+      targetDb = AppDatabase(name: target.dbName);
+      closeTarget = true;
+      final transfer = SpaceTransfer(
+        source: local,
+        sourceDb: localHandle,
+        target: target,
+        targetDb: targetDb,
+      );
+      final preview = await transfer.preview();
+      if (!mounted || !preview.hasSourceData) return;
+
+      final choice = await showSpaceTransferDialog(
+        context,
+        preview,
+        title: '这个账号还没有数据',
+        // 登录时不给「清空本机」的选项：还没看到账号里的东西，
+        // 先别让用户一键清掉本机那份。
+        allowClear: false,
+      );
+      if (!choice.confirmed || !mounted) return;
+
+      final result = await transfer.run(clearSource: choice.clearSource);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text(result.describe())),
+      );
+    } catch (_) {
+      // 搬家失败不该拦住登录：登录本身已经成功了，本机数据也还在。
+    } finally {
+      if (closeLocal) await localDb?.close();
+      if (closeTarget) await targetDb?.close();
     }
   }
 

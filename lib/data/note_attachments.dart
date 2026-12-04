@@ -25,9 +25,22 @@ class NoteAttachments {
   static const int jpegQuality = 85;
 
   /// 拿（必要时创建）图片目录。
-  static Future<Directory> root() async {
+  ///
+  /// [subdir] 是「空间」的私有子目录：本机空间传空串，继续用老的
+  /// `attachments/`（升级零迁移）；账号空间传 `spaces/<空间 id>`，
+  /// 两个人的图片各放各的，互不覆盖。
+  static Future<Directory> root({String subdir = ''}) async {
     final base = await getApplicationSupportDirectory();
-    final dir = Directory('${base.path}/$folderName');
+    final segments = <String>[folderName];
+    final trimmed = subdir.trim();
+    if (trimmed.isNotEmpty) {
+      segments.addAll(
+        trimmed.split(RegExp(r'[/\\]')).where((part) => part.isNotEmpty),
+      );
+    }
+    final dir = Directory(
+      [base.path, ...segments].join(Platform.pathSeparator),
+    );
     if (!await dir.exists()) {
       await dir.create(recursive: true);
     }

@@ -151,6 +151,23 @@ class SyncSubscription {
   /// 快到期了（≤7 天），界面上用醒目颜色提醒续费。
   bool get expiringSoon => isActive && daysLeft <= 7;
 
+  /// 到期日的展示文案，例如 `2027-03-03`。
+  ///
+  /// 界面一律显示到期日，不显示「剩余 N 天」：剩余天数是向上取整算出来的
+  /// （见 [SyncConfig.cachedDaysLeft]），开通之后、到期时刻的那个钟点之前
+  /// 会整整一天不动，看起来像「天数没扣」。到期日是绝对时间，不会引起这种误会。
+  String? get expiryDateText {
+    final at = expiresAt;
+    if (at == null) return null;
+    final local = at.toLocal();
+    final month = local.month.toString().padLeft(2, '0');
+    final day = local.day.toString().padLeft(2, '0');
+    return '${local.year}-$month-$day';
+  }
+
+  /// 到期日的短文案，例如 `03-03`：徽章这种宽度紧的地方用。
+  String? get expiryShortText => expiryDateText?.substring(5);
+
   static SyncSubscription? tryParse(Object? raw) {
     if (raw is! Map) return null;
     final state = '${raw['state'] ?? ''}'.trim();
@@ -773,6 +790,20 @@ class SyncClient {
       const <String, dynamic>{},
     );
     return BillingOrder.fromJson(data);
+  }
+
+  /// 查「我手上还有没有没结的单」，没有返回 null。
+  ///
+  /// 购买页重新进入时靠它接回「已付款、等确认」的状态 —— 否则用户退出页面
+  /// 再进来，只会看到「账号还没开通」，像是钱被吞了。
+  ///
+  /// 服务端只返回 `submitted` 和未超时的 `pending`；老部署没有这个接口时
+  /// 由调用方把 404 当成「没有未结的单」。
+  Future<BillingOrder?> currentOrder() async {
+    final data = await _get('/billing/order/current');
+    final raw = data['order'];
+    if (raw is! Map) return null;
+    return BillingOrder.fromJson(Map<String, dynamic>.from(raw));
   }
 
   /// 改密码。

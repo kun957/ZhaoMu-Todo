@@ -15,13 +15,17 @@ import '../../core/theme_presets.dart';
 import '../../data/auto_backup.dart';
 import '../../data/backup_history.dart';
 import '../../data/backup_service.dart';
+import '../../data/database.dart';
 import '../../data/public_backup_exporter.dart';
+import '../../data/space_store.dart';
+import '../../data/space_transfer.dart';
 import '../../data/sync_controller.dart';
 import '../calendar/calendar_providers.dart';
 import '../tasks/task_providers.dart';
 import 'account_page.dart';
 import 'changelog_page.dart';
 import 'data_view_page.dart';
+import 'space_transfer_dialog.dart';
 import 'sync_page.dart';
 import 'trash_page.dart';
 
@@ -639,12 +643,60 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
     }
   }
 
+  /// 把本机空间的数据搬进当前账号空间。
+  ///
+  /// 只在当前不是本机空间时出现。先预览（有多少、哪些已经存在、最近改了啥），
+  /// 用户确认后才写。去重靠 id，同一条记录不会变成两条。
+  Future<void> _openTransfer() async {
+    if (_busy) return;
+    final target = ref.read(activeSpaceProvider);
+    if (target.isLocal) return;
+    setState(() => _busy = true);
+    AppDatabase? sourceDb;
+    try {
+      final prefs = ref.read(sharedPreferencesProvider);
+      final local = SpaceStore(prefs).loadAll().firstWhere(
+            (space) => space.isLocal,
+            orElse: SpaceStore.defaultLocal,
+          );
+      sourceDb = AppDatabase(name: local.dbName);
+      final transfer = SpaceTransfer(
+        source: local,
+        sourceDb: sourceDb,
+        target: target,
+        targetDb: ref.read(databaseProvider),
+      );
+      final preview = await transfer.preview();
+      if (!mounted) return;
+      if (!preview.hasSourceData) {
+        _toast('本机空间里还没有数据');
+        return;
+      }
+      final choice = await showSpaceTransferDialog(context, preview);
+      if (!choice.confirmed || !mounted) return;
+
+      final result = await transfer.run(clearSource: choice.clearSource);
+      if (!mounted) return;
+      _toast(result.describe());
+    } catch (error) {
+      if (mounted) _toast('搬数据失败：$error', error: true);
+    } finally {
+      await sourceDb?.close();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
   /// 询问导入方式。返回 true = 覆盖，false = 合并，null = 取消。
   Future<bool?> _askImportMode(BackupPayload payload) {
     final exported = payload.exportedAt;
     final when =
         '${exported.year}-${_two(exported.month)}-${_two(exported.day)} '
         '${_two(exported.hour)}:${_two(exported.minute)}';
+    final currentSpace = ref.read(activeSpaceProvider);
+    // 老备份没有 spaceId，视为「不区分空间」，不吓唬用户。
+    final fromOtherSpace =
+        payload.spaceId.isNotEmpty && payload.spaceId != currentSpace.id;
+    final source = payload.spaceLabel.trim();
     return showDialog<bool>(
       context: context,
       builder: (context) => AlertDialog(
@@ -655,9 +707,21 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
           children: [
             Text(
               '备份时间：$when\n'
+              '${source.isEmpty ? '' : '来源空间：$source\n'}'
               '内容：${payload.tasks.length} 条任务、'
               '${payload.focusSessions.length} 条专注记录',
             ),
+            if (fromOtherSpace) ...[
+              const SizedBox(height: 12),
+              Text(
+                '这份备份来自「$source」空间，不是当前空间。'
+                '导入后它会变成当前空间的数据，账号同步也会把它当成当前账号的内容。',
+                style: Theme.of(context).textTheme.bodySmall?.copyWith(
+                      color: Theme.of(context).colorScheme.error,
+                      height: 1.5,
+                    ),
+              ),
+            ],
             const SizedBox(height: 16),
             Text(
               '「合并」会把备份里较新的任务补进来，不动现有数据；'
@@ -716,6 +780,7 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
     final theme = Theme.of(context);
     final history = ref.watch(backupHistoryProvider);
     final autoBackup = ref.watch(autoBackupProvider);
+    final activeSpace = ref.watch(activeSpaceProvider);
     final now = DateTime.now();
     final lastBackup = history.lastBackupAt;
     final stale = isBackupStale(lastBackup, now);
@@ -797,6 +862,16 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
           subtitle: const Text('选择 .json 备份；图片从备份目录读回'),
           onTap: _busy ? null : _import,
         ),
+        // 搬数据只在账号空间里有意义：把不登录时记的东西并进这个账号。
+        if (!activeSpace.isLocal) ...[
+          const Divider(height: 1),
+          ListTile(
+            leading: const Icon(Icons.move_down_outlined),
+            title: const Text('从本机空间搬数据'),
+            subtitle: const Text('把不登录时记的任务并进这个账号，可先预览'),
+            onTap: _busy ? null : _openTransfer,
+          ),
+        ],
       ],
     );
   }
@@ -906,7 +981,8 @@ class _AccountCard extends ConsumerWidget {
   /// 副标题跟着同步状态走，出问题时直接写在脸上，不用点进去才知道。
   static (String, bool) _describe(SyncState state) {
     if (!state.configured) {
-      return ('手机和电脑共用一份待办，不登录也能离线使用', false);
+      // 本机空间：没登录时数据只在这台设备上，登录后才会切到该账号的空间。
+      return ('本机空间 · 不登录也能离线使用，登录后与手机电脑共用', false);
     }
 
     // 订阅状态优先：未开通 / 已到期的账号同步必然失败，这时候再报一句
@@ -919,7 +995,7 @@ class _AccountCard extends ConsumerWidget {
     if (sub != null) {
       if (sub.isPermanent) return ('专业版 · 永久', false);
       if (sub.isActive) {
-        return ('专业版 · 剩余 ${sub.daysLeft} 天', sub.expiringSoon);
+        return ('专业版 · 有效期至 ${sub.expiryDateText ?? '—'}', sub.expiringSoon);
       }
       if (sub.inGrace) return ('专业版已到期 · 续费后继续同步', true);
       // 从来没开通过：别说「已到期」，那会让新用户以为账号坏了。

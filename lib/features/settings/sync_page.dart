@@ -4,13 +4,17 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/theme_controller.dart';
 import '../../data/attachment_blob_client.dart';
 import '../../data/attachment_sync.dart';
 import '../../data/database.dart' show AttachmentUpload;
+import '../../data/space.dart';
+import '../../data/space_store.dart';
 import '../../data/sync_client.dart';
 import '../../data/sync_controller.dart';
 import '../../data/sync_pair.dart';
 import '../../data/sync_store.dart';
+import '../tasks/task_providers.dart';
 import 'account_page.dart';
 import 'account_security_page.dart';
 import 'purchase_page.dart';
@@ -170,6 +174,10 @@ class _SyncPageState extends ConsumerState<SyncPage> {
     }
 
     await ref.read(syncStoreProvider).clearEndpoint();
+    // 退出登录 = 回到本机空间。账号的数据完整留在它自己的空间里，
+    // 下次登录同一个账号会原样接上 —— 不是删数据，只是换回了自己的抽屉。
+    await ref.read(activeSpaceProvider.notifier).switchToLocal();
+    if (!mounted) return;
     await _load();
     if (!mounted) return;
     await ref.read(syncControllerProvider.notifier).refresh();
@@ -292,6 +300,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
     final state = ref.watch(syncControllerProvider);
     final hasAccount = _accountName.trim().isNotEmpty;
     final canScan = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+    // 空间列表同步读 prefs，数量很少（本机 + 登录过的账号），不用异步。
+    final spaces = SpaceStore(ref.watch(sharedPreferencesProvider)).loadAll();
+    final activeSpace = ref.watch(activeSpaceProvider);
 
     return Scaffold(
       appBar: AppBar(title: const Text('云同步')),
@@ -331,6 +342,10 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                 const SizedBox(height: 14),
                 if (state.configured) ...[
                   const _ImageSyncCard(),
+                  const SizedBox(height: 14),
+                ],
+                if (spaces.length > 1) ...[
+                  _SpaceCard(spaces: spaces, active: activeSpace),
                   const SizedBox(height: 14),
                 ],
                 _connectionCard(
@@ -645,7 +660,7 @@ class _AccountCard extends StatelessWidget {
     final sub = subscription;
     if (sub == null) return '已登录 · 手机和电脑共用一份待办';
     if (sub.isPermanent) return '专业版 · 永久';
-    if (sub.isActive) return '专业版 · 剩余 ${sub.daysLeft} 天';
+    if (sub.isActive) return '专业版 · 有效期至 ${sub.expiryDateText ?? '—'}';
     if (sub.inGrace) return '已到期 · 还能读，续费后才能继续上传';
     // expiresAt == null：从来没开通过，别写成「已到期」吓人。
     if (sub.expiresAt == null) return '账号还没开通 · 开通后手机和电脑才能同步';
@@ -667,7 +682,7 @@ class _AccountCard extends StatelessWidget {
     final sub = subscription;
     if (sub == null) return '扫码开通专业版，或用朋友给的兑换码';
     if (sub.isPermanent) return '已经是永久，再兑换不会叠加';
-    if (sub.isActive) return '到期前续费，剩余天数顺延';
+    if (sub.isActive) return '到期前续费，有效期顺延';
     if (sub.expiresAt == null) return '扫码开通专业版，或用朋友给的兑换码';
     return '续费后继续同步，已有的数据不会丢';
   }
@@ -826,8 +841,9 @@ class _PlanBadge extends StatelessWidget {
       label = '永久';
       color = scheme.primary;
     } else if (subscription.isActive) {
+      // 快到期时徽章位置太窄，只给短日期（03-03 到期），完整日期在副标题里。
       label = subscription.expiringSoon
-          ? '${subscription.daysLeft} 天后到期'
+          ? '${subscription.expiryShortText ?? '即将'} 到期'
           : '专业版';
       color = subscription.expiringSoon ? scheme.error : scheme.primary;
     } else if (subscription.inGrace) {
@@ -898,6 +914,117 @@ class _ActionTile extends StatelessWidget {
           : null,
       onTap: onTap,
     );
+  }
+}
+
+/// 空间切换：本机空间 + 登录过的账号，各自是一份独立的数据。
+///
+/// 只有存在多个空间时才显示。切换会重建整棵数据树（换库），所以一定要
+/// 先把「当前空间还有没上传的改动」说清楚。
+class _SpaceCard extends ConsumerWidget {
+  const _SpaceCard({required this.spaces, required this.active});
+
+  final List<Space> spaces;
+  final Space active;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    return _cardSurface(
+      scheme,
+      Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 16, 18, 6),
+            child: Text(
+              '空间',
+              style: theme.textTheme.titleMedium?.copyWith(fontSize: 15),
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 0, 18, 10),
+            child: Text(
+              '每个账号一份独立的数据和备份，切过去只看得到它自己的内容。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: scheme.onSurfaceVariant,
+                height: 1.5,
+              ),
+            ),
+          ),
+          for (var i = 0; i < spaces.length; i++) ...[
+            if (i > 0)
+              Divider(
+                height: 1,
+                indent: 18,
+                endIndent: 18,
+                color: scheme.outlineVariant.withValues(alpha: 0.5),
+              ),
+            ListTile(
+              contentPadding: const EdgeInsets.symmetric(horizontal: 18),
+              leading: Icon(
+                spaceIcon(spaces[i]),
+                color: spaces[i].id == active.id
+                    ? scheme.primary
+                    : scheme.onSurfaceVariant,
+              ),
+              title: Text(
+                spaces[i].isLocal ? '本机空间' : spaces[i].label,
+                style: theme.textTheme.titleMedium?.copyWith(fontSize: 15),
+              ),
+              subtitle: Text(
+                spaces[i].isLocal
+                    ? '不登录也能用，数据只在这台设备'
+                    : '账号 ${spaces[i].accountName} 的独立空间',
+                style: theme.textTheme.bodySmall,
+              ),
+              trailing: spaces[i].id == active.id
+                  ? Icon(Icons.check_circle, size: 20, color: scheme.primary)
+                  : const Icon(Icons.chevron_right),
+              onTap: spaces[i].id == active.id
+                  ? null
+                  : () => _confirmSwitch(context, ref, spaces[i]),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
+
+  IconData spaceIcon(Space space) =>
+      space.isLocal ? Icons.smartphone_outlined : Icons.person_outline;
+
+  Future<void> _confirmSwitch(
+    BuildContext context,
+    WidgetRef ref,
+    Space space,
+  ) async {
+    final pending = ref.read(syncControllerProvider).pending;
+    final label = space.isLocal ? '本机空间' : '「${space.label}」';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('切换空间？'),
+        content: Text(
+          '切到$label后，看到的是它自己的任务、专注记录和备份；'
+          '当前空间的数据不会丢，切回来还在。'
+          '${pending > 0 ? '\n\n当前还有 $pending 条改动没上传，它们会留在这个空间，等回来再传。' : ''}',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('切换'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return;
+    await ref.read(activeSpaceProvider.notifier).switchTo(space);
   }
 }
 

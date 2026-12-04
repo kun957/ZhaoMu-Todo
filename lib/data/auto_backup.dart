@@ -251,10 +251,13 @@ class AutoBackupController extends StateNotifier<AutoBackupState> {
 /// 自动备份入口。第一次被读到就会开始监听数据库。
 final autoBackupProvider =
     StateNotifierProvider<AutoBackupController, AutoBackupState>((ref) {
+  final space = ref.watch(activeSpaceProvider);
   final controller = AutoBackupController(
     db: ref.watch(databaseProvider),
     backup: ref.watch(backupServiceProvider),
     exporter: ref.watch(publicBackupExporterProvider),
+    attachmentsDirectory: () =>
+        NoteAttachments.root(subdir: space.attachmentsSubdir),
     prefs: ref.watch(sharedPreferencesProvider),
   );
   controller.start();
