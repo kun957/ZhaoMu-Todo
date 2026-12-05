@@ -187,6 +187,28 @@ void main() {
       expect(open.single.dueAt, DateTime(2026, 12, 6));
     });
 
+    test('回前台处理桌面勾掉的任务时，会通知 drift 这些行变了', () async {
+      // 原生是另一个数据库连接，drift 不会自己知道。不通知的话，用户回到
+      // App 看到的还是勾选前的状态（首页列表、自动备份都停在旧数据）。
+      final task = await repository.create(
+        title: '交房租',
+        dueAt: DateTime(2026, 12, 5),
+      );
+      await completeLikeNative(task!.id);
+      bridge.completedTaskIds = <String>[task.id];
+
+      var notified = 0;
+      final subscription = db.tableUpdates().listen((_) => notified++);
+      addTearDown(subscription.cancel);
+
+      controller.start();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+      await controller.onAppResumed();
+      await Future<void>.delayed(const Duration(milliseconds: 30));
+
+      expect(notified, greaterThan(0), reason: '应该发一次表变更通知');
+    });
+
     test('从桌面点某条任务时跳到它所在的那一天', () async {
       final task = await repository.create(
         title: '开会',

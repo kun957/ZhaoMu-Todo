@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.18.1';
+const String kAppVersion = '0.18.2';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 74;
+const int kAppBuild = 75;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,31 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.18.2',
+    date: '2026-12-05',
+    title: '修好桌面小组件「点了没反应」和行数不对',
+    summary: '部分手机桌面不支持系统的一键添加，之前只提示「点确认」会让人对着'
+        '不存在的弹窗干等；现在把手动添加的步骤直接写出来。同时修好了'
+        '卡片底部空一大块、行数被裁，以及在桌面上勾掉的任务 App 里不同步的问题。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '点「桌面小组件」时，除了请求系统一键添加，还会直接给出'
+        '「长按桌面 → 小组件 → 朝暮Todo」的手动步骤；'
+        '小米、华为等桌面不弹确认框时也能照着加上',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '小组件按卡片实际高度算行数：不再出现「底下空一大块」或者'
+        '「最后一行只露半截」，刷新几次也不会重复叠行',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '在桌面上勾掉的任务，回到 App 会立刻同步；之前界面可能还停在勾选前',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.18.1',
     date: '2026-12-05',

@@ -69,7 +69,9 @@ class HomeWidgetBridge {
     return id;
   }
 
-  /// 在桌面上勾掉的重复任务 id 列表（原生只记回执，生成下一次由 Dart 做）。
+  /// 在桌面上勾掉的待办 id 列表（原生只记回执，补「下一次」由 Dart 做）。
+  ///
+  /// 不管有没有重复规则都会记：非重复任务也要让 drift 知道库被改过。
   Future<List<String>> takeCompletedTaskIds() async {
     final raw = await _call<List<Object?>>('takeCompletedTaskIds');
     if (raw == null) return const <String>[];
@@ -166,6 +168,7 @@ class HomeWidgetController {
     final completed = await _bridge.takeCompletedTaskIds();
     if (completed.isNotEmpty) {
       for (final id in completed) {
+        // 非重复任务在这里会被直接跳过，只剩「通知 drift」这一件事要做。
         await _repository.spawnNextAfterCompletion(id);
       }
       // 原生是另一个数据库连接，drift 不会自己知道。补一条表变更通知：

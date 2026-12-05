@@ -29,7 +29,7 @@ object TodoWidgetData {
     /** 和 Dart 侧 HomeWidgetBridge 共用的私有偏好文件名，不跟业务数据混。 */
     private const val PREFS_NAME = "todo_widget"
     private const val KEY_DB_NAME = "db_name"
-    private const val KEY_PENDING_RECURRING = "pending_recurring"
+    private const val KEY_PENDING_COMPLETED = "pending_completed"
 
     /**
      * 还没被 Dart 侧告知当前空间时用的库名。
@@ -182,7 +182,11 @@ object TodoWidgetData {
      * 只更新 `done` / `completed_at` / `updated_at` 三列，其他字段一律不碰，
      * 和 Dart 侧 TaskRepository.toggle() 写入的内容保持一致。重复任务这里
      * **不生成下一次**：那套规则（含「同一天已有实例就不重复创建」）在 Dart 里，
-     * 这里只把 id 记进回执队列，App 下次回到前台时补上。
+     * 这里只把 id 记进回执，App 下次回到前台时补上。
+     *
+     * 回执**不管有没有重复规则都要记**：App 回到前台时靠它知道「这条是在桌面
+     * 上勾的」，否则 drift 不知道库被另一个连接改过，界面和自动备份都会停在
+     * 勾选前的状态。
      *
      * 返回 true 表示真的写成了一行（任务已删、已完成、id 不存在都会返回 false）。
      */
@@ -191,16 +195,6 @@ object TodoWidgetData {
         val file = databaseFile(context) ?: return false
         val db = openOrNull(file, writable = true) ?: return false
         return try {
-            var recurrence = ""
-            db.rawQuery(
-                "SELECT recurrence FROM tasks " +
-                    "WHERE id = ? AND deleted = 0 AND done = 0",
-                arrayOf(taskId),
-            ).use { cursor ->
-                if (!cursor.moveToFirst()) return false
-                recurrence = cursor.getString(0).orEmpty()
-            }
-
             val nowSeconds = System.currentTimeMillis() / 1000
             val values = ContentValues().apply {
                 put("done", 1)
@@ -210,14 +204,12 @@ object TodoWidgetData {
             val rows = db.update(
                 "tasks",
                 values,
-                "id = ? AND done = 0",
+                "id = ? AND done = 0 AND deleted = 0",
                 arrayOf(taskId),
             )
             if (rows <= 0) return false
 
-            if (recurrence.isNotBlank()) {
-                rememberPendingRecurring(context, taskId)
-            }
+            rememberCompletedTask(context, taskId)
             true
         } catch (e: Exception) {
             android.util.Log.d(TAG, "勾选待办失败：${e.message}")
@@ -228,28 +220,28 @@ object TodoWidgetData {
     }
 
     /**
-     * 取出「在桌面上勾掉的重复任务」id 列表，并清空回执。
+     * 取出「在桌面上勾掉的任务」id 列表，并清空回执。
      *
-     * Dart 侧拿它补生成下一次任务。先取后清：即使这次处理中途失败，
-     * 任务本身也已经完成了，不会退回到未完成。
+     * Dart 侧拿它补生成重复任务的「下一次」，同时通知 drift 这些行变了。
+     * 先取后清：即使这次处理中途失败，任务本身也已经完成了，不会退回未完成。
      */
-    fun takePendingRecurring(context: Context): List<String> {
+    fun takeCompletedTaskIds(context: Context): List<String> {
         val prefs = prefs(context)
-        val raw = prefs.getStringSet(KEY_PENDING_RECURRING, null) ?: return emptyList()
+        val raw = prefs.getStringSet(KEY_PENDING_COMPLETED, null) ?: return emptyList()
         val ids = raw.toList()
         if (ids.isNotEmpty()) {
-            prefs.edit().remove(KEY_PENDING_RECURRING).apply()
+            prefs.edit().remove(KEY_PENDING_COMPLETED).apply()
         }
         return ids
     }
 
-    private fun rememberPendingRecurring(context: Context, taskId: String) {
+    private fun rememberCompletedTask(context: Context, taskId: String) {
         val prefs = prefs(context)
-        val current = prefs.getStringSet(KEY_PENDING_RECURRING, null)?.toMutableSet()
+        val current = prefs.getStringSet(KEY_PENDING_COMPLETED, null)?.toMutableSet()
             ?: mutableSetOf()
         current.add(taskId)
         // 必须传副本：直接传 current 再改会让 SharedPreferences 的 set 处于不一致状态。
-        prefs.edit().putStringSet(KEY_PENDING_RECURRING, HashSet(current)).apply()
+        prefs.edit().putStringSet(KEY_PENDING_COMPLETED, HashSet(current)).apply()
     }
 
     // ------------------------------------------------------------ 内部

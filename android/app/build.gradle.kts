@@ -79,11 +79,16 @@ android {
     // 直接排除掉，保证不论用哪条构建命令，产物都只含 arm64-v8a。
     packaging {
         jniLibs {
-            excludes += listOf(
-                "lib/armeabi-v7a/**",
-                "lib/x86/**",
-                "lib/x86_64/**",
-            )
+            // 默认只出 arm64（见仓库根 AGENTS.md）。
+            // 要在 x86_64 模拟器上调试，构建时加 `-PincludeAllAbis=true` 临时放开，
+            // 不用改文件，也不会把多架构的包误当成交付物。
+            if (project.findProperty("includeAllAbis") != "true") {
+                excludes += listOf(
+                    "lib/armeabi-v7a/**",
+                    "lib/x86/**",
+                    "lib/x86_64/**",
+                )
+            }
         }
     }
 }

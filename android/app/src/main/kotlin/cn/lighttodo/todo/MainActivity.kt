@@ -131,9 +131,10 @@ class MainActivity : FlutterActivity() {
 
                     "requestPinWidget" -> result.success(requestPinWidget())
 
-                    // 在桌面上勾掉的重复任务：Dart 侧会补生成「下一次」。
+                    // 在桌面上勾掉的任务：Dart 侧据此补生成重复任务的「下一次」，
+                    // 并让 drift 知道这些行变了。
                     "takeCompletedTaskIds" ->
-                        result.success(TodoWidgetData.takePendingRecurring(this))
+                        result.success(TodoWidgetData.takeCompletedTaskIds(this))
 
                     // 冷启动时 intent 里带的任务 id。取一次就清掉。
                     "takeLaunchTaskId" -> {

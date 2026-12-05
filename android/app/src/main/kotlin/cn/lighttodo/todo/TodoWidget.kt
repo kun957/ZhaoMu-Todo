@@ -7,6 +7,7 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.content.res.Configuration
 import android.net.Uri
 import android.os.Bundle
 import android.view.View
@@ -130,7 +131,7 @@ object TodoWidgetRenderer {
         views.setOnClickPendingIntent(R.id.widget_root, openApp)
         views.setOnClickPendingIntent(R.id.widget_header, openApp)
 
-        val rows = rowsFor(manager, appWidgetId)
+        val rows = rowsFor(context, manager, appWidgetId)
         val snapshot = TodoWidgetData.loadToday(context, rows)
 
         if (snapshot == null) {
@@ -152,6 +153,11 @@ object TodoWidgetRenderer {
         val visible = if (showMore) rows - 1 else rows
         val shown = snapshot.tasks.take(visible)
         val todayStartSeconds = TodoWidgetData.startOfDay(0) / 1000
+
+        // 先把容器清空再逐行加：个别启动器会复用上一版的子 View，
+        // 不清空的话新旧行会叠在一起（实测 Pixel 桌面就出现过「该 3 行却显示 6 行」
+        // ——多了的是上一次刷新留下的）。
+        views.removeAllViews(R.id.widget_list)
 
         for (task in shown) {
             views.addView(
@@ -176,16 +182,30 @@ object TodoWidgetRenderer {
     /**
      * 按小组件当前高度算能放几行。
      *
-     * 用系统给的 `OPTION_APPWIDGET_MIN_HEIGHT`（dp）：横竖屏、不同启动器都要
-     * 按最小边算，否则横屏拉伸后会以为能放更多行，最后一行被裁掉。
-     * 系统还没给值时按 4x2 的默认高度算。
+     * 系统给的是「当前高度」的一对上下界（MIN_HEIGHT / MAX_HEIGHT），实际高度
+     * 落在两者之间。这几种取值方式真机上都试过，只有折中最稳：
+     * * 只用 MIN_HEIGHT：竖屏下少算将近一半，卡片底部空一大块；
+     * * 只用 MAX_HEIGHT：多算，最后一行只露出半截；
+     * * 取两者中值：4x2 的卡片刚好放 3 行，拉高之后也多算得准。
+     *
+     * 横屏时两个值都按竖屏给，直接取小的那个；系统还没给值时按 4x2 的默认值算。
      */
-    private fun rowsFor(manager: AppWidgetManager, appWidgetId: Int): Int {
+    private fun rowsFor(
+        context: Context,
+        manager: AppWidgetManager,
+        appWidgetId: Int,
+    ): Int {
         val options = manager.getAppWidgetOptions(appWidgetId)
-        val heightDp = options.getInt(
-            AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT,
-            DEFAULT_HEIGHT_DP,
-        ).takeIf { it > 0 } ?: DEFAULT_HEIGHT_DP
+        val portrait = context.resources.configuration.orientation ==
+            Configuration.ORIENTATION_PORTRAIT
+        val low = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT, 0)
+        val high = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT, 0)
+        val heightDp = when {
+            portrait && low > 0 && high > low -> (low + high) / 2
+            low > 0 -> low
+            high > 0 -> high
+            else -> DEFAULT_HEIGHT_DP
+        }
         val rows = ((heightDp - CHROME_HEIGHT_DP) / ROW_HEIGHT_DP).toInt()
         return rows.coerceIn(1, MAX_ROWS)
     }

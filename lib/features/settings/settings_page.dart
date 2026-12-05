@@ -1241,32 +1241,31 @@ class _HomeWidgetTileState extends State<_HomeWidgetTile> {
       final canPin = await _bridge.canPin();
       if (!mounted) return;
       if (!canPin) {
-        await _showManualHint();
+        await _showAddHint(pinRequested: false);
         return;
       }
       final requested = await _bridge.requestPin();
       if (!mounted) return;
-      if (requested) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          const SnackBar(
-            content: Text('在系统弹出的确认框里点「添加」即可'),
-            behavior: SnackBarBehavior.floating,
-          ),
-        );
-        return;
-      }
-      await _showManualHint();
+      // 就算系统说「请求已受理」，也把手动步骤一并摆出来：国内不少桌面
+      // （小米、华为等）这个接口返回成功却根本不弹确认框，只提示「去点确定」
+      // 会让人对着一个不存在的弹窗干等。
+      await _showAddHint(pinRequested: requested);
     } finally {
       if (mounted) setState(() => _busy = false);
     }
   }
 
-  Future<void> _showManualHint() {
+  Future<void> _showAddHint({required bool pinRequested}) {
+    final headline = pinRequested
+        ? '已经请系统把「今日待办」加到桌面。\n如果刚才没有弹出确认框，'
+            '就用下面的办法手动添加：\n\n'
+        : '';
     return showDialog<void>(
       context: context,
       builder: (context) => AlertDialog(
         title: const Text('添加桌面小组件'),
-        content: const Text(
+        content: Text(
+          '$headline'
           '长按桌面空白处 → 小组件 → 找到「朝暮Todo」→ '
           '把「今日待办」拖到桌面上。\n\n'
           '卡片会显示今天和逾期的待办：点左侧圆圈直接完成，'
