@@ -122,7 +122,13 @@ class SettingsPage extends ConsumerWidget {
                 if (DesktopShell.instance.isDesktop) ...[
                   // 只留真正能改的开关。「关窗口 = 收进托盘」和快捷键都在
                   // 托盘菜单里能看到，没必要在设置页再占两行纯文字。
-                  const _SectionCard(children: [_AutoStartTile()]),
+                  const _SectionCard(
+                    children: [
+                      _AutoStartTile(),
+                      Divider(height: 1),
+                      _FloatingTile(),
+                    ],
+                  ),
                   const SizedBox(height: 16),
                 ],
                 _SectionCard(
@@ -1182,6 +1188,32 @@ class _AutoStartTileState extends State<_AutoStartTile> {
       subtitle: const Text('登录系统后自动在托盘运行'),
       value: _enabled,
       onChanged: _loading ? null : _toggle,
+    );
+  }
+}
+
+/// 「悬浮小窗」开关：打开后窗口缩成置顶小卡片，关掉恢复成大窗口。
+///
+/// 状态从 [DesktopShell] 读，而不是自己存一份：托盘菜单里也能切换，
+/// 两边必须看到同一个状态。
+class _FloatingTile extends StatelessWidget {
+  const _FloatingTile();
+
+  @override
+  Widget build(BuildContext context) {
+    return ValueListenableBuilder<bool>(
+      valueListenable: DesktopShell.instance.floatingMode,
+      builder: (context, floating, _) => SwitchListTile(
+        secondary: const Icon(Icons.picture_in_picture_alt_outlined),
+        title: const Text('悬浮小窗'),
+        subtitle: Text(
+          floating
+              ? '已缩小并置顶，托盘菜单里选「退出悬浮小窗」可还原'
+              : '缩成置顶小卡片，随时看今天的待办',
+        ),
+        value: floating,
+        onChanged: (value) => DesktopShell.instance.setFloating(value),
+      ),
     );
   }
 }

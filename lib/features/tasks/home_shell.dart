@@ -11,6 +11,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/legacy.dart';
 
 import '../../core/day.dart';
+import '../../core/desktop_shell.dart';
 import '../../core/theme_controller.dart';
 import '../../data/auto_backup.dart';
 import '../../data/backup_service.dart';
@@ -25,6 +26,7 @@ import '../settings/settings_page.dart';
 import '../settings/sync_page.dart';
 import '../stats/stats_page.dart';
 import 'day_page.dart';
+import 'floating_card.dart';
 import 'task_providers.dart';
 
 /// 应用外壳：窄屏用底部导航，宽屏自动切成左侧导航栏。
@@ -523,6 +525,19 @@ class _HomeShellState extends ConsumerState<HomeShell>
 
   @override
   Widget build(BuildContext context) {
+    // 悬浮小窗模式：整个窗口只画一张待办卡片，导航栏和各页面都不显示。
+    // 切换动作可能来自托盘菜单 / 设置页（都不经过 Riverpod），所以用
+    // ValueListenableBuilder 盯 DesktopShell 里的那个开关。
+    return ValueListenableBuilder<bool>(
+      valueListenable: DesktopShell.instance.floatingMode,
+      builder: (context, floating, _) {
+        if (floating) return const FloatingCard();
+        return _buildShell(context);
+      },
+    );
+  }
+
+  Widget _buildShell(BuildContext context) {
     final index = ref.watch(homeTabProvider);
     final wide = MediaQuery.sizeOf(context).width >= 900;
 

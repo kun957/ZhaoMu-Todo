@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.18.0';
+const String kAppVersion = '0.18.1';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 73;
+const int kAppBuild = 74;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,30 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.18.1',
+    date: '2026-12-05',
+    title: '桌面版收缩成置顶小窗，随时看今天的待办',
+    summary: '托盘菜单或设置里点一下「悬浮小窗」，窗口就变成一块永远在最前面的小卡片；'
+        '点圆圈直接完成，点标题回到那一天。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '桌面版新增「悬浮小窗」：窗口缩成一块小卡片，去掉标题栏、永远置顶、'
+        '不占任务栏，可以拖到屏幕任意角落',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '卡片里列今天和逾期的待办：点左侧圆圈直接完成，点标题回到主窗口并跳到那一天；'
+        '右上角的还原按钮（或托盘菜单里的「打开」）变回正常窗口',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '托盘菜单新增「悬浮小窗 / 退出悬浮小窗」，设置页的桌面区块里也加了开关；'
+        '按 Ctrl+Shift+F 随时切换',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.18.0',
     date: '2026-12-05',
