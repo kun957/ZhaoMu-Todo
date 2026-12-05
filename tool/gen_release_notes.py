@@ -8,11 +8,13 @@
 
 用法（在 todo/ 目录下）：
 
-    python tool/gen_release_notes.py                 # 最新一版 -> dist/release-notes-<版本>.md
+    python tool/gen_release_notes.py                 # 最新一版 -> dist/final/v<版本>.md
     python tool/gen_release_notes.py -v 0.17.13      # 指定版本
     python tool/gen_release_notes.py --stdout        # 只打印，不写文件
     python tool/gen_release_notes.py --no-assets     # 不生成「下载」表格
     python tool/gen_release_notes.py --list          # 列出所有版本
+
+生成的正文用 `tool/update_release_notes.py` 同步到 GitHub（默认预览，加 --yes 才写回）。
 
 安装包大小和 SHA-256 会从 dist/ 里的产物现算；产物不在时表格里留「—」，
 不会写错数字。脚本只读 changelog.dart 和 dist/，不改任何源码。
@@ -29,6 +31,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CHANGELOG_FILE = ROOT / "lib" / "core" / "changelog.dart"
 DIST = ROOT / "dist"
+FINAL_DIR = DIST / "final"
 
 # 分组顺序固定：新功能 -> 优化 -> 修复。
 GROUP_TITLES = [
@@ -294,7 +297,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"\n[Release 名称建议] v{entry['version']} — {entry['title']}", file=sys.stderr)
         return 0
 
-    out = Path(args.out) if args.out else DIST / f"release-notes-{entry['version']}.md"
+    out = Path(args.out) if args.out else FINAL_DIR / f"v{entry['version']}.md"
     out.parent.mkdir(parents=True, exist_ok=True)
     out.write_text(markdown, encoding="utf-8", newline="\n")
     rel = out.relative_to(ROOT) if out.is_relative_to(ROOT) else out
