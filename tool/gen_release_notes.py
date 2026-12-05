@@ -247,18 +247,12 @@ def render(
     名称），正文里再写一遍版本号是重复的。正文从「一句话概括」+ 分组条目开始。
 
     [span] 不为空时表示这一篇要覆盖多个版本（见 `--since`）：条目按版本从新到旧
-    依次取，同一句话只保留第一次出现的那条。
+    依次取，同一句话只保留第一次出现的那条。跨版本聚合时**不写**「这次隔了几个
+    版本」这类说明——Release 页只放用户关心的改动，不解释发版过程。
     """
     version = entry["version"]
     lines: list[str] = []
-    if span:
-        oldest = span[-1]["version"]
-        lines += [
-            f"这次隔了 {len(span)} 个版本才发布：这里是 v{oldest} – v{version} 的全部改动，"
-            f"上次正式发布是 v{(since or '').lstrip('v')}。",
-            "",
-        ]
-    elif entry["summary"]:
+    if not span and entry["summary"]:
         lines += [" ".join(entry["summary"].split()), ""]
 
     items: list[tuple[str, str]] = []
