@@ -10,6 +10,7 @@
 
     python tool/gen_release_notes.py                 # 最新一版 -> docs/release-notes/v<版本>.md
     python tool/gen_release_notes.py -v 0.17.13      # 指定版本
+    python tool/gen_release_notes.py --since 0.17.17 # 该版本之后的全部改动合成一篇（发版间隔很多小版本时用）
     python tool/gen_release_notes.py --stdout        # 只打印，不写文件
     python tool/gen_release_notes.py --no-assets     # 不生成「下载」表格
     python tool/gen_release_notes.py --list          # 列出所有版本
@@ -206,6 +207,23 @@ def find_entry(entries: list[dict], version: str | None) -> dict:
     raise SystemExit(f"没有 {want} 这一版；最近几版是：{known}")
 
 
+def collect_span(entries: list[dict], newest: dict, since: str) -> list[dict]:
+    """取 (since, newest] 之间的全部版本，仍然从新到旧。
+
+    发版节奏是「隔很多小版本才发一次」，这种情况下远端那篇 Release 要覆盖
+    上次正式版之后的全部改动，而不是只写最新一版。
+    """
+    want = since.lstrip("v")
+    versions = [e["version"] for e in entries]
+    if want not in versions:
+        raise SystemExit(f"--since 里没有 {want} 这一版；用 --list 看有哪些")
+    start = entries.index(newest)
+    end = entries.index(next(e for e in entries if e["version"] == want))
+    if end < start:
+        raise SystemExit(f"--since {want} 比目标版本还新，取不到区间")
+    return entries[start:end]
+
+
 def asset_info(path: Path) -> tuple[str, str]:
     """返回 (人类可读大小, 全大写 SHA-256)。"""
     digest = hashlib.sha256()
@@ -217,19 +235,44 @@ def asset_info(path: Path) -> tuple[str, str]:
     return f"{mb:.1f} MB", digest.hexdigest().upper()
 
 
-def render(entry: dict, with_assets: bool = True) -> str:
+def render(
+    entry: dict,
+    with_assets: bool = True,
+    span: list[dict] | None = None,
+    since: str | None = None,
+) -> str:
     """生成 Release 正文。
 
     正文不写一级标题：GitHub 页面顶部已经显示 Release 名称（脚本会提示建议的
     名称），正文里再写一遍版本号是重复的。正文从「一句话概括」+ 分组条目开始。
+
+    [span] 不为空时表示这一篇要覆盖多个版本（见 `--since`）：条目按版本从新到旧
+    依次取，同一句话只保留第一次出现的那条。
     """
     version = entry["version"]
     lines: list[str] = []
-    if entry["summary"]:
+    if span:
+        oldest = span[-1]["version"]
+        lines += [
+            f"这次隔了 {len(span)} 个版本才发布：这里是 v{oldest} – v{version} 的全部改动，"
+            f"上次正式发布是 v{(since or '').lstrip('v')}。",
+            "",
+        ]
+    elif entry["summary"]:
         lines += [" ".join(entry["summary"].split()), ""]
 
+    items: list[tuple[str, str]] = []
+    seen: set[str] = set()
+    for e in span or [entry]:
+        for kind, text in e["items"]:
+            flat = " ".join(text.split())
+            if flat in seen:
+                continue
+            seen.add(flat)
+            items.append((kind, flat))
+
     for kind, label in GROUP_TITLES:
-        group = [text for k, text in entry["items"] if k == kind]
+        group = [text for k, text in items if k == kind]
         if not group:
             continue
         lines.append(f"## {label}")
@@ -237,7 +280,7 @@ def render(entry: dict, with_assets: bool = True) -> str:
         lines += [f"- {text}" for text in group]
         lines.append("")
 
-    if not any(text for _, text in entry["items"]):
+    if not items:
         lines += ["这一版只有小的内部调整，使用上没有变化。", ""]
 
     if with_assets:
@@ -283,6 +326,11 @@ def main(argv: list[str] | None = None) -> int:
     ap.add_argument("--stdout", action="store_true", help="只打印到屏幕，不写文件")
     ap.add_argument("--no-assets", action="store_true", help="不生成下载与校验和段落")
     ap.add_argument("--list", action="store_true", help="列出所有版本后退出")
+    ap.add_argument(
+        "--since",
+        metavar="版本",
+        help="把该版本之后（不含）到目标版本的全部改动合成一篇；发版间隔很多小版本时用",
+    )
     args = ap.parse_args(argv)
 
     entries = parse_changelog()
@@ -292,11 +340,19 @@ def main(argv: list[str] | None = None) -> int:
         return 0
 
     entry = find_entry(entries, args.version)
-    markdown = render(entry, with_assets=not args.no_assets)
+    span = collect_span(entries, entry, args.since) if args.since else None
+    markdown = render(entry, with_assets=not args.no_assets, span=span, since=args.since)
 
     if args.stdout:
         print(markdown)
-        print(f"\n[Release 名称建议] v{entry['version']} — {entry['title']}", file=sys.stderr)
+        if span:
+            print(
+                f"\n[Release 名称建议] v{entry['version']} — …（合并了 {len(span)} 个版本，"
+                f"建议用一句话概括这批改动，不要照抄最新小版本的标题）",
+                file=sys.stderr,
+            )
+        else:
+            print(f"\n[Release 名称建议] v{entry['version']} — {entry['title']}", file=sys.stderr)
         return 0
 
     out = Path(args.out) if args.out else FINAL_DIR / f"v{entry['version']}.md"
@@ -304,6 +360,8 @@ def main(argv: list[str] | None = None) -> int:
     out.write_text(markdown, encoding="utf-8", newline="\n")
     rel = out.relative_to(ROOT) if out.is_relative_to(ROOT) else out
     print(f"已生成 {rel}")
+    if span:
+        print(f"合并了 {len(span)} 个版本（v{span[-1]['version']} – v{span[0]['version']}）")
     print(f"Release 名称建议：v{entry['version']} — {entry['title']}")
     return 0
 
