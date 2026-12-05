@@ -17,14 +17,13 @@
 
 生成的正文用 `tool/update_release_notes.py` 同步到 GitHub（默认预览，加 --yes 才写回）。
 
-安装包大小和 SHA-256 会从 dist/ 里的产物现算；产物不在时表格里留「—」，
-不会写错数字。脚本只读 changelog.dart 和 dist/，不改任何源码。
+安装包大小会从 dist/ 里的产物现算；产物不在时表格里留「—」，不会写错数字。
+正文里不写 SHA-256（用户只要知道下哪个、多大）。脚本只读 changelog.dart 和 dist/，不改任何源码。
 """
 
 from __future__ import annotations
 
 import argparse
-import hashlib
 import re
 import sys
 from pathlib import Path
@@ -224,15 +223,13 @@ def collect_span(entries: list[dict], newest: dict, since: str) -> list[dict]:
     return entries[start:end]
 
 
-def asset_info(path: Path) -> tuple[str, str]:
-    """返回 (人类可读大小, 全大写 SHA-256)。"""
-    digest = hashlib.sha256()
-    with path.open("rb") as fh:
-        for chunk in iter(lambda: fh.read(1 << 20), b""):
-            digest.update(chunk)
-    size = path.stat().st_size
-    mb = size / (1024 * 1024)
-    return f"{mb:.1f} MB", digest.hexdigest().upper()
+def asset_size(path: Path) -> str:
+    """人类可读的文件大小。
+
+    正文里**不再写 SHA-256**：用户要的是「下哪个、多大」，一长串校验和反而
+    让页面变重（仓库里的 Release 都不写，保持一致）。
+    """
+    return f"{path.stat().st_size / (1024 * 1024):.1f} MB"
 
 
 def render(
@@ -281,14 +278,12 @@ def render(
         apk = DIST / f"zhaomu-todo-{version}.apk"
         exe = DIST / f"zhaomu-todo-{version}-windows-setup.exe"
         rows: list[str] = []
-        sums: list[str] = []
         for path, label, desc in (
             (apk, f"`zhaomu-todo-{version}.apk`", "Android（arm64，7.0+）"),
             (exe, f"`zhaomu-todo-{version}-windows-setup.exe`", "Windows（64 位，10/11）"),
         ):
             if path.exists():
-                size, sha = asset_info(path)
-                sums.append(f"{sha}  {path.name}")
+                size = asset_size(path)
             else:
                 size = "—"
             rows.append(f"| {desc} | {label} | {size} |")
@@ -301,10 +296,8 @@ def render(
             *rows,
             "",
             "覆盖安装会保留任务、笔记和专注记录。",
+            "",
         ]
-        if sums:
-            lines += ["", "SHA-256：", "", "```", *sums, "```"]
-        lines.append("")
 
     return "\n".join(lines).rstrip() + "\n"
 
