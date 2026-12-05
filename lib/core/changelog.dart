@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.17.17';
+const String kAppVersion = '0.18.0';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 72;
+const int kAppBuild = 73;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,35 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.18.0',
+    date: '2026-12-05',
+    title: '桌面小组件：不打开 App 也能看到今天的待办',
+    summary: '在「设置 → 桌面小组件」点一下就能添加到桌面；'
+        '卡片列出今天和逾期的待办，点圆圈直接完成，点标题打开那一天。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '新增「今日待办」桌面小组件：在桌面上直接看待办，不用先打开 App；'
+        '卡片可以拉高，能放几行就显示几行',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '在桌面上点左侧圆圈就能完成一条待办；重复任务会在下次回到 App 时'
+        '自动补上「下一次」，不会因为是在桌面勾的就断掉',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '点小组件里的某条待办，会直接跳到它所在的那一天；'
+        '点卡片空白处回到今天的首页',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '小组件跟随系统深浅色：逾期任务标红，高/中/低优先级的圆圈颜色'
+        '和 App 内一致',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.17.17',
     date: '2026-12-04',

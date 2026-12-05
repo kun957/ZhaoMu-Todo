@@ -14,6 +14,7 @@ import '../../core/day.dart';
 import '../../core/theme_controller.dart';
 import '../../data/auto_backup.dart';
 import '../../data/backup_service.dart';
+import '../../data/home_widget.dart';
 import '../../data/public_backup_exporter.dart';
 import '../../data/sync_controller.dart';
 import '../calendar/calendar_page.dart';
@@ -39,6 +40,10 @@ class HomeShell extends ConsumerStatefulWidget {
 class _HomeShellState extends ConsumerState<HomeShell>
     with WidgetsBindingObserver, WindowListener {
   Timer? _midnightTimer;
+
+  /// 桌面小组件的协调者；非 Android 平台是 null（读一次 provider 也会返回
+  /// 一个空壳，这里只是省得每处都判空）。
+  HomeWidgetController? _homeWidget;
 
   /// 是否挂上了桌面端的窗口焦点监听（测试环境没有窗口插件，挂不上）。
   bool _windowHooked = false;
@@ -88,6 +93,10 @@ class _HomeShellState extends ConsumerState<HomeShell>
     // 2. 创建时会做一次启动拉取，把这期间另一端新增的任务拉下来 ——
     //    冷启动不会触发 resumed 回调，不在这里建就没有别的时机。
     ref.read(syncControllerProvider);
+    // 桌面小组件：建立「数据变化 → 桌面重画」的监听，并取回上一次在桌面上
+    // 勾掉的重复任务、以及「从桌面点进来」的那条任务。
+    _homeWidget = ref.read(homeWidgetProvider);
+    unawaited(_homeWidget!.onAppResumed());
     _scheduleMidnightRefresh();
     // 等第一帧画完再弹「找到自动备份」的对话框，避免和启动动画抢焦点。
     // 演示模式下不弹：那会盖住要截的云同步页。
@@ -197,6 +206,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
       // 云同步的「拉」挂在这里：自动同步只推不拉，不加这一句，
       // 另一台设备刚加的任务就要手动点「立即同步」才看得到。
       _syncFromUserAttention();
+      // 桌面小组件是在原生侧直接读写库的：回到前台时补生成重复任务的
+      // 「下一次」，并让 drift 知道这些行变了（否则界面还是旧的完成状态）。
+      unawaited(_homeWidget?.onAppResumed() ?? Future<void>.value());
     }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
@@ -221,6 +233,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
         if (isSameDay(selected, oldToday)) {
           ref.read(selectedDateProvider.notifier).state = newToday;
         }
+        // 桌面上那张卡片写的也是「今天」，过了零点要立刻换成新一天的列表，
+        // 不能等系统下一次 30 分钟的定时刷新。
+        _homeWidget?.refreshSoon();
         _scheduleMidnightRefresh();
       },
     );

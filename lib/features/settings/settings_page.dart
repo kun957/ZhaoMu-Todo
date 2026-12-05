@@ -16,6 +16,7 @@ import '../../data/auto_backup.dart';
 import '../../data/backup_history.dart';
 import '../../data/backup_service.dart';
 import '../../data/database.dart';
+import '../../data/home_widget.dart';
 import '../../data/public_backup_exporter.dart';
 import '../../data/space_store.dart';
 import '../../data/space_transfer.dart';
@@ -110,6 +111,12 @@ class SettingsPage extends ConsumerWidget {
                 // 的事，和日常使用的外观、数据不是一个层级，压到「关于」前面。
                 if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) ...[
                   const _SectionCard(children: [_CalendarAccessTile()]),
+                  const SizedBox(height: 16),
+                ],
+                // 桌面小组件只有 Android 有；入口放在这里，点一下就请系统弹
+                // 「添加到桌面」，不用让用户自己去长按桌面翻小组件列表。
+                if (!kIsWeb && Platform.isAndroid) ...[
+                  const _SectionCard(children: [_HomeWidgetTile()]),
                   const SizedBox(height: 16),
                 ],
                 if (DesktopShell.instance.isDesktop) ...[
@@ -1175,6 +1182,88 @@ class _AutoStartTileState extends State<_AutoStartTile> {
       subtitle: const Text('登录系统后自动在托盘运行'),
       value: _enabled,
       onChanged: _loading ? null : _toggle,
+    );
+  }
+}
+
+/// 「桌面小组件」入口：点一下请系统把「今日待办」钉到桌面。
+///
+/// 支持一键添加的桌面（Android 8.0+）会直接弹系统确认框；不支持的桌面
+/// 退回到「长按桌面手动添加」的说明，而不是给一个点了没反应的按钮。
+class _HomeWidgetTile extends StatefulWidget {
+  const _HomeWidgetTile();
+
+  @override
+  State<_HomeWidgetTile> createState() => _HomeWidgetTileState();
+}
+
+class _HomeWidgetTileState extends State<_HomeWidgetTile> {
+  static const HomeWidgetBridge _bridge = HomeWidgetBridge();
+
+  bool _busy = false;
+
+  Future<void> _add() async {
+    if (_busy) return;
+    setState(() => _busy = true);
+    try {
+      final canPin = await _bridge.canPin();
+      if (!mounted) return;
+      if (!canPin) {
+        await _showManualHint();
+        return;
+      }
+      final requested = await _bridge.requestPin();
+      if (!mounted) return;
+      if (requested) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('在系统弹出的确认框里点「添加」即可'),
+            behavior: SnackBarBehavior.floating,
+          ),
+        );
+        return;
+      }
+      await _showManualHint();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _showManualHint() {
+    return showDialog<void>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('添加桌面小组件'),
+        content: const Text(
+          '长按桌面空白处 → 小组件 → 找到「朝暮Todo」→ '
+          '把「今日待办」拖到桌面上。\n\n'
+          '卡片会显示今天和逾期的待办：点左侧圆圈直接完成，'
+          '点标题打开对应日期。',
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(),
+            child: const Text('知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return ListTile(
+      leading: const Icon(Icons.widgets_outlined),
+      title: const Text('桌面小组件'),
+      subtitle: const Text('在桌面看今天和逾期的待办，点圆圈即可完成'),
+      trailing: _busy
+          ? const SizedBox(
+              width: 18,
+              height: 18,
+              child: CircularProgressIndicator(strokeWidth: 2),
+            )
+          : const Icon(Icons.chevron_right),
+      onTap: _busy ? null : _add,
     );
   }
 }

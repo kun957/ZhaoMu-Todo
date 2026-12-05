@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 未完成任务的空心圆：高优先级。中/低优先级见同目录的 _mid、_low。 -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="oval">
+    <stroke
+        android:width="1.6dp"
+        android:color="@color/widget_ring_high" />
+</shape>

@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  小组件卡片背景。
+  Android 12+ 系统本身也会给小组件加圆角裁剪，但旧版本不会，所以这里自己画一层，
+  两条路径下观感一致。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="@color/widget_bg" />
+    <corners android:radius="20dp" />
+</shape>

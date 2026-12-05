@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- 桌面小组件的深色配色，见 values/colors.xml 的说明。 -->
+    <color name="widget_bg">#FF1C2422</color>
+    <color name="widget_title">#FFEDF3F0</color>
+    <color name="widget_text">#FFDCE6E2</color>
+    <color name="widget_muted">#FF93A49E</color>
+    <color name="widget_accent">#FF5CC7A8</color>
+    <color name="widget_overdue">#FFF08A85</color>
+    <color name="widget_ring_high">#FFF08A85</color>
+    <color name="widget_ring_mid">#FFE8B661</color>
+    <color name="widget_ring_low">#FF93A49E</color>
+</resources>

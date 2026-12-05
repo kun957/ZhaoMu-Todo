@@ -1,0 +1,73 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  桌面小组件「今日待办」的卡片布局。
+
+  这里只放固定的骨架：标题行 + 空列表容器 + 空状态文字。
+  每一行待办由 TodoWidgetRenderer 在刷新时用 RemoteViews.addView 动态加进来，
+  行数按小组件当前高度算，所以 4x2 和 4x4 都能显示得下。
+
+  RemoteViews 只支持有限的 View，别在这里换用 ConstraintLayout / Compose。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/widget_root"
+    android:layout_width="match_parent"
+    android:layout_height="match_parent"
+    android:background="@drawable/widget_bg"
+    android:orientation="vertical"
+    android:paddingStart="14dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="10dp"
+    android:paddingBottom="6dp">
+
+    <!-- 标题行：圆点 + 「今天」 + 右侧日期 -->
+    <LinearLayout
+        android:id="@+id/widget_header"
+        android:layout_width="match_parent"
+        android:layout_height="22dp"
+        android:gravity="center_vertical"
+        android:orientation="horizontal">
+
+        <ImageView
+            android:layout_width="7dp"
+            android:layout_height="7dp"
+            android:contentDescription="@null"
+            android:src="@drawable/widget_dot" />
+
+        <TextView
+            android:id="@+id/widget_title"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:fontFamily="sans-serif-medium"
+            android:text="@string/widget_today"
+            android:textColor="@color/widget_title"
+            android:textSize="13sp" />
+
+        <TextView
+            android:id="@+id/widget_date"
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:gravity="end"
+            android:textColor="@color/widget_muted"
+            android:textSize="10.5sp" />
+    </LinearLayout>
+
+    <!-- 待办行容器：刷新时整块重建 -->
+    <LinearLayout
+        android:id="@+id/widget_list"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:layout_marginTop="2dp"
+        android:orientation="vertical" />
+
+    <!-- 没有待办 / 读不到数据时的提示 -->
+    <TextView
+        android:id="@+id/widget_message"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:paddingTop="6dp"
+        android:textColor="@color/widget_muted"
+        android:textSize="11.5sp"
+        android:visibility="gone" />
+</LinearLayout>

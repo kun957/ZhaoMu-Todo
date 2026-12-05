@@ -332,6 +332,33 @@ class TaskRepository {
     );
   }
 
+  /// 桌面小组件上勾选了「重复任务」之后，补生成下一次。
+  ///
+  /// 勾选动作是原生直接写库的（App 没启动也能勾），走不到 [toggle] 里那段
+  /// 「按规则算出下一次并新建一条」的逻辑。所以 App 回到前台时，把原生记下的
+  /// 回执 id 交给这里补齐，让每天/每周这类任务不会因为「在桌面上勾的」就断掉。
+  ///
+  /// 只处理确实已经完成、且设了重复规则的任务；下一天已经有同标题的未完成
+  /// 实例时跳过，和 [toggle] 里的幂等判断保持一致。
+  Future<void> spawnNextAfterCompletion(String id) async {
+    final task = await (_db.select(_db.tasks)..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+    if (task == null || !task.done) return;
+
+    final rule = RecurrenceRule.parse(task.recurrence);
+    final next = rule.nextFrom(task.dueAt ?? DateTime.now());
+    if (next == null) return;
+    if (await _hasOpenInstance(task.title, next)) return;
+
+    await create(
+      title: task.title,
+      notes: task.notes,
+      dueAt: next,
+      priority: task.priority,
+      recurrence: task.recurrence,
+    );
+  }
+
   Future<bool> _hasOpenInstance(String title, DateTime day) async {
     final start = startOfDay(day);
     final end = addDays(start, 1);

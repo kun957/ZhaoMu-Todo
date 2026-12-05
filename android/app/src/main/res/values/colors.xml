@@ -1,4 +1,4 @@
-﻿<?xml version="1.0" encoding="utf-8"?>
+<?xml version="1.0" encoding="utf-8"?>
 <resources>
     <!--
       自适应图标的背景色，必须与 assets/icon/app_icon_background.png 的实际颜色一致。
@@ -6,4 +6,20 @@
       部分启动器会用纯色而非图片渲染背景层，导致同一 App 在不同手机上底色不一致。
     -->
     <color name="ic_launcher_background">#245E4D</color>
+
+    <!--
+      桌面小组件的配色（浅色）。深色在 values-night/colors.xml 里覆盖同名项，
+      RemoteViews 布局直接引用这些名字，系统会按当前深浅色自动解析。
+      主色和 App 内的品牌绿 #2E8B75 对齐，深色下提亮保证在深底上够清楚。
+    -->
+    <color name="widget_bg">#FFFFFFFF</color>
+    <color name="widget_title">#FF1B2B26</color>
+    <color name="widget_text">#FF263A34</color>
+    <color name="widget_muted">#FF8A9A94</color>
+    <color name="widget_accent">#FF2E8B75</color>
+    <color name="widget_overdue">#FFD9534F</color>
+    <!-- 未完成圆圈按优先级上色：高红、中橙、低灰绿（和 App 内一致） -->
+    <color name="widget_ring_high">#FFD9534F</color>
+    <color name="widget_ring_mid">#FFE0A03A</color>
+    <color name="widget_ring_low">#FF8A9A94</color>
 </resources>

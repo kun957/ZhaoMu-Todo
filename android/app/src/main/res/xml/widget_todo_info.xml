@@ -1,0 +1,23 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  桌面小组件的声明。
+
+  * 最小尺寸按 4x2 给（250dp x 110dp），用户可以把高度拉大，行数会跟着变；
+  * updatePeriodMillis 是系统允许的最小值 30 分钟兜底刷新（刷新主要在 App 内
+    数据变化时立刻触发，这里只防止「过了零点」还显示昨天的列表）；
+  * targetCellWidth/Height 和 previewLayout 是 Android 12+ 的属性，
+    低版本系统读不懂会跳过，不影响解析。
+-->
+<appwidget-provider xmlns:android="http://schemas.android.com/apk/res/android"
+    android:description="@string/widget_description"
+    android:initialLayout="@layout/widget_todo"
+    android:minHeight="110dp"
+    android:minResizeHeight="110dp"
+    android:minResizeWidth="250dp"
+    android:minWidth="250dp"
+    android:previewLayout="@layout/widget_todo"
+    android:resizeMode="horizontal|vertical"
+    android:targetCellHeight="2"
+    android:targetCellWidth="4"
+    android:updatePeriodMillis="1800000"
+    android:widgetCategory="home_screen" />

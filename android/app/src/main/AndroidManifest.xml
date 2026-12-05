@@ -64,6 +64,29 @@
                 <category android:name="android.intent.category.LAUNCHER"/>
             </intent-filter>
         </activity>
+        <!--
+          桌面小组件「今日待办」。
+          exported 必须为 true：APPWIDGET_UPDATE 由系统广播，且桌面启动器要能查到这个 provider。
+          数据直接读本地 SQLite，不依赖 Flutter 进程（见 TodoWidgetData.kt）。
+        -->
+        <receiver
+            android:name=".TodoWidgetProvider"
+            android:exported="true"
+            android:label="@string/widget_label">
+            <intent-filter>
+                <action android:name="android.appwidget.action.APPWIDGET_UPDATE"/>
+            </intent-filter>
+            <meta-data
+                android:name="android.appwidget.provider"
+                android:resource="@xml/widget_todo_info"/>
+        </receiver>
+        <!--
+          小组件上的点击动作（勾选完成）。只接受本 App 构造的显式 PendingIntent，
+          所以不需要 export；导出去反而给了外部应用改数据的机会。
+        -->
+        <receiver
+            android:name=".TodoWidgetActionReceiver"
+            android:exported="false"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

@@ -2,6 +2,8 @@ package cn.lighttodo.todo
 
 import android.annotation.TargetApi
 import android.app.Activity
+import android.appwidget.AppWidgetManager
+import android.content.ComponentName
 import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
@@ -101,6 +103,96 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        // 桌面小组件。
+        //
+        // 数据本身不从这里过：小组件在 App 没启动时也要能画，所以它直接读
+        // 本地 SQLite（见 TodoWidgetData）。这个通道只做四件事：
+        // 告诉它「当前空间用哪个库」、触发刷新、请求把小组件钉到桌面、
+        // 以及把用户在桌面上点的那条任务带进 App。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, WIDGET_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    // 切换空间 = 换了一个库文件，小组件必须跟着换。
+                    "setDatabase" -> {
+                        TodoWidgetData.setDbName(
+                            this,
+                            call.argument<String>("name").orEmpty(),
+                        )
+                        result.success(true)
+                    }
+
+                    "refreshWidgets" -> {
+                        TodoWidgetProvider.refreshAll(this)
+                        result.success(true)
+                    }
+
+                    "canPinWidget" -> result.success(canPinWidget())
+
+                    "requestPinWidget" -> result.success(requestPinWidget())
+
+                    // 在桌面上勾掉的重复任务：Dart 侧会补生成「下一次」。
+                    "takeCompletedTaskIds" ->
+                        result.success(TodoWidgetData.takePendingRecurring(this))
+
+                    // 冷启动时 intent 里带的任务 id。取一次就清掉。
+                    "takeLaunchTaskId" -> {
+                        val id = pendingWidgetTaskId
+                        pendingWidgetTaskId = null
+                        result.success(id)
+                    }
+
+                    else -> result.notImplemented()
+                }
+            }
+
+        // 冷启动（App 没在跑）时，intent 里可能已经带着「要看哪条任务」。
+        readWidgetTask(intent)
+    }
+
+    /**
+     * 桌面小组件点某条待办进来时带的任务 id，等 Flutter 侧起来后主动来取。
+     *
+     * 为什么不用「原生主动推给 Dart」：冷启动时 Dart 的 methodChannel 处理器
+     * 还没注册，推过去会直接丢掉。改成 Dart 启动后主动 take，时序上不会丢。
+     */
+    private var pendingWidgetTaskId: String? = null
+
+    /** app 已在后台时点小组件：activity 是 singleTop，走这里而不是重建。 */
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        readWidgetTask(intent)
+        setIntent(intent)
+    }
+
+    /** 从 intent 里取出小组件带来的任务 id，取完就清掉标记。 */
+    private fun readWidgetTask(intent: Intent?) {
+        val source = intent ?: return
+        val taskId = source.getStringExtra(EXTRA_WIDGET_TASK_ID)?.trim().orEmpty()
+        if (taskId.isEmpty()) return
+        pendingWidgetTaskId = taskId
+        // 清掉 extra：同一份 intent 被复用（比如从后台恢复）时不该重复跳转。
+        source.removeExtra(EXTRA_WIDGET_TASK_ID)
+    }
+
+    /** 当前启动器是否支持「一键把小组件钉到桌面」（Android 8.0+）。 */
+    private fun canPinWidget(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        return AppWidgetManager.getInstance(this).isRequestPinAppWidgetSupported
+    }
+
+    /**
+     * 请求把「今日待办」小组件钉到桌面。
+     *
+     * 返回 true 只代表请求已交给系统并弹出了确认框，用户点确认后才会真正添加。
+     */
+    private fun requestPinWidget(): Boolean {
+        if (!canPinWidget()) return false
+        val provider = ComponentName(this, TodoWidgetProvider::class.java)
+        return runCatching {
+            AppWidgetManager.getInstance(this)
+                .requestPinAppWidget(provider, null, null)
+        }.getOrDefault(false)
     }
 
     // ---------------------------------------------------------------- 写入
@@ -969,6 +1061,17 @@ class MainActivity : FlutterActivity() {
 
     companion object {
         private const val CHANNEL = "cn.lighttodo.todo/public_storage"
+
+        /** 桌面小组件的通道：刷新、钉到桌面、取回小组件带来的任务 id。 */
+        private const val WIDGET_CHANNEL = "cn.lighttodo.todo/widget"
+
+        /**
+         * 小组件点某条待办时，通过 Intent extra 带过来的任务 id。
+         *
+         * 必须是公开常量：TodoWidgetRenderer 拼 Intent 时要用同一个 key。
+         */
+        const val EXTRA_WIDGET_TASK_ID = "cn.lighttodo.todo.widget.TASK_ID"
+
         private const val FOLDER = "朝暮Todo"
 
         /** 笔记图片在「朝暮Todo」下的子目录名。 */
