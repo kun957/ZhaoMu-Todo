@@ -1,12 +1,12 @@
 #!/usr/bin/env python3
 """把本地写好的 Release 正文同步到 GitHub（只改正文和名称，不动附件）。
 
-正文由 `tool/gen_release_notes.py` 生成（历史版本一次性整理的放在 dist/final/）。
+正文由 `tool/gen_release_notes.py` 生成（历史版本一次性整理的也放在 docs/release-notes/）。
 默认是 dry-run：只打印「会改成什么样」，加 `--yes` 才真的发出去。
 
 用法（在 todo/ 目录下）：
 
-    python tool/update_release_notes.py                 # 预览 dist/final/*.md 要做的改动
+    python tool/update_release_notes.py                 # 预览 docs/release-notes/*.md 要做的改动
     python tool/update_release_notes.py --yes           # 真的写回远端
     python tool/update_release_notes.py --yes --tag v0.17.8
     python tool/update_release_notes.py --yes --proxy http://127.0.0.1:7897
@@ -26,8 +26,7 @@ import urllib.request
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parent.parent
-DIST = ROOT / "dist"
-FINAL = DIST / "final"
+NOTES = ROOT / "docs" / "release-notes"
 API = "https://api.github.com"
 REPO = "kun957/ZhaoMu-Todo"
 
@@ -86,8 +85,8 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8")
 
     ap = argparse.ArgumentParser(description="同步 Release 正文到 GitHub")
-    ap.add_argument("--tag", action="append", help="只处理这些 tag，可重复；默认处理 dist/final/*.md 全部")
-    ap.add_argument("--dir", default=str(FINAL), help="正文目录，默认 dist/final")
+    ap.add_argument("--tag", action="append", help="只处理这些 tag，可重复；默认处理 docs/release-notes/*.md 全部")
+    ap.add_argument("--dir", default=str(NOTES), help="正文目录，默认 docs/release-notes")
     ap.add_argument("--yes", action="store_true", help="真的写回远端（不加就是预览）")
     ap.add_argument("--proxy", help="HTTP 代理，例如 http://127.0.0.1:7897")
     ap.add_argument("--no-rename", action="store_true", help="只改正文，不动 Release 名称")

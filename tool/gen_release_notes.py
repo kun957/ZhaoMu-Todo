@@ -8,7 +8,7 @@
 
 用法（在 todo/ 目录下）：
 
-    python tool/gen_release_notes.py                 # 最新一版 -> dist/final/v<版本>.md
+    python tool/gen_release_notes.py                 # 最新一版 -> docs/release-notes/v<版本>.md
     python tool/gen_release_notes.py -v 0.17.13      # 指定版本
     python tool/gen_release_notes.py --stdout        # 只打印，不写文件
     python tool/gen_release_notes.py --no-assets     # 不生成「下载」表格
@@ -31,7 +31,9 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parent.parent
 CHANGELOG_FILE = ROOT / "lib" / "core" / "changelog.dart"
 DIST = ROOT / "dist"
-FINAL_DIR = DIST / "final"
+# 发布正文放仓库里而不是 dist/：dist 是构建产物区，随时可能被清掉；
+# 这些正文是历史快照，要能 git 追溯「某一版的说明当时怎么写的」。
+FINAL_DIR = ROOT / "docs" / "release-notes"
 
 # 分组顺序固定：新功能 -> 优化 -> 修复。
 GROUP_TITLES = [
