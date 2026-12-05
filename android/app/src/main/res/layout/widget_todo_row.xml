@@ -1,28 +1,34 @@
 <?xml version="1.0" encoding="utf-8"?>
 <!--
-  小组件里的一行待办：左侧空心圆（点它 = 完成）+ 标题 +「逾期」小标签。
-  点标题打开 App 并跳到这条任务所在的日期。
+  可滑动列表里的一行待办：左侧空心圆（点它 = 完成）+ 标题 +「逾期」小标签。
+  点标题 / 行空白处打开 App 并跳到这条任务所在的日期。
+
+  整行和圆圈各自带一个「填充意图」（fillInIntent），由父列表的模板
+  PendingIntent 合并后发给 TodoWidgetActionReceiver —— 集合视图里不能直接
+  给每个子 View 设 PendingIntent，这是系统的限制。
 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/row_root"
     android:layout_width="match_parent"
     android:layout_height="30dp"
+    android:background="@drawable/widget_row_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal">
 
+    <!-- 26dp 的可点区域，里面画 17dp 的空心圆：手指更容易点中 -->
     <ImageView
         android:id="@+id/row_check"
-        android:layout_width="17dp"
-        android:layout_height="17dp"
-        android:layout_marginStart="2dp"
-        android:contentDescription="完成"
-        android:padding="1dp"
+        android:layout_width="26dp"
+        android:layout_height="26dp"
+        android:contentDescription="@string/widget_complete_action"
+        android:padding="4.5dp"
         android:src="@drawable/widget_ring_low" />
 
     <TextView
         android:id="@+id/row_title"
         android:layout_width="0dp"
         android:layout_height="wrap_content"
-        android:layout_marginStart="9dp"
+        android:layout_marginStart="2dp"
         android:layout_weight="1"
         android:ellipsize="end"
         android:maxLines="1"

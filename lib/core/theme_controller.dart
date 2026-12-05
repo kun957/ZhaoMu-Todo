@@ -1,4 +1,5 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart' show ThemeMode;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import 'theme_presets.dart';
@@ -38,5 +39,34 @@ class ThemeSeedController extends StateNotifier<AppThemeSeed> {
   Future<void> select(AppThemeSeed seed) async {
     state = seed;
     await _prefs.setString(_key, seed.name);
+  }
+}
+
+/// 深浅模式：跟随系统 / 一直浅色 / 一直深色。
+///
+/// 默认跟随系统，和以前一样；设成固定浅色或深色的人多半是嫌系统切换时
+/// 界面跟着跳（夜里看任务突然变全黑），所以这一项必须能钉死。
+final themeModeProvider =
+    StateNotifierProvider<ThemeModeController, ThemeMode>((ref) {
+  return ThemeModeController(ref.watch(sharedPreferencesProvider));
+});
+
+class ThemeModeController extends StateNotifier<ThemeMode> {
+  ThemeModeController(this._prefs) : super(_read(_prefs));
+
+  final SharedPreferences _prefs;
+  static const _key = 'theme_mode';
+
+  static ThemeMode _read(SharedPreferences prefs) {
+    final raw = prefs.getString(_key);
+    return ThemeMode.values.firstWhere(
+      (mode) => mode.name == raw,
+      orElse: () => ThemeMode.system,
+    );
+  }
+
+  Future<void> select(ThemeMode mode) async {
+    state = mode;
+    await _prefs.setString(_key, mode.name);
   }
 }

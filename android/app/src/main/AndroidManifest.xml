@@ -81,12 +81,23 @@
                 android:resource="@xml/widget_todo_info"/>
         </receiver>
         <!--
-          小组件上的点击动作（勾选完成）。只接受本 App 构造的显式 PendingIntent，
-          所以不需要 export；导出去反而给了外部应用改数据的机会。
+          小组件上的点击动作（勾选完成 / 打开 App）。只接受本 App 构造的显式
+          PendingIntent，所以不需要 export；导出去反而给了外部应用改数据的机会。
         -->
         <receiver
             android:name=".TodoWidgetActionReceiver"
             android:exported="false"/>
+        <!--
+          小组件列表的数据源。
+
+          RemoteViews 不支持 ScrollView，卡片里想放下不下的条目只能靠 ListView，
+          而 ListView 的行必须由 RemoteViewsService 提供。BIND_REMOTEVIEWS 是系统
+          权限：只有桌面（启动器）能连进来，别的应用连不了。
+        -->
+        <service
+            android:name=".TodoWidgetService"
+            android:exported="false"
+            android:permission="android.permission.BIND_REMOTEVIEWS"/>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

@@ -319,7 +319,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
                 '${payload.focusSessions.length} 条专注记录',
               ),
               const SizedBox(height: 12),
-              const Text('这是上次卸载前自动保存的，要恢复到这台手机上吗？'),
+              const Text('这是之前自动保存的一份备份，要恢复到这台设备上吗？'),
               const SizedBox(height: 8),
               Text(
                 '如果不是你要的数据，点「不用了」即可，原备份文件不会被动。',

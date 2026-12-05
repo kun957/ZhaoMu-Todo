@@ -12,6 +12,10 @@
 ///    * 在桌面上勾掉的**重复任务**，要在回到前台时补生成下一次；
 ///    * 点某条任务打开 App 时，跳到那条任务所在的日期。
 ///
+/// 另外还同步「排序方式」：它全局只有一份（见 `core/task_sort.dart`），
+/// App 里改了推给原生，在桌面上点了排序按钮则由 App 采纳 —— 两边的顺序
+/// 始终一致，不会出现「桌面按紧急、列表按时间」。
+///
 /// 原生勾选是**另一个连接**写的库，drift 感知不到这笔改动。所以处理完回执后
 /// 要调用 [AppDatabase.markTablesUpdated]，否则界面、自动备份、自动同步都
 /// 还以为那一条没动过。
@@ -26,6 +30,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../core/day.dart';
+import '../core/task_sort.dart';
 import '../features/tasks/task_providers.dart';
 import 'database.dart';
 import 'space.dart';
@@ -48,6 +53,27 @@ class HomeWidgetBridge {
   Future<void> setDatabase(String name) async {
     if (name.isEmpty) return;
     await _call<bool>('setDatabase', <String, Object?>{'name': name});
+  }
+
+  /// 告诉原生「列表按哪种方式排」，传的是 [TaskSortMode.name]。
+  ///
+  /// 原生自己按这个值拼 SQL 的 ORDER BY，所以改完要让桌面重画一次。
+  Future<void> setSortMode(String mode) async {
+    if (mode.isEmpty) return;
+    await _call<bool>('setSortMode', <String, Object?>{'mode': mode});
+  }
+
+  /// 在桌面上点了排序按钮之后，取回那边选好的排序方式；没有就返回 null。
+  ///
+  /// 取一次就清空（原生那边同样先取后清），所以调用方拿到值就该用掉它。
+  Future<TaskSortMode?> takeSortMode() async {
+    final raw = await _call<String>('takeSortMode');
+    if (raw == null || raw.isEmpty) return null;
+    for (final mode in TaskSortMode.values) {
+      if (mode.name == raw) return mode;
+    }
+    // 认不出来（以后删掉了一种排序）就当没这回事，别把 App 的排序改成默认值。
+    return null;
   }
 
   /// 让桌面上的所有小组件立即重画一次。
@@ -102,6 +128,8 @@ class HomeWidgetController {
     required Space space,
     required TaskRepository repository,
     required void Function(DateTime day) openDay,
+    TaskSortMode sortMode = TaskSortMode.custom,
+    void Function(TaskSortMode mode)? applySortMode,
     HomeWidgetBridge bridge = const HomeWidgetBridge(),
     this.debounce = const Duration(milliseconds: 600),
     bool? enabled,
@@ -109,6 +137,8 @@ class HomeWidgetController {
         _space = space,
         _repository = repository,
         _openDay = openDay,
+        _sortMode = sortMode,
+        _applySortMode = applySortMode,
         _bridge = bridge,
         _enabled = enabled ?? HomeWidgetBridge.supported;
 
@@ -117,6 +147,9 @@ class HomeWidgetController {
   final TaskRepository _repository;
   final void Function(DateTime day) _openDay;
   final HomeWidgetBridge _bridge;
+
+  /// 桌面上点了排序按钮时，把那边选的排序方式交回 App（写偏好 + 改列表顺序）。
+  final void Function(TaskSortMode mode)? _applySortMode;
 
   /// 是否真的去操作桌面小组件。默认跟平台走；测试里可以显式打开。
   final bool _enabled;
@@ -127,6 +160,12 @@ class HomeWidgetController {
   StreamSubscription<Set<TableUpdate>>? _updates;
   Timer? _timer;
   bool _started = false;
+
+  /// 小组件当前使用的排序方式，和 App 列表是同一份设置。
+  TaskSortMode _sortMode;
+
+  /// 上一次真正推给原生的值。相同的值不用再推 —— 那只会让桌面白重画一次。
+  String? _pushedSortMode;
 
   /// 开始监听。非 Android 平台直接什么都不做。
   void start() {
@@ -141,10 +180,29 @@ class HomeWidgetController {
     );
   }
 
-  /// 把当前库名同步给原生，并立刻重画一次（切空间后桌面要换成新空间的数据）。
+  /// 把当前库名和排序方式同步给原生，并立刻重画一次（切空间后桌面要换数据）。
   Future<void> _syncDatabase() async {
     await _bridge.setDatabase(_space.dbName);
+    await _pushSortMode();
     await _bridge.refresh();
+  }
+
+  /// 排序方式变了（App 里点了排序，或桌面选了另一种）：告诉原生并重排。
+  ///
+  /// 顺序由原生拼 SQL 决定，所以只推值不重画是不够的，必须紧跟一次刷新。
+  Future<void> updateSortMode(TaskSortMode mode) async {
+    _sortMode = mode;
+    if (!await _pushSortMode()) return;
+    await _bridge.refresh();
+  }
+
+  /// 推给原生；返回 true 表示这次真的推了一个新值。
+  Future<bool> _pushSortMode() async {
+    final name = _sortMode.name;
+    if (_pushedSortMode == name) return false;
+    _pushedSortMode = name;
+    await _bridge.setSortMode(name);
+    return true;
   }
 
   /// 数据刚写完，可以稍后再刷新（供跨零点这类非数据库变化调用）。
@@ -161,7 +219,8 @@ class HomeWidgetController {
   /// App 回到前台（以及冷启动）时调用。
   ///
   /// 顺序有讲究：先把桌面勾选的重复任务补生成，再通知 drift 这些表变了，
-  /// 最后才处理「点击的是哪条任务」——否则跳过去看到的是旧的完成状态。
+  /// 再采纳桌面上选的排序方式，最后才处理「点击的是哪条任务」——否则跳过去
+  /// 看到的是旧的完成状态。
   Future<void> onAppResumed() async {
     if (!_started) return;
 
@@ -174,6 +233,14 @@ class HomeWidgetController {
       // 原生是另一个数据库连接，drift 不会自己知道。补一条表变更通知：
       // 首页列表、回收站、自动备份、自动同步都会据此重算。
       _db.markTablesUpdated([_db.tasks]);
+    }
+
+    // 桌面上点过排序按钮的话，把那边选的排序方式也切到 App 里。
+    // 两处顺序必须一致，否则用户会以为桌面和列表看到的是两份数据。
+    final widgetSort = await _bridge.takeSortMode();
+    if (widgetSort != null) {
+      _applySortMode?.call(widgetSort);
+      await updateSortMode(widgetSort);
     }
 
     final taskId = await _bridge.takeLaunchTaskId();
@@ -215,12 +282,22 @@ final homeWidgetProvider = Provider<HomeWidgetController>((ref) {
     db: ref.watch(databaseProvider),
     space: space,
     repository: ref.watch(taskRepositoryProvider),
+    // 排序方式全局一份：启动时连同库名一起推给原生，保证桌面和列表同一套顺序。
+    sortMode: ref.read(taskSortProvider),
+    // 在桌面上换了排序：写回偏好（三个列表页立刻跟着变），
+    // 偏好一变下面的 listen 再把新值推回原生 —— 两边永远同步在同一个值上。
+    applySortMode: (mode) => ref.read(taskSortProvider.notifier).select(mode),
     openDay: (day) {
       ref.read(homeTabProvider.notifier).state = 0;
       ref.read(todayProvider.notifier).state = startOfDay(DateTime.now());
       ref.read(selectedDateProvider.notifier).state = startOfDay(day);
     },
   );
+  // 用 listen 而不是 watch：watch 会让整个 controller 跟着排序一起重建，
+  // 白白断掉数据库监听和防抖计时器。
+  ref.listen<TaskSortMode>(taskSortProvider, (previous, next) {
+    unawaited(controller.updateSortMode(next));
+  });
   controller.start();
   ref.onDispose(controller.dispose);
   return controller;

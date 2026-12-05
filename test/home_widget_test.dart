@@ -6,6 +6,7 @@
 import 'package:drift/drift.dart' show Value;
 import 'package:drift/native.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:todo/core/task_sort.dart';
 import 'package:todo/data/database.dart';
 import 'package:todo/data/home_widget.dart';
 import 'package:todo/data/space.dart';
@@ -19,6 +20,10 @@ class _FakeBridge extends HomeWidgetBridge {
   String? lastDatabase;
   List<String> completedTaskIds = const <String>[];
   String? launchTaskId;
+  String? lastSortMode;
+
+  /// 模拟「在桌面上点了排序按钮」：取一次就清空，和原生一致。
+  String? pendingSortMode;
 
   @override
   Future<void> setDatabase(String name) async {
@@ -28,6 +33,22 @@ class _FakeBridge extends HomeWidgetBridge {
   @override
   Future<void> refresh() async {
     refreshCount++;
+  }
+
+  @override
+  Future<void> setSortMode(String mode) async {
+    lastSortMode = mode;
+  }
+
+  @override
+  Future<TaskSortMode?> takeSortMode() async {
+    final raw = pendingSortMode;
+    pendingSortMode = null;
+    if (raw == null) return null;
+    for (final mode in TaskSortMode.values) {
+      if (mode.name == raw) return mode;
+    }
+    return null;
   }
 
   @override
@@ -132,10 +153,12 @@ void main() {
     late _FakeBridge bridge;
     late HomeWidgetController controller;
     late List<DateTime> openedDays;
+    late List<TaskSortMode> appliedSortModes;
 
     setUp(() {
       bridge = _FakeBridge();
       openedDays = <DateTime>[];
+      appliedSortModes = <TaskSortMode>[];
       controller = HomeWidgetController(
         db: db,
         space: Space.local,
@@ -143,18 +166,60 @@ void main() {
         bridge: bridge,
         debounce: const Duration(milliseconds: 10),
         enabled: true,
+        sortMode: TaskSortMode.custom,
+        applySortMode: appliedSortModes.add,
         openDay: openedDays.add,
       );
     });
 
     tearDown(() => controller.dispose());
 
-    test('启动时把当前库名告诉原生，并先画一次', () async {
+    test('启动时把当前库名和排序方式告诉原生，并先画一次', () async {
       controller.start();
       await Future<void>.delayed(Duration.zero);
 
       expect(bridge.lastDatabase, Space.local.dbName);
       expect(bridge.refreshCount, 1);
+      expect(bridge.lastSortMode, 'custom', reason: '默认和 App 列表一样是自定义');
+    });
+
+    test('App 里改了排序方式：推给原生并让桌面重排一次', () async {
+      controller.start();
+      await Future<void>.delayed(Duration.zero);
+      final before = bridge.refreshCount;
+
+      await controller.updateSortMode(TaskSortMode.priority);
+
+      expect(bridge.lastSortMode, 'priority');
+      expect(bridge.refreshCount, before + 1, reason: '顺序变了就得重画');
+    });
+
+    test('排序方式没变就不推，也不重画（别把列表弹回顶部）', () async {
+      controller.start();
+      await Future<void>.delayed(Duration.zero);
+      final before = bridge.refreshCount;
+
+      await controller.updateSortMode(TaskSortMode.custom);
+
+      expect(bridge.refreshCount, before);
+    });
+
+    test('回前台时采纳桌面上选的排序方式，并交给 App', () async {
+      bridge.pendingSortMode = 'priority';
+
+      controller.start();
+      await controller.onAppResumed();
+
+      expect(appliedSortModes, <TaskSortMode>[TaskSortMode.priority]);
+      expect(bridge.lastSortMode, 'priority', reason: '关键是要回到同一个值上');
+    });
+
+    test('桌面上没点过排序按钮时不动 App 的排序', () async {
+      controller.start();
+      await controller.onAppResumed();
+
+      expect(appliedSortModes, isEmpty);
+      expect(bridge.lastSortMode, 'custom');
     });
 
     test('连续写库只触发一次刷新（防抖合并）', () async {

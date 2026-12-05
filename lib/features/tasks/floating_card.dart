@@ -8,9 +8,11 @@ import 'package:window_manager/legacy.dart' show windowManager;
 
 import '../../core/day.dart';
 import '../../core/desktop_shell.dart';
+import '../../core/task_sort.dart';
 import '../../core/theme.dart';
 import '../../data/database.dart';
 import 'task_providers.dart';
+import 'widgets/task_sort_button.dart' show TaskSortMenuItem;
 
 /// 桌面端「悬浮小窗」里的那张卡片。
 ///
@@ -19,6 +21,9 @@ import 'task_providers.dart';
 /// 点标题回主窗口并跳到那一天。
 ///
 /// 布局刻意做得紧凑：一屏能看 5~6 条，多的可以滚。拖动顶部标题行可以挪窗口。
+///
+/// 排序和 App 列表共用同一个 `taskSortProvider`：在哪个界面改成「紧急」，
+/// 另一个界面下次进来也是「紧急」，不会出现两处顺序打架。
 class FloatingCard extends ConsumerWidget {
   const FloatingCard({super.key});
 
@@ -26,21 +31,23 @@ class FloatingCard extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final today = ref.watch(todayProvider);
+    final mode = ref.watch(taskSortProvider);
     final dayTasks =
         ref.watch(dayTasksProvider(today)).valueOrNull ?? const <Task>[];
     final overdue =
         ref.watch(overdueTasksProvider).valueOrNull ?? const <Task>[];
-    // 逾期在前、今天在后（两条流各自已排好序）；已完成的撤掉，
-    // 小窗只保留「还需要做」的，和 Android 那个小组件保持一致。
-    final tasks = <Task>[...overdue, ...dayTasks]
-        .where((task) => !task.done && !task.deleted)
-        .toList();
+    // 逾期在上、今天在下：这是小窗的结构，不随排序方式变——欠着的先还。
+    // 排序方式在两组**内部**生效，用的是 App 列表同一套规则（sortedTasks）。
+    final tasks = <Task>[
+      ...sortedTasks(overdue.where(_isOpen), mode),
+      ...sortedTasks(dayTasks.where(_isOpen), mode),
+    ];
 
     return Scaffold(
       backgroundColor: theme.colorScheme.surface,
       body: Column(
         children: [
-          _Header(today: today),
+          _Header(today: today, mode: mode),
           Expanded(
             child: tasks.isEmpty
                 ? const _EmptyHint()
@@ -63,11 +70,18 @@ class FloatingCard extends ConsumerWidget {
   }
 }
 
+/// 小窗只留「还需要做」的，已勾选、已删除的不占位置。
+bool _isOpen(Task task) => !task.done && !task.deleted;
+
 /// 顶部标题行：既是「今天 · 12月5日 周五」，也是窗口的拖动把手。
+///
+/// 右边那颗排序胶囊点开能换排序方式。胶囊上只写当前方式的名字（和手机上那个
+/// 小组件一样）：小窗只有 340 宽，塞不下更多字，也不该让标题行变成一排按钮。
 class _Header extends StatelessWidget {
-  const _Header({required this.today});
+  const _Header({required this.today, required this.mode});
 
   final DateTime today;
+  final TaskSortMode mode;
 
   @override
   Widget build(BuildContext context) {
@@ -106,6 +120,7 @@ class _Header extends StatelessWidget {
                 ),
               ),
             ),
+            _SortChip(mode: mode),
             IconButton(
               tooltip: '还原成正常窗口',
               onPressed: () => DesktopShell.instance.setFloating(false),
@@ -116,6 +131,95 @@ class _Header extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+/// 排序胶囊：显示当前排序方式，点开在「时间 / 紧急程度 / 自定义」里选。
+///
+/// 手机上那个小组件是「点一下换下一种」——RemoteViews 里开不出菜单，只能转圈。
+/// 桌面这边有指针也有空间，直接给下拉菜单：三种方式和各自的说明一次看全，
+/// 想换哪一种点哪一种，不用连点两下绕过去。
+class _SortChip extends ConsumerWidget {
+  const _SortChip({required this.mode});
+
+  final TaskSortMode mode;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    // 非「自定义」时染主题色：列表顺序被改过这件事，不点开菜单也看得出来。
+    final accent = mode.manual ? scheme.onSurfaceVariant : scheme.primary;
+
+    return Tooltip(
+      message: '排序：${mode.label}',
+      // 自己搭 Material + InkWell 而不用 PopupMenuButton 的 child：
+      // 后者把水波纹画在卡片的 Material 上，是按方形铺开的，和这颗圆胶囊对不上。
+      child: Material(
+        color: scheme.surfaceContainerHighest.withValues(alpha: 0.7),
+        shape: const StadiumBorder(),
+        clipBehavior: Clip.antiAlias,
+        child: InkWell(
+          customBorder: const StadiumBorder(),
+          onTap: () => _openMenu(context, ref),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(7, 3, 2, 3),
+            child: Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(taskSortModeIcon(mode), size: 13, color: accent),
+                const SizedBox(width: 4),
+                Text(
+                  mode.label,
+                  style: theme.textTheme.labelSmall?.copyWith(
+                    color: accent,
+                    height: 1.1,
+                  ),
+                ),
+                Icon(Icons.arrow_drop_down, size: 16, color: accent),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  /// 在胶囊下方弹出排序菜单。选中哪一种就立刻生效：
+  /// 控制器会把新选择落盘，主窗口的列表（同一个 provider）当场跟着换顺序。
+  Future<void> _openMenu(BuildContext context, WidgetRef ref) async {
+    final anchor = context.findRenderObject() as RenderBox?;
+    final overlay =
+        Overlay.maybeOf(context)?.context.findRenderObject() as RenderBox?;
+    if (anchor == null || overlay == null || !anchor.hasSize) return;
+
+    // 小窗只有 340 宽，菜单贴着胶囊下沿弹，位置按胶囊的实际矩形算。
+    final position = RelativeRect.fromRect(
+      Rect.fromPoints(
+        anchor.localToGlobal(Offset.zero, ancestor: overlay),
+        anchor.localToGlobal(
+          anchor.size.bottomRight(Offset.zero),
+          ancestor: overlay,
+        ),
+      ),
+      Offset.zero & overlay.size,
+    );
+    final controller = ref.read(taskSortProvider.notifier);
+    final selected = await showMenu<TaskSortMode>(
+      context: context,
+      position: position,
+      initialValue: mode,
+      color: Theme.of(context).colorScheme.surface,
+      items: [
+        for (final option in TaskSortMode.values)
+          PopupMenuItem<TaskSortMode>(
+            value: option,
+            height: 62,
+            child: TaskSortMenuItem(mode: option, selected: option == mode),
+          ),
+      ],
+    );
+    if (selected != null) await controller.select(selected);
   }
 }
 

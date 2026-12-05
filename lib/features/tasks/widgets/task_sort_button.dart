@@ -3,19 +3,6 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../../core/task_sort.dart';
 
-/// 排序方式对应的图标：时间和紧急程度用「钟 / 旗」，自定义用上下箭头表示
-/// 「顺序可以调」——不用拖动把手那个点阵，免得和卡片上的拖拽图标撞脸。
-IconData _iconFor(TaskSortMode mode) {
-  switch (mode) {
-    case TaskSortMode.dueDate:
-      return Icons.schedule;
-    case TaskSortMode.priority:
-      return Icons.flag_outlined;
-    case TaskSortMode.custom:
-      return Icons.swap_vert;
-  }
-}
-
 /// 列表右上角的排序入口：点开选「时间 / 紧急程度 / 自定义」。
 ///
 /// 图标跟着当前排序方式变，非自定义时染成主题色——列表顺序被改过这件事，
@@ -42,7 +29,7 @@ class TaskSortButton extends ConsumerWidget {
             value: option,
             // 两行（名称 + 一句话说明），比纯文字更省得猜「时间排序」到底按什么排。
             height: 62,
-            child: _SortOptionTile(
+            child: TaskSortMenuItem(
               mode: option,
               selected: option == mode,
             ),
@@ -52,7 +39,7 @@ class TaskSortButton extends ConsumerWidget {
       child: Padding(
         padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
         child: Icon(
-          _iconFor(mode),
+          taskSortModeIcon(mode),
           size: 20,
           color: mode.manual
               ? theme.colorScheme.onSurfaceVariant
@@ -63,9 +50,16 @@ class TaskSortButton extends ConsumerWidget {
   }
 }
 
-/// 菜单里的一行：名称 + 说明；当前生效的那一行打勾并加重。
-class _SortOptionTile extends StatelessWidget {
-  const _SortOptionTile({required this.mode, required this.selected});
+/// 排序菜单里的一行：名称 + 说明；当前生效的那一行打勾并加重。
+///
+/// 列表页的排序按钮和桌面悬浮小窗的排序胶囊共用同一个菜单项，
+/// 两处的菜单长得一样，说明文字也只写一份。
+class TaskSortMenuItem extends StatelessWidget {
+  const TaskSortMenuItem({
+    super.key,
+    required this.mode,
+    required this.selected,
+  });
 
   final TaskSortMode mode;
   final bool selected;
@@ -85,7 +79,7 @@ class _SortOptionTile extends StatelessWidget {
           Row(
             children: [
               Icon(
-                _iconFor(mode),
+                taskSortModeIcon(mode),
                 size: 18,
                 color: selected ? scheme.primary : scheme.onSurfaceVariant,
               ),

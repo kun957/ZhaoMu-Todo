@@ -91,6 +91,7 @@ void main() {
         syncControllerProvider.overrideWith((ref) {
           final controller = SyncController(
             service: ref.watch(syncServiceProvider),
+            webdav: ref.watch(webDavSyncServiceProvider),
             store: ref.watch(syncStoreProvider),
             db: ref.watch(databaseProvider),
           );

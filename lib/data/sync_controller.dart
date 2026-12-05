@@ -9,6 +9,7 @@ import 'database.dart';
 import 'sync_client.dart';
 import 'sync_service.dart';
 import 'sync_store.dart';
+import 'webdav_sync.dart';
 
 /// 设置页和同步页读的状态。
 class SyncState {
@@ -21,6 +22,7 @@ class SyncState {
     this.error,
     this.message,
     this.subscription,
+    this.mode = SyncMode.server,
   });
 
   /// 地址和同步码都填了。
@@ -44,10 +46,15 @@ class SyncState {
   /// 最近一次成功的提示文案。
   final String? message;
 
+  /// 当前用哪一种同步方式。订阅、账号这些只对官方方式有意义。
+  final SyncMode mode;
+
   /// 专业版状态。null 表示「还没同步过」或「服务端是老部署、不返回这个字段」。
   ///
   /// 内容是最后一次同步时从服务端抄下来的缓存，离线也能显示剩余天数。
   final SyncSubscription? subscription;
+
+  bool get isWebDav => mode == SyncMode.webdav;
 
   SyncState copyWith({
     bool? configured,
@@ -58,6 +65,7 @@ class SyncState {
     String? error,
     String? message,
     SyncSubscription? subscription,
+    SyncMode? mode,
     bool clearError = false,
     bool clearMessage = false,
     bool clearSubscription = false,
@@ -70,6 +78,7 @@ class SyncState {
       lastSyncedAt: lastSyncedAt ?? this.lastSyncedAt,
       error: clearError ? null : (error ?? this.error),
       message: clearMessage ? null : (message ?? this.message),
+      mode: mode ?? this.mode,
       subscription:
           clearSubscription ? null : (subscription ?? this.subscription),
     );
@@ -85,17 +94,41 @@ class SyncState {
 class SyncController extends StateNotifier<SyncState> {
   SyncController({
     required SyncService service,
+    required WebDavSyncService webdav,
     required SyncStore store,
     required AppDatabase db,
     this.debounce = const Duration(seconds: 3),
   })  : _service = service,
+        _webdav = webdav,
         _store = store,
         _db = db,
         super(const SyncState());
 
   final SyncService _service;
+
+  /// 网盘同步引擎。
+  final WebDavSyncService _webdav;
+
   final SyncStore _store;
   final AppDatabase _db;
+
+  /// 当前同步方式对应的后端。
+  SyncBackend _backendFor(SyncConfig config) =>
+      config.isWebDav ? _webdav : _service;
+
+  /// 网盘模式下的自动上传最小间隔。
+  ///
+  /// 官方服务端可以「改一条推一条」：请求很轻，几毫秒就完。网盘不一样，
+  /// 每次推的是**整份快照**（几十 KB 到几百 KB），所以这里攒一下再传，
+  /// 免得连续编辑时把网盘的历史版本刷爆。
+  ///
+  /// 原来定的是 45 秒，实际用下来太保守：用户改完一条会自动上传，
+  /// 但等 45 秒才上去，体验上就等于「没自动同步」。10 秒既能合并连续编辑，
+  /// 又远低于坚果云每 30 分钟 600 次的限制。
+  static const Duration webdavPushInterval = Duration(seconds: 10);
+
+  /// 上一次自动上传（网盘模式算间隔用）。
+  DateTime? _lastPushAt;
 
   /// 改动停下多久后自动推送。太短会在中文输入法连打时反复触发。
   final Duration debounce;
@@ -161,17 +194,20 @@ class SyncController extends StateNotifier<SyncState> {
   /// 重新读配置和待上传条数。
   Future<void> refresh() async {
     final config = await _store.load();
-    final pending = await _service.pendingCount();
+    final pending = await _backendFor(config).pendingCount();
     if (!mounted) return;
     state = state.copyWith(
       configured: config.configured,
       pending: pending,
+      mode: config.mode,
       lastSyncedAt: config.lastSyncedAt,
       accountName: config.accountName,
-      subscription: _cachedSubscription(config),
+      // 网盘同步没有订阅这回事：缓存里可能还留着上一次登录账号时的到期时间，
+      // 不挡住的话，切到网盘后界面上会冒出一句「专业版有效期至 …」。
+      subscription: config.isWebDav ? null : _cachedSubscription(config),
       // 退出登录 / 断开连接后本地缓存已经清空，界面上的剩余天数也要跟着消失，
       // 否则会显示上一个账号的到期日。
-      clearSubscription: config.subscriptionState.isEmpty,
+      clearSubscription: config.isWebDav || config.subscriptionState.isEmpty,
     );
   }
 
@@ -198,12 +234,15 @@ class SyncController extends StateNotifier<SyncState> {
     state = state.copyWith(syncing: true, clearError: true, clearMessage: true);
     _suppress++;
     try {
-      final outcome = await _service.sync();
-      final pending = await _service.pendingCount();
+      final config = await _store.load();
+      final backend = _backendFor(config);
+      final outcome = await backend.sync();
+      final pending = await backend.pendingCount();
       if (!mounted) return;
       state = state.copyWith(
         syncing: false,
         pending: pending,
+        mode: config.mode,
         lastSyncedAt: outcome.completedAt,
         message: _describe(outcome),
       );
@@ -220,8 +259,44 @@ class SyncController extends StateNotifier<SyncState> {
     }
   }
 
-  /// 测试地址和同步码是否可用。
+  /// 切换同步通道（服务器 ⇄ 网盘）。
+  ///
+  /// 顺序是刻意的：**先把当前通道完整同步一遍，再改 mode**。网盘上传的是
+  /// 全量快照，所以只要切之前本地是最新的，服务器上的数据切到网盘后会自动
+  /// 整份带过去；反过来也一样。没有这一步，「刚在服务器上改完就切网盘」
+  /// 会漏掉最后几条，而且用户永远不知道漏了。
+  ///
+  /// 返回 false 有两种情况：切换前那次同步失败（网络/订阅），或者新通道
+  /// 自己同步失败。前者**不改 mode** —— 宁可让用户重试，也不能让本地库
+  /// 里带着没拉全的数据直接换目的地。
+  Future<bool> switchChannel(SyncMode target) async {
+    if (state.syncing) return false;
+    final config = await _store.load();
+    // 目标通道没配置就切过去，界面会停在一个连不上的状态 —— 直接拒绝，
+    // 让调用方先去把地址/账号填好。
+    final ready = switch (target) {
+      SyncMode.server => config.serverConfigured,
+      SyncMode.webdav => config.webdavConfigured,
+    };
+    if (!ready) return false;
+    if (config.mode != target) {
+      if (config.configured) {
+        await syncNow();
+        if (state.error != null) return false;
+      }
+      await _store.saveMode(target);
+      await refresh();
+      if (!mounted) return false;
+    }
+    await syncNow();
+    return state.error == null;
+  }
+
+  /// 测试官方服务端的地址和同步码。
   Future<SyncServerStatus> testConnection() => _service.testConnection();
+
+  /// 测试网盘连接：建目录、数一下网盘上有几台设备。
+  Future<WebDavStatus> testWebDavConnection() => _webdav.testConnection();
 
   /// 用兑换码开通 / 续期专业版。成功后立刻刷新界面，不必等下一次同步。
   Future<void> redeem(String code) async {
@@ -284,13 +359,27 @@ class SyncController extends StateNotifier<SyncState> {
   void _schedule() {
     if (_suppress > 0) return;
     _timer?.cancel();
-    _timer = Timer(debounce, _autoPush);
+    _timer = Timer(_nextPushDelay(), _autoPush);
+  }
+
+  /// 下一次自动上传该等多久。
+  ///
+  /// 官方方式就是固定的 debounce；网盘方式还要再按「距上次上传」推后：
+  /// 用户连续改好几条时，不该每条都整份上传一次快照。
+  Duration _nextPushDelay() {
+    if (state.mode != SyncMode.webdav) return debounce;
+    final last = _lastPushAt;
+    if (last == null) return debounce;
+    final earliest = last.add(webdavPushInterval).difference(DateTime.now());
+    return earliest > debounce ? earliest : debounce;
   }
 
   Future<void> _autoPush() async {
     if (!mounted || _suppress > 0) return;
     if (!state.configured) return;
-    final pending = await _service.pendingCount();
+    final config = await _store.load();
+    final backend = _backendFor(config);
+    final pending = await backend.pendingCount();
     if (pending == 0) {
       if (!mounted) return;
       state = state.copyWith(pending: 0);
@@ -299,10 +388,11 @@ class SyncController extends StateNotifier<SyncState> {
 
     _suppress++;
     try {
-      final outcome = await _service.pushPending();
+      final outcome = await backend.pushPending();
+      _lastPushAt = DateTime.now();
       if (!mounted) return;
       state = state.copyWith(
-        pending: await _service.pendingCount(),
+        pending: await backend.pendingCount(),
         lastSyncedAt: outcome.completedAt,
         message: outcome.pushed > 0 ? '已上传 ${outcome.pushed} 条' : null,
         clearError: true,
@@ -311,7 +401,7 @@ class SyncController extends StateNotifier<SyncState> {
       // 自动同步失败不弹错：网络抖动很常见，下一次改动或手动同步会重试。
       // 但要把待上传数刷新一下，用户在设置页能看到「还有 N 条没上去」。
       if (!mounted) return;
-      state = state.copyWith(pending: await _service.pendingCount());
+      state = state.copyWith(pending: await backend.pendingCount());
     } finally {
       _suppress--;
       _timer?.cancel();
@@ -354,11 +444,25 @@ final syncServiceProvider = Provider<SyncService>((ref) {
   return service;
 });
 
+/// 网盘同步引擎。
+///
+/// 和官方引擎各建各的：两套连接的鉴权方式完全不同，复用一个实例反而要
+/// 在每次调用时判断「现在用的是哪套」。
+final webDavSyncServiceProvider = Provider<WebDavSyncService>((ref) {
+  final service = WebDavSyncService(
+    db: ref.watch(databaseProvider),
+    store: ref.watch(syncStoreProvider),
+  );
+  ref.onDispose(service.dispose);
+  return service;
+});
+
 /// 全局同步状态。第一次被读到时开始监听数据库。
 final syncControllerProvider =
     StateNotifierProvider<SyncController, SyncState>((ref) {
   final controller = SyncController(
     service: ref.watch(syncServiceProvider),
+    webdav: ref.watch(webDavSyncServiceProvider),
     store: ref.watch(syncStoreProvider),
     db: ref.watch(databaseProvider),
   );

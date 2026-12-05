@@ -22,4 +22,8 @@
     <color name="widget_ring_high">#FFD9534F</color>
     <color name="widget_ring_mid">#FFE0A03A</color>
     <color name="widget_ring_low">#FF8A9A94</color>
+    <!-- 列表行的按压波纹（品牌绿的低透明度） -->
+    <color name="widget_row_ripple">#1A2E8B75</color>
+    <!-- 排序胶囊的底色：品牌绿再淡一点，看起来像可点的按钮又不抢行内容 -->
+    <color name="widget_chip_bg">#142E8B75</color>
 </resources>

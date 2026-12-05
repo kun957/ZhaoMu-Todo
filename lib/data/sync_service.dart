@@ -2,8 +2,8 @@ import 'package:drift/drift.dart';
 
 import '../core/hlc.dart';
 import 'database.dart';
+import 'sync_applier.dart';
 import 'sync_client.dart';
-import 'sync_codec.dart';
 import 'sync_store.dart';
 
 /// 一次同步的结果，界面拿它拼提示。
@@ -29,6 +29,24 @@ class SyncOutcome {
   bool get changedAnything => pulled > 0 || pushed > 0;
 }
 
+/// 两种同步方式的公共接口。
+///
+/// 官方同步走 [SyncService]，网盘同步走 `WebDavSyncService`。调度器只依赖
+/// 这个接口，不用到处写 `if (mode == webdav)`；新增第三种同步方式时，
+/// 只要再实现一遍这三个方法。
+abstract class SyncBackend {
+  /// 完整同步：先拉后推。
+  Future<SyncOutcome> sync();
+
+  /// 只把本地改动推上去。
+  Future<SyncOutcome> pushPending();
+
+  /// 待上传的行数。
+  Future<int> pendingCount();
+
+  void dispose();
+}
+
 /// 云同步引擎。
 ///
 /// 它不是「把本地库上传到云端」，而是**两个副本互相对账**：
@@ -42,17 +60,23 @@ class SyncOutcome {
 ///    所以不会出现「rev 已经写回、队列却清空」的半截状态。
 /// 3. **应用云端数据必须同时清队列**。否则刚拉下来的行又被当成脏行推回去，
 ///    两台设备会来回弹皮球。
-class SyncService {
+///
+/// 落库那一层（第 2、3 条）现在在 [SyncApplier] 里，和网盘同步共用。
+class SyncService implements SyncBackend {
   SyncService({
     required AppDatabase db,
     required SyncStore store,
     SyncClient Function(SyncConfig config)? clientFactory,
   })  : _db = db,
         _store = store,
-        _clientFactory = clientFactory;
+        _clientFactory = clientFactory,
+        _applier = SyncApplier(db: db);
 
   final AppDatabase _db;
   final SyncStore _store;
+
+  /// 真正落库的那一层（合并、出队、写版本戳）。网盘同步共用同一份实现。
+  final SyncApplier _applier;
 
   /// 测试用：替换 HTTP 客户端的构造方式。为空时走真实的 [SyncClient]。
   final SyncClient Function(SyncConfig config)? _clientFactory;
@@ -72,6 +96,7 @@ class SyncService {
   static const int _maxPushRounds = 200;
 
   /// 待上传的行数（设置页的「N 条待同步」）。
+  @override
   Future<int> pendingCount() async {
     final count = _db.syncQueue.rowId.count();
     final query = _db.selectOnly(_db.syncQueue)..addColumns([count]);
@@ -82,7 +107,7 @@ class SyncService {
   /// 测试连接：验证地址和同步码，顺便拿云端规模。
   Future<SyncServerStatus> testConnection() async {
     final config = await _store.load();
-    if (!config.configured) {
+    if (!config.serverConfigured) {
       throw const SyncApiException('还没有填写服务地址和同步码');
     }
     return _clientFor(config).status();
@@ -91,7 +116,7 @@ class SyncService {
   /// 生成一个一次性配对码，给另一台设备扫。
   Future<PairTicket> createPairTicket() async {
     final config = await _store.load();
-    if (!config.configured) {
+    if (!config.serverConfigured) {
       throw const SyncApiException('还没有连接云同步');
     }
     return _clientFor(config).createPairTicket();
@@ -101,9 +126,10 @@ class SyncService {
   ///
   /// 先拉后推是刻意的：多数冲突其实是「另一台设备已经改过、本机还没看到」，
   /// 先拉到本地就能少一批无谓的覆盖。
+  @override
   Future<SyncOutcome> sync() async {
     final config = await _store.load();
-    if (!config.configured) {
+    if (!config.serverConfigured) {
       throw const SyncApiException('还没有填写服务地址和同步码');
     }
 
@@ -140,7 +166,7 @@ class SyncService {
     for (var page = 0; page < _maxPullPages; page++) {
       final outcome = await client.pull(since: lastSeq, limit: 200);
       if (outcome.changes.isEmpty) break;
-      pulled += await _applyRemote(outcome.changes);
+      pulled += await _applier.applyRemote(outcome.changes);
       lastSeq = outcome.nextSeq;
       if (!outcome.hasMore) break;
     }
@@ -166,9 +192,10 @@ class SyncService {
   ///
   /// 「用户刚改完一条任务」这种场景用它：本地才是最新的，先拉一遍纯属浪费
   /// 一个来回。真正需要合并的动作（启动、回前台、手动）才走完整 [sync]。
+  @override
   Future<SyncOutcome> pushPending() async {
     final config = await _store.load();
-    if (!config.configured) {
+    if (!config.serverConfigured) {
       throw const SyncApiException('还没有填写服务地址和同步码');
     }
     Hlc.instance.configure(
@@ -199,7 +226,7 @@ class SyncService {
     var pushed = 0;
     var conflicts = 0;
     for (var round = 0; round < _maxPushRounds; round++) {
-      final pending = await _collectLocalChanges(config, limit: _batchSize);
+      final pending = await _collectLocalChanges(limit: _batchSize);
       if (pending.changes.isEmpty) break;
 
       final outcome = await client.push(
@@ -209,12 +236,12 @@ class SyncService {
       );
 
       // 只有服务端确认接受的行，才写回版本戳并出队。
-      await _commitAccepted(pending.changes, outcome.accepted);
+      await _applier.commitAccepted(pending.changes, outcome.accepted);
       pushed += outcome.accepted.length;
 
       // 服务端已有更新版本：接受它，覆盖本地并出队。
       for (final conflict in outcome.conflicts) {
-        await _applyConflict(conflict);
+        await _applier.applyConflict(conflict);
         conflicts++;
       }
 
@@ -227,10 +254,11 @@ class SyncService {
   }
 
   /// 收集脏行并就地生成版本戳（只读，不落库）。
-  Future<_PendingBatch> _collectLocalChanges(
-    SyncConfig config, {
-    required int limit,
-  }) async {
+  ///
+  /// 「行 → 载荷」的转换在 [SyncApplier.buildRow] 里，和网盘同步共用一份：
+  /// 一条待办在两种同步方式下必须是同一个 JSON，否则从服务器换到网盘时，
+  /// 对端会把它当成另一条数据。
+  Future<_PendingBatch> _collectLocalChanges({required int limit}) async {
     final queued = await (_db.select(_db.syncQueue)
           ..orderBy([(q) => OrderingTerm(expression: q.queuedAt)])
           ..limit(limit))
@@ -240,257 +268,15 @@ class SyncService {
     final changes = <LocalChange>[];
     for (final item in queued) {
       final rev = Hlc.instance.next();
-      if (item.kind == 'task') {
-        final row = await (_db.select(_db.tasks)
-              ..where((t) => t.id.equals(item.rowId)))
-            .getSingleOrNull();
-        if (row == null) {
-          // 已经被彻底删除：推一个只带 id 的墓碑，让对端也删掉。
-          changes.add(
-            LocalChange(
-              kind: 'task',
-              id: item.rowId,
-              rev: rev,
-              deleted: true,
-              payload: <String, dynamic>{
-                'id': item.rowId,
-                'deleted': true,
-                'rev': rev,
-              },
-            ),
-          );
-        } else {
-          changes.add(
-            LocalChange(
-              kind: 'task',
-              id: row.id,
-              rev: rev,
-              deleted: row.deleted,
-              payload: SyncCodec.taskToJson(row, rev: rev),
-            ),
-          );
-        }
-      } else if (item.kind == 'focus') {
-        final row = await (_db.select(_db.focusSessions)
-              ..where((f) => f.id.equals(item.rowId)))
-            .getSingleOrNull();
-        if (row == null) {
-          changes.add(
-            LocalChange(
-              kind: 'focus',
-              id: item.rowId,
-              rev: rev,
-              deleted: true,
-              payload: <String, dynamic>{
-                'id': item.rowId,
-                'deleted': true,
-                'rev': rev,
-              },
-            ),
-          );
-        } else {
-          changes.add(
-            LocalChange(
-              kind: 'focus',
-              id: row.id,
-              rev: rev,
-              deleted: row.deleted,
-              payload: SyncCodec.sessionToJson(row, rev: rev),
-            ),
-          );
-        }
-      }
+      final change = await _applier.buildRow(
+        kind: item.kind,
+        id: item.rowId,
+        rev: rev,
+      );
       // 未知 kind 直接跳过：可能是旧版本留下的脏数据，不该阻断整次同步。
+      if (change != null) changes.add(change);
     }
     return _PendingBatch(changes);
-  }
-
-  /// 服务端已接受：写回版本戳并出队。
-  ///
-  /// 写回 rev 会再次触发 UPDATE 触发器把自己塞进队列，所以「写 rev」和
-  /// 「删队列」必须在同一个事务里，顺序也不能反。
-  Future<void> _commitAccepted(
-    List<LocalChange> changes,
-    List<String> accepted,
-  ) async {
-    if (accepted.isEmpty) return;
-    final acceptedSet = accepted.toSet();
-    await _db.transaction(() async {
-      for (final change in changes) {
-        if (!acceptedSet.contains(change.id)) continue;
-        await _putRev(change.kind, change.id, change.rev);
-        await _dequeue(change.kind, change.id);
-      }
-    });
-  }
-
-  /// 把云端数据写进本地。
-  ///
-  /// 返回真正应用的行数。规则是逐行 LWW：
-  /// * 本地没有 → 插入；
-  /// * 本地更旧（或从没同步过）→ 覆盖；
-  /// * 本地同版本或更新 → **跳过**，留着让 push 把它推上去。
-  ///
-  /// 「同版本也跳过」是刻意的，也是这段代码最容易被改坏的一处：
-  /// 本地一次性改动（软删除、勾选完成、改标题）只写业务表，**不动
-  /// `sync_revisions.rev`** —— rev 只在推送成功那一刻才生成并写回。所以
-  /// 「删了一条待办、还没推上去」时，本地 rev 仍是上一次推送的那一枚，
-  /// 和云端一模一样。若把相等当成「云端不旧」而覆盖，就会用删除前的
-  /// 旧内容把删除抹掉，用户看到的就是「删掉的待办，一下拉同步又回来了」。
-  ///
-  /// 墓碑特殊处理：本地压根没有这一行、云端又只带了 id 时，不建一条
-  /// 「(无标题)」的空壳任务 —— 那会凭空冒出一条删掉的待办。
-  /// 反过来，本地已彻底删除（物理删除，墓碑还在队列里等推送）时，云端
-  /// 历史变更里依然留着它的旧版本，也不能插回来，否则已删的任务会复活。
-  Future<int> _applyRemote(List<RemoteChange> changes) async {
-    var applied = 0;
-    final pending = await _pendingKeys();
-    await _db.transaction(() async {
-      for (final change in changes) {
-        Hlc.instance.observe(change.rev);
-        if (change.kind == 'task') {
-          final local = await (_db.select(_db.tasks)
-                ..where((t) => t.id.equals(change.id)))
-              .getSingleOrNull();
-          if (local != null) {
-            final localRev = await _revOf('task', change.id);
-            // 空串表示这一行从没推过，云端的版本优先。
-            if (localRev.isNotEmpty &&
-                Hlc.compare(localRev, change.rev) >= 0) {
-              continue;
-            }
-          } else if (pending.contains('task:${change.id}')) {
-            // 本地已物理删除，墓碑还在队列里等推送，别让它复活。
-            continue;
-          }
-
-          if (change.deleted) {
-            if (local == null) {
-              await _dequeue('task', change.id);
-              continue;
-            }
-            // 写之前先清队列：本地这一行如果还没推上去，sync_queue 里
-            // 就有一条 (kind, id)。SQLite 在 UPSERT 的 DO UPDATE 分支里
-            // 执行 AFTER UPDATE 触发器时，触发器内的 INSERT OR IGNORE
-            // 撞上主键并不会被忽略，而是直接抛 1555（sync_queue.kind,
-            // sync_queue.row_id）。写之前删掉，触发器入队就不会冲突；
-            // 写完再删一次，清掉这次写入刚产生的那条。
-            await _dequeue('task', change.id);
-            await (_db.update(_db.tasks)
-                  ..where((t) => t.id.equals(change.id)))
-                .write(
-              TasksCompanion(
-                deleted: const Value(true),
-                deletedAt: Value(local.deletedAt ?? DateTime.now()),
-                updatedAt: Value(DateTime.now()),
-              ),
-            );
-            await _putRev('task', change.id, change.rev);
-            await _dequeue('task', change.id);
-            applied++;
-            continue;
-          }
-
-          final row = SyncCodec.taskFromJson(change.payload);
-          // 同上：先清队列再 UPSERT，避免触发器里的 INSERT OR IGNORE
-          // 在 ON CONFLICT DO UPDATE 分支中撞上主键。
-          await _dequeue('task', change.id);
-          await _db
-              .into(_db.tasks)
-              .insertOnConflictUpdate(row.copyWith(id: change.id));
-          await _putRev('task', change.id, change.rev);
-          await _dequeue('task', change.id);
-          applied++;
-        } else if (change.kind == 'focus') {
-          final local = await (_db.select(_db.focusSessions)
-                ..where((f) => f.id.equals(change.id)))
-              .getSingleOrNull();
-          if (local != null) {
-            final localRev = await _revOf('focus', change.id);
-            // 同任务分支：同版本也要跳过，否则本地刚删掉的那条专注记录
-            // 会被云端的旧版本写回来。
-            if (localRev.isNotEmpty &&
-                Hlc.compare(localRev, change.rev) >= 0) {
-              continue;
-            }
-          } else if (pending.contains('focus:${change.id}')) {
-            continue;
-          }
-
-          if (change.deleted) {
-            if (local == null) {
-              await _dequeue('focus', change.id);
-              continue;
-            }
-            // 先清队列再写，理由与任务分支相同：UPSERT 的 DO UPDATE
-            // 分支里，触发器内的 INSERT OR IGNORE 撞主键会抛 1555。
-            await _dequeue('focus', change.id);
-            await (_db.update(_db.focusSessions)
-                  ..where((f) => f.id.equals(change.id)))
-                .write(
-              const FocusSessionsCompanion(deleted: Value(true)),
-            );
-            await _putRev('focus', change.id, change.rev);
-            await _dequeue('focus', change.id);
-            applied++;
-            continue;
-          }
-
-          final row = SyncCodec.sessionFromJson(change.payload);
-          await _dequeue('focus', change.id);
-          await _db
-              .into(_db.focusSessions)
-              .insertOnConflictUpdate(row.copyWith(id: change.id));
-          await _putRev('focus', change.id, change.rev);
-          await _dequeue('focus', change.id);
-          applied++;
-        }
-      }
-    });
-    return applied;
-  }
-
-  /// 服务端回了冲突：按同一套规则合并云端那份。
-  ///
-  /// 云端 rev 更新就覆盖本地；同版本则跳过（本地那份还没推上去，
-  /// 下一轮 push 会带着新 rev 再试一次）。
-  Future<void> _applyConflict(RemoteChange conflict) async {
-    await _applyRemote(<RemoteChange>[conflict]);
-  }
-
-  /// 本地还有待推送改动的行，键是 `kind:rowId`。
-  ///
-  /// 用来区分「云端在更新本地已有行」和「本地已经删了、只是墓碑还没推上去」：
-  /// 后者若照云端插回来，用户彻底删掉的任务会凭空复活。
-  Future<Set<String>> _pendingKeys() async {
-    final rows = await _db.select(_db.syncQueue).get();
-    return <String>{for (final row in rows) '${row.kind}:${row.rowId}'};
-  }
-
-  Future<void> _dequeue(String kind, String id) async {
-    await (_db.delete(_db.syncQueue)
-          ..where((q) => q.kind.equals(kind) & q.rowId.equals(id)))
-        .go();
-  }
-
-  /// 读某一行的版本戳；从没同步过就是空串。
-  Future<String> _revOf(String kind, String id) async {
-    final row = await (_db.select(_db.syncRevisions)
-          ..where((r) => r.kind.equals(kind) & r.rowId.equals(id)))
-        .getSingleOrNull();
-    return row?.rev ?? '';
-  }
-
-  /// 写入某一行的版本戳。
-  Future<void> _putRev(String kind, String id, String rev) async {
-    await _db.into(_db.syncRevisions).insertOnConflictUpdate(
-          SyncRevisionsCompanion.insert(
-            kind: kind,
-            rowId: id,
-            rev: rev,
-            updatedAt: DateTime.now(),
-          ),
-        );
   }
 
   SyncClient _clientFor(SyncConfig config) {
@@ -513,7 +299,7 @@ class SyncService {
   /// 下次离线开机也不会退回旧值。
   Future<SyncSubscription> redeem(String code) async {
     final config = await _store.load();
-    if (!config.configured) {
+    if (!config.serverConfigured) {
       throw const SyncApiException('还没有填写服务地址和同步码');
     }
     final subscription = await _clientFor(config).redeem(code);
@@ -530,7 +316,7 @@ class SyncService {
   /// 而且这里只需要一个几十字节的订阅字段。拉不到就沿用缓存。
   Future<SyncSubscription?> refreshSubscription() async {
     final config = await _store.load();
-    if (!config.configured) return null;
+    if (!config.serverConfigured) return null;
     final subscription = (await _clientFor(config).status()).subscription;
     if (subscription != null) {
       await _store.saveSubscription(
@@ -574,13 +360,14 @@ class SyncService {
   /// 拿一个已经读好配置的客户端；没配置就直接报人话。
   Future<SyncClient> _clientForConfig() async {
     final config = await _store.load();
-    if (!config.configured) {
+    if (!config.serverConfigured) {
       throw const SyncApiException('还没有填写服务地址和同步码');
     }
     return _clientFor(config);
   }
 
   /// 应用退出时关掉连接池。
+  @override
   void dispose() {
     _client?.close();
     _client = null;

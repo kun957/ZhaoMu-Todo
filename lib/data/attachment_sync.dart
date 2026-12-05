@@ -7,10 +7,13 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../features/tasks/task_providers.dart';
 import 'attachment_blob_client.dart';
+import 'attachment_transport.dart';
 import 'database.dart';
 import 'note_attachments.dart';
+import 'sync_client.dart' show SyncApiException;
 import 'sync_controller.dart';
 import 'sync_store.dart';
+import 'webdav_client.dart';
 
 /// 队列概况，设置页拿它拼「N 张待上传 · M 张失败」。
 class UploadStats {
@@ -54,18 +57,23 @@ class AttachmentSync {
     required AppDatabase db,
     required SyncStore store,
     AttachmentBlobClient Function(String baseUrl, String token)? clientFactory,
+    WebDavClient Function(WebDavEndpoint endpoint)? webdavClientFactory,
     Future<Directory> Function()? attachmentsDir,
   })  : _db = db,
         _store = store,
         _clientFactory = clientFactory,
+        _webdavClientFactory = webdavClientFactory,
         _attachmentsDir = attachmentsDir ?? NoteAttachments.root;
 
   final AppDatabase _db;
   final SyncStore _store;
 
-  /// 测试用：替换 HTTP 客户端的构造方式。
+  /// 测试用：替换官方图片通道的 HTTP 客户端的构造方式。
   final AttachmentBlobClient Function(String baseUrl, String token)?
       _clientFactory;
+
+  /// 测试用：替换网盘通道的客户端构造方式。
+  final WebDavClient Function(WebDavEndpoint endpoint)? _webdavClientFactory;
 
   /// 图片目录的获取方式。测试里换成临时目录。
   final Future<Directory> Function() _attachmentsDir;
@@ -79,8 +87,8 @@ class AttachmentSync {
   /// 下载并发数。移动网络 + 低端机上，2 个刚好。
   static const int _downloadWorkers = 2;
 
-  AttachmentBlobClient? _client;
-  String _clientKey = '';
+  AttachmentTransport? _transport;
+  String _transportKey = '';
 
   BlobSupport _support = BlobSupport.unknown;
   String _supportKey = '';
@@ -122,7 +130,7 @@ class AttachmentSync {
     final support = await probe(config);
     if (support != BlobSupport.supported) return stats();
 
-    final client = _clientFor(config);
+    final transport = _transportFor(config);
     final now = DateTime.now();
     final query = _db.select(_db.attachmentUploads)
       ..orderBy([(t) => OrderingTerm(expression: t.queuedAt)])
@@ -149,7 +157,7 @@ class AttachmentSync {
           await _recordFailure(row, '图片超过 ${maxBytes ~/ 1024 ~/ 1024}MB');
           continue;
         }
-        await client.upload(row.id, bytes);
+        await transport.upload(row.id, bytes);
         await _dequeue(row.id);
         uploaded++;
       } on BlobException catch (error) {
@@ -223,7 +231,7 @@ class AttachmentSync {
       final config = await _store.load();
       if (!config.configured) return;
       if (await probe(config) != BlobSupport.supported) return;
-      await _clientFor(config).scheduleDelete(ids);
+      await _transportFor(config).scheduleDelete(ids);
     } catch (_) {
       // 云端清理是尽力而为：失败不该阻断「彻底删除」这个动作本身，
       // 云端最多多留一段时间的孤儿对象。
@@ -250,7 +258,7 @@ class AttachmentSync {
     if (await probe(config) != BlobSupport.supported) return false;
 
     try {
-      final bytes = await _clientFor(config).download(id);
+      final bytes = await _transportFor(config).download(id);
       if (bytes == null || bytes.isEmpty) {
         _missing.add(id);
         return false;
@@ -340,15 +348,16 @@ class AttachmentSync {
     );
   }
 
-  /// 探测服务端是否支持图片通道，结果按连接缓存。
+  /// 探测后端是否支持图片通道，结果按连接缓存。
   ///
-  /// 老版本 Worker 没有 `/blob` 路由，这里会得到 unsupported，界面据此
+  /// 官方通道：老版本 Worker 没有 `/blob` 路由，会得到 unsupported，界面据此
   /// 把图片功能整块藏起来 —— 不报错、不重试。
+  /// 网盘通道：只要目录建得出来就算支持。
   Future<BlobSupport> probe(SyncConfig config) async {
-    final key = '${config.baseUrl}|${config.token}';
+    final key = _transportKeyFor(config);
     if (_support != BlobSupport.unknown && _supportKey == key) return _support;
     try {
-      _support = await _clientFor(config).probe();
+      _support = await _transportFor(config).probe();
     } catch (error) {
       // 探测失败（网络/超时）不当成「不支持」，下次再试。
       _support = BlobSupport.unknown;
@@ -371,25 +380,51 @@ class AttachmentSync {
     return drain(force: true);
   }
 
-  AttachmentBlobClient _clientFor(SyncConfig config) {
-    final key = '${config.baseUrl}|${config.token}';
-    if (_client == null || _clientKey != key) {
-      _client?.close();
-      _client =
-          _clientFactory?.call(config.baseUrl, config.token) ??
-              AttachmentBlobClient(
-                baseUrl: config.baseUrl,
-                token: config.token,
-              );
-      _clientKey = key;
+  /// 按当前同步方式拿一个图片后端。
+  ///
+  /// 两种方式各自持有一个连接池，切回来的时候要重建 —— 官方通道的 token 和
+  /// 网盘的账号密码完全不同，不能复用。
+  AttachmentTransport _transportFor(SyncConfig config) {
+    final key = _transportKeyFor(config);
+    if (_transport == null || _transportKey != key) {
+      _transport?.close();
+      if (config.isWebDav) {
+        final endpoint = config.webdavEndpoint;
+        if (endpoint == null) {
+          throw const SyncApiException('还没有填写网盘地址、账号和密码');
+        }
+        final client = _webdavClientFactory?.call(endpoint) ??
+            WebDavClient(endpoint: endpoint);
+        final dir = endpoint.syncDir.isEmpty
+            ? 'attachments'
+            : '${endpoint.syncDir}/attachments';
+        _transport = WebDavAttachmentTransport(client: client, dir: dir);
+      } else {
+        final client = _clientFactory?.call(config.baseUrl, config.token) ??
+            AttachmentBlobClient(
+              baseUrl: config.baseUrl,
+              token: config.token,
+            );
+        _transport = BlobAttachmentTransport(client);
+      }
+      _transportKey = key;
     }
-    return _client!;
+    return _transport!;
+  }
+
+  /// 后端标识：连接参数一变就重建 transport。
+  static String _transportKeyFor(SyncConfig config) {
+    if (config.isWebDav) {
+      return 'dav|${config.webdavUrl}|${config.webdavUser}|'
+          '${config.webdavPassword}|${config.webdavDir}|${config.webdavInsecure}';
+    }
+    return 'blob|${config.baseUrl}|${config.token}';
   }
 
   void dispose() {
-    _client?.close();
-    _client = null;
-    _clientKey = '';
+    _transport?.close();
+    _transport = null;
+    _transportKey = '';
     _support = BlobSupport.unknown;
     _supportKey = '';
   }

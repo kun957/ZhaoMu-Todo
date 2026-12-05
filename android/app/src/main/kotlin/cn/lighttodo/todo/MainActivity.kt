@@ -107,9 +107,9 @@ class MainActivity : FlutterActivity() {
         // 桌面小组件。
         //
         // 数据本身不从这里过：小组件在 App 没启动时也要能画，所以它直接读
-        // 本地 SQLite（见 TodoWidgetData）。这个通道只做四件事：
-        // 告诉它「当前空间用哪个库」、触发刷新、请求把小组件钉到桌面、
-        // 以及把用户在桌面上点的那条任务带进 App。
+        // 本地 SQLite（见 TodoWidgetData）。这个通道只做这几件事：
+        // 告诉它「当前空间用哪个库」「列表按哪种方式排」、触发刷新、请求把
+        // 小组件钉到桌面，以及把用户在桌面上点的任务 / 选的排序带进 App。
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, WIDGET_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -135,6 +135,22 @@ class MainActivity : FlutterActivity() {
                     // 并让 drift 知道这些行变了。
                     "takeCompletedTaskIds" ->
                         result.success(TodoWidgetData.takeCompletedTaskIds(this))
+
+                    // 排序方式全局一份：App 里改了推过来，桌面按这个顺序排。
+                    // 变了才重画，没变就当无事发生（Dart 侧每次启动都会推一次）。
+                    "setSortMode" -> {
+                        val changed = TodoWidgetData.setSortMode(
+                            this,
+                            call.argument<String>("mode").orEmpty(),
+                        )
+                        if (changed) TodoWidgetProvider.refreshAll(this)
+                        result.success(changed)
+                    }
+
+                    // 在桌面上点了排序按钮：把选好的那种带回去，App 回到前台时
+                    // 在自己的列表上也切过去。取一次就清掉。
+                    "takeSortMode" ->
+                        result.success(TodoWidgetData.takePendingSortMode(this))
 
                     // 冷启动时 intent 里带的任务 id。取一次就清掉。
                     "takeLaunchTaskId" -> {

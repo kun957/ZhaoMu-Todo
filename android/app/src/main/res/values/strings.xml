@@ -2,12 +2,31 @@
 <resources>
     <!-- 桌面小组件在「小组件选择器」里显示的名字 -->
     <string name="widget_label">今日待办</string>
-    <string name="widget_description">在桌面直接查看今天和逾期的待办，点左侧圆圈即可完成</string>
+    <string name="widget_description">在桌面直接查看今天和逾期的待办：列表可以上下滑动，点左侧圆圈即可完成，点标题旁的排序按钮能换成按紧急程度或自定义排序</string>
 
     <!-- 小组件上的几处文案 -->
     <string name="widget_today">今天</string>
     <string name="widget_overdue_label">逾期</string>
     <string name="widget_empty">今天没有待办</string>
     <string name="widget_read_failed">暂时读不到待办，点一下打开应用</string>
-    <string name="widget_more">还有 %1$d 条</string>
+    <!-- 标题右侧：日期 + 一共多少条（列表能滑动以后，用总数告诉用户「不止看到的这些」） -->
+    <string name="widget_date_with_count">%1$s · 共 %2$d 条</string>
+    <string name="widget_complete_action">完成</string>
+
+    <!--
+      标题行里的排序胶囊：显示当前用的是哪种排序，点一下换下一种（时间 → 紧急 → 自定义）。
+      名字必须短——这一行还要放「今天」和「日期 · 共 N 条」。
+    -->
+    <string name="widget_sort_time">时间</string>
+    <string name="widget_sort_priority">紧急</string>
+    <string name="widget_sort_custom">自定义</string>
+    <string name="widget_sort_action">切换排序方式</string>
+    <!-- 点完弹出的一句话，%1$s 是上面那三个短名字之一 -->
+    <string name="widget_sort_changed">已按%1$s排序</string>
+
+    <!-- 小组件选择器里的预览（见 layout/widget_todo_preview.xml） -->
+    <string name="widget_preview_date">11月16日 周日</string>
+    <string name="widget_preview_row_one">今天要做的事都列在这里</string>
+    <string name="widget_preview_row_two">逾期的事项会标红</string>
+    <string name="widget_preview_row_three">点圆圈就能直接完成</string>
 </resources>

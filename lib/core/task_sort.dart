@@ -9,6 +9,7 @@
 library;
 
 import 'package:flutter_riverpod/flutter_riverpod.dart';
+import 'package:material_ui/material_ui.dart' show IconData, Icons;
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../data/database.dart';
@@ -44,6 +45,22 @@ enum TaskSortMode {
         (mode) => mode.name == raw,
         orElse: () => TaskSortMode.custom,
       );
+}
+
+/// 排序方式对应的图标：时间用「钟」、紧急程度用「旗」，自定义用上下箭头
+/// 表示「顺序可以自己调」。
+///
+/// 列表页右上角的排序按钮和桌面悬浮小窗的排序胶囊共用这一个映射，
+/// 同一个排序方式在哪儿都是同一个图标，不用两处各维护一份。
+IconData taskSortModeIcon(TaskSortMode mode) {
+  switch (mode) {
+    case TaskSortMode.dueDate:
+      return Icons.schedule;
+    case TaskSortMode.priority:
+      return Icons.flag_outlined;
+    case TaskSortMode.custom:
+      return Icons.swap_vert;
+  }
 }
 
 /// 当前排序方式，读写本地偏好。

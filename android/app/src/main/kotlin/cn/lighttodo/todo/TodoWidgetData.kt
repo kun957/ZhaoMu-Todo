@@ -31,6 +31,10 @@ object TodoWidgetData {
     private const val KEY_DB_NAME = "db_name"
     private const val KEY_PENDING_COMPLETED = "pending_completed"
 
+    /** 当前排序方式（[SortMode.key]）和「桌面上刚选好、等 App 来取」的那一个。 */
+    private const val KEY_SORT_MODE = "sort_mode"
+    private const val KEY_PENDING_SORT_MODE = "pending_sort_mode"
+
     /**
      * 还没被 Dart 侧告知当前空间时用的库名。
      *
@@ -40,6 +44,35 @@ object TodoWidgetData {
 
     /** SQLite 忙等上限：App 正在写库时稍等一下，别直接失败。 */
     private const val BUSY_TIMEOUT_MS = 2500
+
+    /**
+     * 小组件的排序方式。
+     *
+     * [key] 就是 Dart 侧 `TaskSortMode` 的枚举名，两边各存一份、按名字对齐：
+     * 名字对不上（老版本、手改坏了）就退回「时间」，不会让卡片空掉。
+     */
+    enum class SortMode(val key: String) {
+        /** 先到期的在前；同一天先建的在前。默认值，和升级前的顺序一致。 */
+        DUE_DATE("dueDate"),
+
+        /** 高优先级在前，同一优先级组内按时间 / 组内拖出来的顺序。 */
+        PRIORITY("priority"),
+
+        /** 长按拖拽出来的顺序。 */
+        CUSTOM("custom");
+
+        /** 点一下排序按钮切到的下一种，转一圈回到开头。 */
+        fun next(): SortMode = values()[(ordinal + 1) % values().size]
+
+        companion object {
+            val DEFAULT: SortMode = DUE_DATE
+
+            fun parseOrNull(raw: String?): SortMode? =
+                values().firstOrNull { it.key == raw }
+
+            fun parse(raw: String?): SortMode = parseOrNull(raw) ?: DEFAULT
+        }
+    }
 
     /** 一次读进内存的一条待办。 */
     class WidgetTask(
@@ -114,19 +147,19 @@ object TodoWidgetData {
     // ------------------------------------------------------------ 读
 
     /**
-     * 读「今天 + 逾期」的未完成待办。
+     * 读「今天 + 逾期」的未完成待办，按 [mode] 排好序。
      *
      * 返回 null 表示**读失败**（库被锁、文件损坏等），调用方要保留上一次的画面，
      * 而不是显示成「今天没有待办」——那会让用户以为数据没了。
      */
-    fun loadToday(context: Context, limit: Int): Snapshot? {
+    fun loadToday(context: Context, limit: Int, mode: SortMode): Snapshot? {
         val file = databaseFile(context) ?: return Snapshot(emptyList(), 0)
         val db = openOrNull(file, writable = false) ?: return null
         return try {
             // 只算到「今天结束」：明天及以后的事不该占小组件的位置。
             val beforeSeconds = startOfDay(1) / 1000
             val total = countOpen(db, beforeSeconds)
-            val tasks = if (total == 0) emptyList() else queryOpen(db, beforeSeconds, limit)
+            val tasks = if (total == 0) emptyList() else queryOpen(db, beforeSeconds, limit, mode)
             Snapshot(tasks, total)
         } catch (e: Exception) {
             android.util.Log.d(TAG, "读取小组件数据失败：${e.message}")
@@ -150,6 +183,7 @@ object TodoWidgetData {
         db: SQLiteDatabase,
         beforeSeconds: Long,
         limit: Int,
+        mode: SortMode,
     ): List<WidgetTask> {
         val safeLimit = limit.coerceIn(1, 50)
         val tasks = mutableListOf<WidgetTask>()
@@ -157,7 +191,7 @@ object TodoWidgetData {
         db.rawQuery(
             "SELECT id, title, due_at, priority FROM tasks " +
                 "WHERE deleted = 0 AND done = 0 AND due_at IS NOT NULL AND due_at < ? " +
-                "ORDER BY due_at ASC, sort_order ASC LIMIT $safeLimit",
+                "${orderBy(mode)} LIMIT $safeLimit",
             arrayOf(beforeSeconds.toString()),
         ).use { cursor ->
             while (cursor.moveToNext()) {
@@ -172,6 +206,24 @@ object TodoWidgetData {
             }
         }
         return tasks
+    }
+
+    /**
+     * 三种排序对应的 ORDER BY，逐字对齐 App 里 `sortedTasks` 的规则：
+     *
+     * * 时间 = 截止日期升序 → 创建时间 → 手动顺序；
+     * * 紧急 = 优先级降序 → 组内手动顺序（没拖过的 [priority_rank] 为 null，
+     *   用 `IS NULL` 把它们排在后面）→ 截止日期 → 创建时间；
+     * * 自定义 = 只按手动顺序（[sort_order]）。
+     *
+     * 末尾都补 `id` 兜底：两条任务字段全一样时，顺序也得稳定，不能每次刷新
+     * 都换一下位置。
+     */
+    private fun orderBy(mode: SortMode): String = when (mode) {
+        SortMode.DUE_DATE -> "ORDER BY due_at ASC, created_at ASC, sort_order ASC, id ASC"
+        SortMode.PRIORITY -> "ORDER BY priority DESC, priority_rank IS NULL, " +
+            "priority_rank ASC, due_at ASC, created_at ASC, id ASC"
+        SortMode.CUSTOM -> "ORDER BY sort_order ASC, created_at ASC, id ASC"
     }
 
     // ------------------------------------------------------------ 写（勾选完成）
@@ -243,6 +295,78 @@ object TodoWidgetData {
         // 必须传副本：直接传 current 再改会让 SharedPreferences 的 set 处于不一致状态。
         prefs.edit().putStringSet(KEY_PENDING_COMPLETED, HashSet(current)).apply()
     }
+
+    // ------------------------------------------------------------ 排序方式
+
+    /** 小组件当前按哪种方式排。没设置过就是 [SortMode.DEFAULT]。 */
+    fun sortMode(context: Context): SortMode =
+        SortMode.parse(prefs(context).getString(KEY_SORT_MODE, null))
+
+    /**
+     * App 侧告诉我们「列表现在按哪种方式排」——排序方式全局一份，桌面跟着改。
+     *
+     * 认不出来的名字直接忽略并返回 false（不会把未知值写成默认值）。
+     */
+    fun setSortMode(context: Context, raw: String): Boolean {
+        val mode = SortMode.parseOrNull(raw) ?: return false
+        return storeSortMode(context, mode)
+    }
+
+    /**
+     * 在桌面上点了排序按钮：切到下一种，并记一条回执等 App 来取。
+     *
+     * 回执不能省：App 回到前台时靠它把 App 列表的排序也切过去，否则桌面按
+     * 「紧急」排、App 按「时间」排，用户会以为两处数据不一样。
+     */
+    fun cycleSortMode(context: Context): SortMode {
+        val next = sortMode(context).next()
+        storeSortMode(context, next)
+        prefs(context).edit().putString(KEY_PENDING_SORT_MODE, next.key).apply()
+        return next
+    }
+
+    /**
+     * 取出「桌面上选好的排序方式」并清空回执；没有就返回 null。
+     *
+     * 返回的是枚举名（和 Dart 的 `TaskSortMode.name` 一致），Dart 侧直接按名字
+     * 解析；名字对不上（比如以后删掉了一种排序）就当没这回事。
+     */
+    fun takePendingSortMode(context: Context): String? {
+        val prefs = prefs(context)
+        val raw = prefs.getString(KEY_PENDING_SORT_MODE, null) ?: return null
+        prefs.edit().remove(KEY_PENDING_SORT_MODE).apply()
+        return if (SortMode.parseOrNull(raw) == null) null else raw
+    }
+
+    /** 写进偏好；返回 true 表示真的变了（调用方据此决定要不要重画）。 */
+    private fun storeSortMode(context: Context, mode: SortMode): Boolean {
+        if (sortMode(context) == mode) return false
+        prefs(context).edit().putString(KEY_SORT_MODE, mode.key).apply()
+        return true
+    }
+
+    // ------------------------------------------------------------ 刷新指纹
+
+    /**
+     * 上一次画出来的「外壳文案」（日期 + 空状态提示）。null 表示还没画过。
+     *
+     * 用来避免每次数据变化都重建整份 RemoteViews：重建会把列表的滚动位置
+     * 弹回顶部（用户滑到一半看下面的待办，App 里改个别的东西就跳回去了）。
+     * 文案没变时只让列表重读数据，外壳不动。
+     */
+    fun signature(context: Context, appWidgetId: Int): String? =
+        prefs(context).getString(signatureKey(appWidgetId), null)
+
+    fun rememberSignature(context: Context, appWidgetId: Int, value: String) {
+        prefs(context).edit().putString(signatureKey(appWidgetId), value).apply()
+    }
+
+    /** 小组件被移除时清掉，免得以后再添加时误判成「和上次一样」。 */
+    fun forgetSignature(context: Context, appWidgetId: Int) {
+        prefs(context).edit().remove(signatureKey(appWidgetId)).apply()
+    }
+
+    private fun signatureKey(appWidgetId: Int) = "signature_$appWidgetId"
 
     // ------------------------------------------------------------ 内部
 

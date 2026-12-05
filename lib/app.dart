@@ -26,6 +26,7 @@ class QingdanApp extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final seed = ref.watch(themeSeedProvider);
     final preset = ref.watch(activePresetProvider);
+    final themeMode = ref.watch(themeModeProvider);
     final wantDynamic = _allowDynamicColor && seed == AppThemeSeed.auto;
     // 换空间时整棵树重建：旧空间的页面、滚动位置、弹层都不该被带进新空间，
     // 用 key 让 HomeShell 连同它的导航栈一起重新创建。
@@ -38,7 +39,7 @@ class QingdanApp extends ConsumerWidget {
           debugShowCheckedModeBanner: false,
           theme: AppTheme.light(wantDynamic ? lightDynamic : null, preset),
           darkTheme: AppTheme.dark(wantDynamic ? darkDynamic : null, preset),
-          themeMode: ThemeMode.system,
+          themeMode: themeMode,
           home: KeyedSubtree(
             key: ValueKey<String>(spaceId),
             child: const HomeShell(),

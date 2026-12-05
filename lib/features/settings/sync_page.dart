@@ -20,6 +20,7 @@ import 'account_security_page.dart';
 import 'purchase_page.dart';
 import 'sync_pair_page.dart';
 import 'sync_scan_page.dart';
+import 'webdav_page.dart';
 
 /// 云同步设置页。
 ///
@@ -294,6 +295,123 @@ class _SyncPageState extends ConsumerState<SyncPage> {
     await ref.read(syncControllerProvider.notifier).refresh();
   }
 
+  /// 打开「用我的网盘」页。
+  ///
+  /// 回来后整页重读配置：那边可能已经把同步方式切到网盘（或切回来），
+  /// 输入框和状态卡都要跟着换。
+  Future<void> _openWebDav() async {
+    await Navigator.of(context).push<void>(
+      MaterialPageRoute<void>(builder: (_) => const WebDavPage()),
+    );
+    if (!mounted) return;
+    await _load();
+    if (!mounted) return;
+    await ref.read(syncControllerProvider.notifier).refresh();
+  }
+
+  /// 断开网盘同步：清网盘参数，同步方式回到官方。
+  ///
+  /// 官方那边的地址 / 同步码不动 —— 用户多半是「试一下网盘，不行再切回去」。
+  Future<void> _disconnectWebDav() async {
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: const Text('断开网盘同步？'),
+        content: const Text(
+          '这台设备不再往网盘写数据，本机任务和专注记录都还在。\n\n'
+          '网盘上已经传上去的文件不会删。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('断开'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+    await ref.read(syncStoreProvider).clearWebDav();
+    if (!mounted) return;
+    await _load();
+    if (!mounted) return;
+    await ref.read(syncControllerProvider.notifier).refresh();
+  }
+
+  /// 切换同步通道：官方服务器 ⇄ 我的网盘。
+  ///
+  /// 所有入口都走这里，保证「先拉全 → 再切 → 再首推」只有一份实现。
+  /// 真正的迁移在 [SyncController.switchChannel] 里做。
+  Future<void> _switchChannel({SyncMode? to}) async {
+    if (_busy) return;
+    final state = ref.read(syncControllerProvider);
+    final target =
+        to ?? (state.isWebDav ? SyncMode.server : SyncMode.webdav);
+    if (target == state.mode) return;
+
+    final config = await ref.read(syncStoreProvider).load();
+    if (!mounted) return;
+    // 目标通道还没配置：先去对应的页面把它配好，那边保存后会自己切。
+    if (target == SyncMode.webdav && !config.webdavConfigured) {
+      await _openWebDav();
+      return;
+    }
+    if (target == SyncMode.server && !config.serverConfigured) {
+      await _openAccount();
+      return;
+    }
+
+    final label = target == SyncMode.webdav ? '我的网盘' : '官方服务器';
+    final content = target == SyncMode.webdav
+        ? '切过去之前，会先把服务器上的数据完整同步一遍，再把整份数据写进网盘。\n\n'
+            '服务器那份会保留，但从现在起不再更新，不能当备份用。'
+        : '切过去之前，会先把网盘上的数据完整同步一遍，再把整份数据写进服务器。\n\n'
+            '网盘那份会保留，但从现在起不再更新。';
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text('改用$label同步？'),
+        content: Text(content),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: const Text('切换'),
+          ),
+        ],
+      ),
+    );
+    if (ok != true || !mounted) return;
+
+    setState(() {
+      _busy = true;
+      _testError = null;
+    });
+    try {
+      final switched =
+          await ref.read(syncControllerProvider.notifier).switchChannel(target);
+      if (!mounted) return;
+      if (!switched) {
+        final error = ref.read(syncControllerProvider).error;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text(error ?? '切换没完成，请检查网络后再试')),
+        );
+      }
+      await _load();
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 从网盘切回官方同步。账号配置还在，切回来就能直接接着用。
+  Future<void> _switchToServer() => _switchChannel(to: SyncMode.server);
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -316,8 +434,23 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                     busy: _busy,
                     onLogin: () => _openAccount(),
                     onRegister: () => _openAccount(mode: AccountMode.register),
+                    onWebDav: _openWebDav,
                   )
-                else ...[
+                else if (state.isWebDav) ...[
+                  _StatusBar(state: state),
+                  const SizedBox(height: 14),
+                  _WebDavCard(
+                    state: state,
+                    accountName: _accountName,
+                    busy: _busy,
+                    onSync: _syncNow,
+                    onManage: _openWebDav,
+                    onSwitchToServer: _switchToServer,
+                    onDisconnect: _disconnectWebDav,
+                  ),
+                  const SizedBox(height: 14),
+                  const _ImageSyncCard(),
+                ] else ...[
                   _StatusBar(state: state),
                   const SizedBox(height: 14),
                   if (hasAccount)
@@ -331,6 +464,7 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                       onSecurity: _openSecurity,
                       onLogout: _disconnect,
                       onRedeem: _openRedeem,
+                      onSwitchChannel: () => _switchChannel(to: SyncMode.webdav),
                     )
                   else
                     _BindCard(
@@ -338,21 +472,22 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                       onBind: () => _openAccount(mode: AccountMode.bind),
                       onDisconnect: _disconnect,
                     ),
-                ],
-                const SizedBox(height: 14),
-                if (state.configured) ...[
-                  const _ImageSyncCard(),
                   const SizedBox(height: 14),
+                  const _ImageSyncCard(),
                 ],
                 if (spaces.length > 1) ...[
-                  _SpaceCard(spaces: spaces, active: activeSpace),
                   const SizedBox(height: 14),
+                  _SpaceCard(spaces: spaces, active: activeSpace),
                 ],
+                const SizedBox(height: 14),
                 _connectionCard(
                   theme,
                   configured: state.configured,
                   hasAccount: hasAccount,
                   canScan: canScan,
+                  webDav: state.isWebDav,
+                  onSwitchToServer: _switchToServer,
+                  onOpenWebDav: _openWebDav,
                 ),
                 const SizedBox(height: 16),
                 _footnote(theme),
@@ -367,6 +502,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
     required bool configured,
     required bool hasAccount,
     required bool canScan,
+    required bool webDav,
+    required VoidCallback onSwitchToServer,
+    required VoidCallback onOpenWebDav,
   }) {
     final scheme = theme.colorScheme;
     final url = _urlController.text.trim();
@@ -387,95 +525,136 @@ class _SyncPageState extends ConsumerState<SyncPage> {
           subtitle: Padding(
             padding: const EdgeInsets.only(top: 2),
             child: Text(
-              hasAccount
-                  ? '这台设备连着的同步服务'
-                  : configured
-                      ? '地址和同步码在这里改'
-                      : '自己部署的同步服务：手动填地址和同步码',
+              webDav
+                  ? '当前用你自己的网盘同步'
+                  : hasAccount
+                      ? '这台设备连着的同步服务'
+                      : configured
+                          ? '地址和同步码在这里改'
+                          : '自己部署的同步服务：手动填地址和同步码',
               style: theme.textTheme.bodySmall?.copyWith(
                 color: scheme.onSurfaceVariant,
               ),
             ),
           ),
           children: [
-            if (hasAccount)
+            if (webDav) ...[
               Align(
                 alignment: Alignment.centerLeft,
-                child: SelectableText(
-                  url.isEmpty ? '还没有填写' : url,
+                child: Text(
+                  '同步方式：我的网盘（WebDAV）',
                   style: theme.textTheme.bodySmall?.copyWith(
                     color: scheme.onSurfaceVariant,
                     height: 1.6,
                   ),
                 ),
-              )
-            else ...[
-              TextField(
-                controller: _urlController,
-                keyboardType: TextInputType.url,
-                autocorrect: false,
-                decoration: const InputDecoration(
-                  labelText: '服务地址',
-                  hintText: 'https://你的服务地址',
-                  helperText: '自己部署的同步服务，不用带结尾的斜杠',
-                  border: OutlineInputBorder(),
+              ),
+              const SizedBox(height: 12),
+              SizedBox(
+                width: double.infinity,
+                child: OutlinedButton(
+                  onPressed: _busy ? null : onOpenWebDav,
+                  child: const Text('打开网盘设置'),
                 ),
               ),
-              const SizedBox(height: 16),
-              TextField(
-                controller: _tokenController,
-                obscureText: !_showToken,
-                autocorrect: false,
-                enableSuggestions: false,
-                decoration: InputDecoration(
-                  labelText: '同步码',
-                  hintText: '老版本剩下的那串连接码',
-                  helperText: '只在没有账号时用；有账号就直接登录',
-                  border: const OutlineInputBorder(),
-                  suffix: TextButton(
-                    onPressed: () => setState(() => _showToken = !_showToken),
-                    child: Text(
-                      _showToken ? '隐藏' : '显示',
-                      style: const TextStyle(fontSize: 13),
+              const SizedBox(height: 6),
+              TextButton(
+                onPressed: _busy ? null : onSwitchToServer,
+                child: const Text('切回账号同步'),
+              ),
+            ] else ...[
+              if (hasAccount)
+                Align(
+                  alignment: Alignment.centerLeft,
+                  child: SelectableText(
+                    url.isEmpty ? '还没有填写' : url,
+                    style: theme.textTheme.bodySmall?.copyWith(
+                      color: scheme.onSurfaceVariant,
+                      height: 1.6,
+                    ),
+                  ),
+                )
+              else ...[
+                TextField(
+                  controller: _urlController,
+                  keyboardType: TextInputType.url,
+                  autocorrect: false,
+                  decoration: const InputDecoration(
+                    labelText: '服务地址',
+                    hintText: 'https://你的服务地址',
+                    helperText: '自己部署的同步服务，不用带结尾的斜杠',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 16),
+                TextField(
+                  controller: _tokenController,
+                  obscureText: !_showToken,
+                  autocorrect: false,
+                  enableSuggestions: false,
+                  decoration: InputDecoration(
+                    labelText: '同步码',
+                    hintText: '老版本剩下的那串连接码',
+                    helperText: '只在没有账号时用；有账号就直接登录',
+                    border: const OutlineInputBorder(),
+                    suffix: TextButton(
+                      onPressed: () => setState(() => _showToken = !_showToken),
+                      child: Text(
+                        _showToken ? '隐藏' : '显示',
+                        style: const TextStyle(fontSize: 13),
+                      ),
                     ),
                   ),
                 ),
-              ),
-              const SizedBox(height: 16),
-              SizedBox(
-                width: double.infinity,
-                child: FilledButton.tonal(
-                  onPressed: _busy ? null : _test,
-                  child: const Text('保存并测试'),
+                const SizedBox(height: 16),
+                SizedBox(
+                  width: double.infinity,
+                  child: FilledButton.tonal(
+                    onPressed: _busy ? null : _test,
+                    child: const Text('保存并测试'),
+                  ),
                 ),
-              ),
-              if (_testError != null) ...[
-                const SizedBox(height: 12),
-                _Notice(color: scheme.error, text: _testError!),
-              ],
-              if (_serverStatus != null) ...[
-                const SizedBox(height: 12),
-                _Notice(
-                  color: scheme.primary,
-                  text: '连接成功，云端已有 ${_serverStatus!.records} 条记录',
-                ),
-              ],
-              const SizedBox(height: 12),
-              Wrap(
-                spacing: 8,
-                runSpacing: 4,
-                children: [
-                  if (canScan)
-                    TextButton(
-                      onPressed: _busy ? null : _scanToJoin,
-                      child: const Text('扫码接手另一台设备'),
-                    ),
-                  if (configured)
-                    TextButton(
-                      onPressed: _busy ? null : _showPairCode,
-                      child: const Text('显示配对二维码'),
-                    ),
+                if (_testError != null) ...[
+                  const SizedBox(height: 12),
+                  _Notice(color: scheme.error, text: _testError!),
                 ],
+                if (_serverStatus != null) ...[
+                  const SizedBox(height: 12),
+                  _Notice(
+                    color: scheme.primary,
+                    text: '连接成功，云端已有 ${_serverStatus!.records} 条记录',
+                  ),
+                ],
+                const SizedBox(height: 12),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 4,
+                  children: [
+                    if (canScan)
+                      TextButton(
+                        onPressed: _busy ? null : _scanToJoin,
+                        child: const Text('扫码接手另一台设备'),
+                      ),
+                    if (configured)
+                      TextButton(
+                        onPressed: _busy ? null : _showPairCode,
+                        child: const Text('显示配对二维码'),
+                      ),
+                  ],
+                ),
+              ],
+              const SizedBox(height: 8),
+              Divider(
+                height: 1,
+                color: scheme.outlineVariant.withValues(alpha: 0.5),
+              ),
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton(
+                  onPressed: _busy ? null : onOpenWebDav,
+                  child: const Text('改用我自己的网盘'),
+                ),
               ),
             ],
           ],
@@ -640,6 +819,7 @@ class _AccountCard extends StatelessWidget {
     required this.onSecurity,
     required this.onLogout,
     required this.onRedeem,
+    required this.onSwitchChannel,
   });
 
   final String username;
@@ -654,6 +834,9 @@ class _AccountCard extends StatelessWidget {
   final VoidCallback onSecurity;
   final VoidCallback onLogout;
   final VoidCallback onRedeem;
+
+  /// 改成用网盘同步。账号本身不动，只换数据往哪儿送。
+  final VoidCallback onSwitchChannel;
 
   /// 账号卡副标题：有订阅信息就说明专业版状态，否则退回通用文案。
   String get _subtitle {
@@ -779,6 +962,19 @@ class _AccountCard extends StatelessWidget {
             subtitle: syncSubtitle,
             onTap: busy ? null : onSync,
             busy: busy,
+          ),
+          Divider(
+            height: 1,
+            indent: 18,
+            endIndent: 18,
+            color: scheme.outlineVariant.withValues(alpha: 0.5),
+          ),
+          // 账号和数据放哪儿是两件事：账号决定用哪个抽屉，这一行决定抽屉
+          // 的数据推到服务器还是网盘。切换会先拉全再切，不是简单改个开关。
+          _ActionTile(
+            title: '数据去向',
+            subtitle: '官方服务器 · 点这里改用我的网盘',
+            onTap: busy ? null : onSwitchChannel,
           ),
           Divider(
             height: 1,
@@ -1086,17 +1282,19 @@ class _BindCard extends StatelessWidget {
   }
 }
 
-/// 未连接时的主卡：只给「登录」和「注册」两个选择。
+/// 未连接时的主卡：登录 / 注册，或者改用自己网盘。
 class _ConnectCard extends StatelessWidget {
   const _ConnectCard({
     required this.busy,
     required this.onLogin,
     required this.onRegister,
+    required this.onWebDav,
   });
 
   final bool busy;
   final VoidCallback onLogin;
   final VoidCallback onRegister;
+  final VoidCallback onWebDav;
 
   @override
   Widget build(BuildContext context) {
@@ -1171,9 +1369,169 @@ class _ConnectCard extends StatelessWidget {
                   color: scheme.onSurfaceVariant,
                 ),
               ),
+              const SizedBox(height: 18),
+              Divider(
+                height: 1,
+                color: scheme.outlineVariant.withValues(alpha: 0.5),
+              ),
+              const SizedBox(height: 14),
+              // 第二条路：不登录、也不部署服务器，把数据存进用户自己的网盘。
+              // 放在主按钮下面是刻意的 —— 大多数人还是走登录，网盘是备选。
+              Text(
+                '不想用账号？把待办存进你自己的网盘也行。',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                  height: 1.6,
+                ),
+              ),
+              const SizedBox(height: 6),
+              TextButton.icon(
+                onPressed: busy ? null : onWebDav,
+                icon: const Icon(Icons.cloud_outlined, size: 18),
+                label: const Text('用我的网盘（WebDAV）'),
+              ),
             ],
           ),
         ),
+      ),
+    );
+  }
+}
+
+/// 网盘模式下的主卡：网盘连接本身 + 三件事（同步、设置、断开）。
+///
+/// 和账号卡刻意长得像：用户不需要知道「这次走的是哪套协议」，只需要
+/// 「能同步、能改设置、能停」。
+class _WebDavCard extends StatelessWidget {
+  const _WebDavCard({
+    required this.state,
+    required this.accountName,
+    required this.busy,
+    required this.onSync,
+    required this.onManage,
+    required this.onSwitchToServer,
+    required this.onDisconnect,
+  });
+
+  final SyncState state;
+
+  /// 登录着的账号名。空串表示这是一台没登录、只用网盘的设备。
+  ///
+  /// 网盘模式下也把账号名显示出来：不然切到网盘之后账号像「消失」了，
+  /// 用户会以为自己被退出登录了。
+  final String accountName;
+  final bool busy;
+  final VoidCallback onSync;
+  final VoidCallback onManage;
+  final VoidCallback onSwitchToServer;
+  final VoidCallback onDisconnect;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final syncing = state.syncing;
+    final subtitle = syncing
+        ? '正在同步…'
+        : state.pending > 0
+            ? '${state.pending} 条改动等待上传'
+            : '把两边的改动对齐';
+
+    return _cardSurface(
+      scheme,
+      Column(
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(18, 18, 18, 16),
+            child: Row(
+              children: [
+                Container(
+                  width: 52,
+                  height: 52,
+                  alignment: Alignment.center,
+                  decoration: BoxDecoration(
+                    shape: BoxShape.circle,
+                    color: scheme.primaryContainer,
+                  ),
+                  child: Icon(
+                    Icons.cloud_outlined,
+                    color: scheme.onPrimaryContainer,
+                  ),
+                ),
+                const SizedBox(width: 14),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        '我的网盘',
+                        style: theme.textTheme.titleMedium?.copyWith(
+                          fontSize: 17,
+                        ),
+                      ),
+                      const SizedBox(height: 2),
+                      Text(
+                        accountName.trim().isEmpty
+                            ? '数据存在你自己的网盘里 · 手机和电脑共用一份'
+                            : '账号 $accountName · 数据存在你自己的网盘里',
+                        style: theme.textTheme.bodySmall?.copyWith(
+                          color: scheme.onSurfaceVariant,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Divider(
+            height: 1,
+            indent: 18,
+            endIndent: 18,
+            color: scheme.outlineVariant.withValues(alpha: 0.5),
+          ),
+          _ActionTile(
+            title: '立即同步',
+            subtitle: subtitle,
+            onTap: busy ? null : onSync,
+            busy: busy,
+          ),
+          Divider(
+            height: 1,
+            indent: 18,
+            endIndent: 18,
+            color: scheme.outlineVariant.withValues(alpha: 0.5),
+          ),
+          _ActionTile(
+            title: '网盘设置',
+            subtitle: '地址、账号、目录',
+            onTap: busy ? null : onManage,
+          ),
+          Divider(
+            height: 1,
+            indent: 18,
+            endIndent: 18,
+            color: scheme.outlineVariant.withValues(alpha: 0.5),
+          ),
+          _ActionTile(
+            title: '改用官方服务器',
+            subtitle: '数据不再写进网盘，网盘里的文件会保留',
+            onTap: busy ? null : onSwitchToServer,
+          ),
+          Divider(
+            height: 1,
+            indent: 18,
+            endIndent: 18,
+            color: scheme.outlineVariant.withValues(alpha: 0.5),
+          ),
+          _ActionTile(
+            title: '断开网盘同步',
+            subtitle: '只清这台设备，任务不受影响',
+            color: scheme.error,
+            onTap: busy ? null : onDisconnect,
+          ),
+        ],
       ),
     );
   }

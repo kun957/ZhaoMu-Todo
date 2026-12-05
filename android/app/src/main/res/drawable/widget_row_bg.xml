@@ -1,0 +1,17 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  小组件里一行待办的按压反馈。
+
+  列表的 listSelector 被设成透明了（否则会用 App 主题里的高亮，盖在卡片背景上
+  很突兀），所以按压效果由行自己的背景给：手指按下去出现一层淡淡的品牌绿，
+  松开就消失。用 mask 让波纹裁在 6dp 圆角里，别溢出到卡片边缘。
+-->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="@color/widget_row_ripple">
+    <item android:id="@android:id/mask">
+        <shape android:shape="rectangle">
+            <solid android:color="#FF000000" />
+            <corners android:radius="6dp" />
+        </shape>
+    </item>
+</ripple>

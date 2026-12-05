@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.18.2';
+const String kAppVersion = '0.19.7';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 75;
+const int kAppBuild = 83;
 
 /// 一条更新内容的类型，只影响图标与配色，不参与排序。
 enum ChangeKind {
@@ -69,6 +69,257 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.7',
+    date: '2026-12-05',
+    title: '桌面悬浮小窗也能自己选排序了',
+    summary: '小窗标题行右边多了一颗排序胶囊，点开在「时间 / 紧急程度 / 自定义」里选，'
+        '卡片里的待办当场换顺序，和主窗口的列表用的是同一份设置。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        'Windows 悬浮小窗的标题行右侧多了一颗排序胶囊，上面写着当前用的是哪种排序；'
+        '点开可以直接选「时间 / 紧急程度 / 自定义」，每种都带一句怎么排的说明。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '小窗的排序和主窗口列表共用一个设置：在小窗里换成「紧急程度」，回主窗口列表也是'
+        '「紧急程度」，不用两处各调一次。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '逾期仍然固定排在今天上面——它们是欠着的；排序作用在「逾期」和「今天」各自内部。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.6',
+    date: '2026-12-05',
+    title: '桌面小组件可以自己选排序方式了',
+    summary: '标题行里多了一颗小小的排序按钮，点一下在「时间 / 紧急 / 自定义」之间换；'
+        '卡片上的待办当场按新顺序重排，App 列表用的是同一份排序，两边始终一致。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '桌面小组件标题行里多了一颗排序按钮，写着当前用的是哪种（时间 / 紧急 / 自定义）；'
+        '点一下就换下一种，卡片上的待办当场按新的顺序重排，不用进 App 设置。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '在小组件上换了排序，回到 App 时列表也按同一种排序：两处共用一个设置，'
+        '不会出现桌面按紧急、列表按时间这种对不上的情况。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '在 App 里点了排序之后，桌面小组件立刻跟着重排，不用等下一次刷新。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '「添加小组件」时选择器里的预览也画上了这颗排序按钮，加之前就知道卡片长什么样。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.5',
+    date: '2026-12-05',
+    title: '设置页重新分组，深浅色能自己选',
+    summary: '以前是一长串卡片从头排到尾，找个开关得逐行读；'
+        '现在按「外观 / 待办 / 备份 / 设备 / 关于」分组，顶上一行小标题指路。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '设置页按用途分成「外观」「待办」「备份」「设备」「关于」五组，'
+        '每组上方有一行小标题，从上往下扫一遍就知道东西在哪儿。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '新增「深浅模式」：可以选跟随系统、一直浅色或一直深色，'
+        '不再只能跟着手机切。原来那行点了没反应的「外观」说明已经换掉。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '备份里的「上次备份时间」不再单独占一行，直接写在「导出到文件」下面，'
+        '想看备份做得怎么样就看那一行；太久没备份仍会标红提醒。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '「关于」里的版本号改成右侧直接显示，「设置 → 关于」下只留版本和更新日志两行。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.4',
+    date: '2026-12-05',
+    title: '桌面小组件能上下滑了，今天有几条一眼看清',
+    summary: '以前一屏只露两三条，多出来的既看不到也翻不到；'
+        '现在列表可以上下滑，标题旁直接写出「共 N 条」。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '桌面小组件的待办列表可以上下滑动了：今天和逾期的待办都能翻完，'
+        '不再只显示最前面两三条，也不会出现最后一行被裁掉半截。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '小组件标题右侧直接写「共 N 条」，一眼知道今天到底有多少件事，'
+        '不会因为一屏只看到两行就以为只有两件。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '点每行左边的圆圈更容易点中了（可点范围比以前大），按住一行时会有淡淡的'
+        '高亮，能确认自己点的是哪条。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '在「添加小组件」的列表里，预览换成了卡片的实际样子和用法说明，'
+        '加之前就知道它长什么样。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.3',
+    date: '2026-12-05',
+    title: '登录账号也能用网盘同步了',
+    summary: '账号和「数据放哪儿」分开了：登录之后可以选官方服务器，也可以选自己的网盘。'
+        '切换时会先把数据完整同步一遍再搬过去，不会漏，原来的那份也会保留。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '登录账号后，「云同步」页多了一行「数据去向」：点它就能在官方服务器和'
+        '我的网盘之间切换，不用再翻到最底下的连接设置里找。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '切换同步方式时会先把现有数据完整同步一遍，再整份写到新位置；'
+        '原来的那份会保留，但界面上会说明它从此不再更新。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '用账号登录时，网盘里的数据会放进以账号命名的独立文件夹，'
+        '几个账号共用一个网盘也互不干扰，不会被别的账号的文件拖慢。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '网盘的地址和账号密码只需填一次：切到别的账号空间也能直接用，'
+        '不用重复输入。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '修好了「登录账号后用网盘，两台设备互相看不见对方改动」的问题：'
+        '以前每台设备给同一个账号算出的网盘标识不一样，同步时会当成别的账号跳过。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.2',
+    date: '2026-12-05',
+    title: '网盘同步更省事：地址预填，改完很快自动上传',
+    summary: '用网盘同步不用再专门跑到设置里点「立即同步」：改完任务十几秒内'
+        '就会自己传上去，打开网盘页也会自动拉一次另一端的改动。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '「用我的网盘」的地址默认填好坚果云，直接填账号密码就能用；'
+        '用 Nextcloud、群晖、Alist 的把地址改掉即可。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '改完任务约十秒就会自动上传（原来要等四十五秒，感觉像没同步），'
+        '普通使用不需要手动点「立即同步」。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '打开「用我的网盘」页面时会自动拉一次另一台设备的改动，'
+        '页面上的「N 条待上传」也会实时更新。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '自动备份的恢复提示里不再写「这台手机」和「卸载前」：Windows 上会正常说成'
+        '「这台设备」，退出账号切到空空间时也会覆盖到。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.1',
+    date: '2026-12-05',
+    title: '修好网盘同步「提示成功，网盘里却是空的」',
+    summary: '之前点完同步会显示「已是最新」，网盘里却只有两个空文件夹，'
+        '看不出到底是没传、还是本机没数据。现在本机没有数据也会写一份空文件，'
+        '页面上直接写着这次要传多少条、来自哪个空间。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '修好网盘同步提示成功、网盘里却没有数据文件的问题：本机一条数据都没有时'
+        '也会写一份空的设备文件，网盘上能确认这台设备已经连上。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '「用我的网盘」页面新增「这次要上传的数据」：直接显示有几条待办、'
+        '几条专注记录，以及它们来自哪个空间。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '当前空间没有数据时会明说「同步只传当前空间的数据，先登录账号再同步」，'
+        '不再让人对着空文件夹猜。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '「测试连接」改成一步步验证：地址、账号密码、建目录、写文件，'
+        '失败时会说清卡在哪一步；账号密码不对时会提示要用网盘的「应用密码」'
+        '（坚果云这类网盘不是登录密码）。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '已经在网盘里建好的文件夹不会重复创建，某些网盘会因此误报「没有权限」。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '换到另一个网盘（或换了同步目录）后，第一次同步不会因为「上次传过」'
+        '而跳过上传：每次同步都会先确认网盘上还有本机的数据文件。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.0',
+    date: '2026-12-05',
+    title: '新增「用我的网盘同步」，不用再部署服务器',
+    summary: '除了登录账号，现在也可以把待办直接存进你自己的网盘：'
+        '坚果云、Nextcloud、群晖这类支持 WebDAV 的都行。手机和电脑填同一个'
+        '地址就能共用一份，不需要任何服务端。原来的账号同步一点没变，'
+        '两种方式在「云同步」页自己选。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '云同步页多了一条「用我的网盘（WebDAV）」：填上网盘地址、账号、密码'
+        '和一个目录就能同步，不用登录、也不用部署服务器。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '网盘同步同样会把多台设备的改动合到一起：同一条谁后改听谁的；'
+        '彻底删掉的任务不会因为另一台设备还留着旧数据又冒出来。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '笔记里的图片也会跟着传进网盘，换设备打开笔记时自动取回，'
+        '不需要重新插一遍图。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '网盘上每台设备各存一个数据文件，互不覆盖；文件是压缩过的，'
+        '几千条待办通常只有几十 KB，网盘里好找也好清理。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '两种同步方式可以来回切换：各存各的配置，切回来不用重新登录、'
+        '也不用重新填网盘密码。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '网盘同步的自动上传会攒一会儿再传（约 45 秒一次），'
+        '不会你每敲一个字就往网盘写一整份文件。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.18.2',
     date: '2026-12-05',

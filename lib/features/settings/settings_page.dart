@@ -10,6 +10,7 @@ import 'package:material_ui/material_ui.dart';
 import '../../core/changelog.dart';
 import '../../core/catch_up.dart';
 import '../../core/desktop_shell.dart';
+import '../../core/theme.dart';
 import '../../core/theme_controller.dart';
 import '../../core/theme_presets.dart';
 import '../../data/auto_backup.dart';
@@ -31,6 +32,11 @@ import 'sync_page.dart';
 import 'trash_page.dart';
 
 /// 设置页：只放能用的开关和入口，不写开发计划或解释性文案。
+///
+/// 排布按「找东西的顺序」分五组，每组顶上有一行小标题：
+/// 账号 → 外观 → 待办 → 备份 → 设备 → 关于。
+/// 组标题只是路标，不解释功能；说明性的话放每一行自己的副标题里，
+/// 这样从上往下扫一眼标题就知道东西在哪，不用逐行读。
 class SettingsPage extends ConsumerWidget {
   const SettingsPage({super.key});
 
@@ -38,45 +44,46 @@ class SettingsPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
     final trashCount = ref.watch(trashTasksProvider).valueOrNull?.length ?? 0;
+    final mobile = !kIsWeb && (Platform.isAndroid || Platform.isIOS);
+    final android = !kIsWeb && Platform.isAndroid;
+    final desktop = DesktopShell.instance.isDesktop;
+
+    // 系统集成按平台出现：日历权限、桌面小组件、开机自启、悬浮小窗都是
+    // 「装在哪台设备上」的事，凑成一个「设备」组；一个都没有时整组不显示。
+    final deviceTiles = <Widget>[
+      if (mobile) const _CalendarAccessTile(),
+      if (android) const _HomeWidgetTile(),
+      if (desktop) const _AutoStartTile(),
+      if (desktop) const _FloatingTile(),
+    ];
+
     return Scaffold(
       body: SafeArea(
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 760),
             child: ListView(
-              padding: const EdgeInsets.fromLTRB(20, 24, 20, 24),
+              padding: const EdgeInsets.fromLTRB(20, 24, 20, 32),
               children: [
                 Text(
                   '设置',
                   style: theme.textTheme.headlineMedium,
                 ),
-                const SizedBox(height: 20),
+                const SizedBox(height: 18),
                 const _AccountCard(),
-                const SizedBox(height: 16),
-                _SectionCard(
+                const SizedBox(height: 26),
+                const _SettingsSection(
+                  title: '外观',
                   children: [
-                    const _ThemePickerTile(),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.dark_mode_outlined),
-                      title: const Text('外观'),
-                      subtitle: const Text('跟随系统深浅色'),
-                    ),
-                    const Divider(height: 1),
-                    ListTile(
-                      leading: const Icon(Icons.storage_outlined),
-                      title: const Text('数据存储'),
-                      subtitle: const Text('全部数据存在本机，离线可用'),
-                    ),
+                    _ThemePickerTile(),
+                    _BrightnessTile(),
                   ],
                 ),
-                const SizedBox(height: 16),
-                const _SectionCard(children: [_CatchUpTile()]),
-                const SizedBox(height: 16),
-                const _SectionCard(children: [_BackupTile()]),
-                const SizedBox(height: 16),
-                _SectionCard(
+                const SizedBox(height: 26),
+                _SettingsSection(
+                  title: '待办',
                   children: [
+                    const _CatchUpTile(),
                     ListTile(
                       leading: const Icon(Icons.article_outlined),
                       title: const Text('数据视图'),
@@ -88,7 +95,6 @@ class SettingsPage extends ConsumerWidget {
                         ),
                       ),
                     ),
-                    const Divider(height: 1),
                     ListTile(
                       leading: const Icon(Icons.restore_from_trash_outlined),
                       title: const Text('回收站'),
@@ -106,47 +112,71 @@ class SettingsPage extends ConsumerWidget {
                     ),
                   ],
                 ),
-                const SizedBox(height: 16),
-                // 系统集成放最后：日历权限、开机自启、快捷键都是「装在哪台设备上」
-                // 的事，和日常使用的外观、数据不是一个层级，压到「关于」前面。
-                if (!kIsWeb && (Platform.isAndroid || Platform.isIOS)) ...[
-                  const _SectionCard(children: [_CalendarAccessTile()]),
-                  const SizedBox(height: 16),
+                const SizedBox(height: 26),
+                const _SettingsSection(
+                  title: '备份',
+                  children: [_BackupTile()],
+                ),
+                if (deviceTiles.isNotEmpty) ...[
+                  const SizedBox(height: 26),
+                  _SettingsSection(title: '设备', children: deviceTiles),
                 ],
-                // 桌面小组件只有 Android 有；入口放在这里，点一下就请系统弹
-                // 「添加到桌面」，不用让用户自己去长按桌面翻小组件列表。
-                if (!kIsWeb && Platform.isAndroid) ...[
-                  const _SectionCard(children: [_HomeWidgetTile()]),
-                  const SizedBox(height: 16),
-                ],
-                if (DesktopShell.instance.isDesktop) ...[
-                  // 只留真正能改的开关。「关窗口 = 收进托盘」和快捷键都在
-                  // 托盘菜单里能看到，没必要在设置页再占两行纯文字。
-                  const _SectionCard(
-                    children: [
-                      _AutoStartTile(),
-                      Divider(height: 1),
-                      _FloatingTile(),
-                    ],
-                  ),
-                  const SizedBox(height: 16),
-                ],
-                _SectionCard(
+                const SizedBox(height: 26),
+                const _SettingsSection(
+                  title: '关于',
                   children: [
-                    ListTile(
-                      leading: const Icon(Icons.info_outline),
-                      title: const Text('关于'),
-                      subtitle: Text('版本 $kAppVersion'),
-                    ),
-                    const Divider(height: 1),
-                    const _ChangelogTile(),
+                    _VersionTile(),
+                    _ChangelogTile(),
                   ],
                 ),
+                const SizedBox(height: 8),
               ],
             ),
           ),
         ),
       ),
+    );
+  }
+}
+
+/// 一组设置：顶上一行小标题 + 一张卡，卡里的行之间自动加分隔线。
+class _SettingsSection extends StatelessWidget {
+  const _SettingsSection({required this.title, required this.children});
+
+  final String title;
+  final List<Widget> children;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final rows = <Widget>[];
+    for (var i = 0; i < children.length; i++) {
+      if (i > 0) rows.add(const Divider(height: 1));
+      rows.add(children[i]);
+    }
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(6, 0, 6, 8),
+          child: Text(
+            title,
+            style: theme.textTheme.labelMedium?.copyWith(
+              fontSize: 12,
+              fontWeight: FontWeight.w600,
+              letterSpacing: 0.4,
+              color: scheme.onSurfaceVariant,
+            ),
+          ),
+        ),
+        Material(
+          color: scheme.surface,
+          borderRadius: BorderRadius.circular(kRadius),
+          clipBehavior: Clip.antiAlias,
+          child: Column(children: rows),
+        ),
+      ],
     );
   }
 }
@@ -277,7 +307,93 @@ class _Swatch extends StatelessWidget {
   }
 }
 
-/// 系统日历读取权限。
+/// 深浅模式：跟随系统 / 一直浅色 / 一直深色。
+///
+/// 以前这一行只是写着「跟随系统深浅色」的死行，点了没反应，看着像个坏按钮；
+/// 现在点开能真的钉死深浅色，副标题直接显示当前选的是哪种。
+class _BrightnessTile extends ConsumerWidget {
+  const _BrightnessTile();
+
+  static const _options = [
+    (ThemeMode.system, '跟随系统', '跟着手机的深色开关自动切换', Icons.brightness_auto),
+    (ThemeMode.light, '浅色', '一直用浅色，不受系统设置影响', Icons.light_mode_outlined),
+    (ThemeMode.dark, '深色', '一直用深色，夜里看不刺眼', Icons.dark_mode_outlined),
+  ];
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final current = ref.watch(themeModeProvider);
+    final label =
+        _options.firstWhere((option) => option.$1 == current).$2;
+
+    return ListTile(
+      leading: const Icon(Icons.brightness_6_outlined),
+      title: const Text('深浅模式'),
+      subtitle: Text(label),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _pick(context, ref, current),
+    );
+  }
+
+  Future<void> _pick(
+    BuildContext context,
+    WidgetRef ref,
+    ThemeMode current,
+  ) async {
+    final theme = Theme.of(context);
+    final choice = await showModalBottomSheet<ThemeMode>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 6),
+              child: Text('深浅模式', style: theme.textTheme.titleMedium),
+            ),
+            for (final option in _options)
+              ListTile(
+                leading: Icon(option.$4),
+                title: Text(option.$2),
+                subtitle: Text(option.$3),
+                trailing: option.$1 == current
+                    ? Icon(Icons.check, color: theme.colorScheme.primary)
+                    : null,
+                onTap: () => Navigator.of(context).pop(option.$1),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    if (choice != null) {
+      await ref.read(themeModeProvider.notifier).select(choice);
+    }
+  }
+}
+
+/// 版本号：只显示，不可点，所以不给箭头也不给点击反馈。
+class _VersionTile extends StatelessWidget {
+  const _VersionTile();
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    return ListTile(
+      leading: const Icon(Icons.info_outline),
+      title: const Text('版本'),
+      trailing: Text(
+        kAppVersion,
+        style: theme.textTheme.bodyMedium?.copyWith(
+          color: theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}
+
 ///
 /// 排障用：用户反馈「在系统日历里加了日程，App 里看不到」时，
 /// 最常见的两个原因就是「没给日历权限」和「没重新读一次」。
@@ -797,40 +913,11 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
     final now = DateTime.now();
     final lastBackup = history.lastBackupAt;
     final stale = isBackupStale(lastBackup, now);
-    final lastLocation = history.lastPublicLocation;
-    final hasLocation = lastLocation != null && lastLocation.isNotEmpty;
+    // 备份时间直接写在「导出」这一行的副标题上：它是这次点下去之前的状况，
+    // 不用再单占一行「备份数据」——那一行点了没反应，最容易让人当成坏按钮。
+    final lastBackupText = describeLastBackup(lastBackup, now);
     return Column(
       children: [
-        ListTile(
-          leading: const Icon(Icons.backup_outlined),
-          title: const Text('备份数据'),
-          subtitle: Column(
-            mainAxisSize: MainAxisSize.min,
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                describeLastBackup(lastBackup, now),
-                style: stale ? TextStyle(color: theme.colorScheme.error) : null,
-              ),
-              if (hasLocation)
-                Text(
-                  '已自动存到「$lastLocation」',
-                  style: theme.textTheme.bodySmall?.copyWith(
-                    color: theme.colorScheme.onSurfaceVariant,
-                  ),
-                ),
-            ],
-          ),
-          isThreeLine: hasLocation,
-          trailing: _busy
-              ? const SizedBox(
-                  width: 18,
-                  height: 18,
-                  child: CircularProgressIndicator(strokeWidth: 2),
-                )
-              : null,
-        ),
-        const Divider(height: 1),
         SwitchListTile(
           secondary: const Icon(Icons.autorenew),
           title: const Text('自动备份'),
@@ -849,7 +936,7 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
             _folderGranted == null
                 ? '正在检查…'
                 : _folderGranted!
-                    ? '已授权，固定写入「文档/朝暮Todo」（含笔记图片）'
+                    ? '已授权 · 写入「文档/朝暮Todo」，笔记图片在同目录下'
                     : '未授权，点此授权',
           ),
           trailing: _busy
@@ -865,7 +952,17 @@ class _BackupTileState extends ConsumerState<_BackupTile> {
         ListTile(
           leading: const Icon(Icons.file_upload_outlined),
           title: const Text('导出到文件'),
-          subtitle: const Text('导出 .json；笔记图片在备份目录的 attachments 里'),
+          subtitle: Text(
+            lastBackupText,
+            style: stale ? TextStyle(color: theme.colorScheme.error) : null,
+          ),
+          trailing: _busy
+              ? const SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                )
+              : null,
           onTap: _busy ? null : _export,
         ),
         const Divider(height: 1),
@@ -904,13 +1001,16 @@ class _AccountCard extends ConsumerWidget {
     final scheme = theme.colorScheme;
     final state = ref.watch(syncControllerProvider);
     final name = state.accountName.trim();
-    final loggedIn = state.configured && name.isNotEmpty;
+    // 网盘同步没有「账号」这个概念，但它同样是一种「已连接」的状态：
+    // 卡片要显示成「我的网盘」，而不是继续催人登录。
+    final webDav = state.isWebDav;
+    final loggedIn = webDav || (state.configured && name.isNotEmpty);
     final initial = name.isEmpty ? '?' : name.substring(0, 1).toUpperCase();
     final (subtitle, isError) = _describe(state);
 
     return Material(
       color: scheme.surface,
-      borderRadius: BorderRadius.circular(16),
+      borderRadius: BorderRadius.circular(kRadius),
       clipBehavior: Clip.antiAlias,
       child: InkWell(
         onTap: () => _openSyncPage(context),
@@ -938,17 +1038,19 @@ class _AccountCard extends ConsumerWidget {
                         shape: BoxShape.circle,
                         color: scheme.onSurface.withValues(alpha: 0.06),
                       ),
-                child: loggedIn
-                    ? Text(
-                        initial,
-                        style: TextStyle(
-                          color: scheme.onPrimary,
-                          fontSize: 18,
-                          fontWeight: FontWeight.w600,
-                        ),
-                      )
-                    : Icon(Icons.person_outline,
-                        color: scheme.onSurfaceVariant),
+                child: webDav
+                    ? const Icon(Icons.cloud_outlined, color: Colors.white)
+                    : loggedIn
+                        ? Text(
+                            initial,
+                            style: TextStyle(
+                              color: scheme.onPrimary,
+                              fontSize: 18,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          )
+                        : Icon(Icons.person_outline,
+                            color: scheme.onSurfaceVariant),
               ),
               const SizedBox(width: 14),
               Expanded(
@@ -957,7 +1059,7 @@ class _AccountCard extends ConsumerWidget {
                   mainAxisSize: MainAxisSize.min,
                   children: [
                     Text(
-                      loggedIn ? name : '登录账号',
+                      webDav ? '我的网盘' : (loggedIn ? name : '登录账号'),
                       maxLines: 1,
                       overflow: TextOverflow.ellipsis,
                       style:
@@ -996,6 +1098,15 @@ class _AccountCard extends ConsumerWidget {
     if (!state.configured) {
       // 本机空间：没登录时数据只在这台设备上，登录后才会切到该账号的空间。
       return ('本机空间 · 不登录也能离线使用，登录后与手机电脑共用', false);
+    }
+
+    // 网盘同步：没有订阅、没有账号，只有「传没传上去」。
+    if (state.isWebDav) {
+      final error = state.error;
+      if (error != null) return ('上次同步失败：$error', true);
+      if (state.syncing) return ('正在同步…', false);
+      if (state.pending > 0) return ('${state.pending} 条改动等待上传', false);
+      return ('数据存在你的网盘里 · ${_whenLabel(state.lastSyncedAt)}', false);
     }
 
     // 订阅状态优先：未开通 / 已到期的账号同步必然失败，这时候再报一句
@@ -1121,22 +1232,6 @@ class _CatchUpTile extends ConsumerWidget {
       value: settings.enabled,
       onChanged: (value) =>
           ref.read(catchUpSettingsProvider.notifier).setEnabled(value),
-    );
-  }
-}
-
-class _SectionCard extends StatelessWidget {
-  const _SectionCard({required this.children});
-
-  final List<Widget> children;
-
-  @override
-  Widget build(BuildContext context) {
-    return Material(
-      color: Theme.of(context).colorScheme.surface,
-      borderRadius: BorderRadius.circular(16),
-      clipBehavior: Clip.antiAlias,
-      child: Column(children: children),
     );
   }
 }

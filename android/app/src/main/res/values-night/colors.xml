@@ -10,4 +10,7 @@
     <color name="widget_ring_high">#FFF08A85</color>
     <color name="widget_ring_mid">#FFE8B661</color>
     <color name="widget_ring_low">#FF93A49E</color>
+    <color name="widget_row_ripple">#335CC7A8</color>
+    <!-- 深色下胶囊要更亮一档才看得见轮廓（深底上叠淡绿几乎等于没有） -->
+    <color name="widget_chip_bg">#265CC7A8</color>
 </resources>

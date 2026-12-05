@@ -1,0 +1,22 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  标题行里那颗「排序」胶囊的背景：淡淡的品牌绿圆角块。
+
+  用 ripple 而不是纯 shape：它是卡片上唯一一个「点了会变状态」的控件，
+  手指按下去有反馈才不像一行静态文字。mask 用圆角，波纹不会溢出到胶囊外面。
+-->
+<ripple xmlns:android="http://schemas.android.com/apk/res/android"
+    android:color="@color/widget_row_ripple">
+    <item android:id="@android:id/mask">
+        <shape android:shape="rectangle">
+            <solid android:color="#FF000000" />
+            <corners android:radius="7dp" />
+        </shape>
+    </item>
+    <item>
+        <shape android:shape="rectangle">
+            <solid android:color="@color/widget_chip_bg" />
+            <corners android:radius="7dp" />
+        </shape>
+    </item>
+</ripple>

@@ -2,7 +2,8 @@
 <!--
   桌面小组件的声明。
 
-  * 最小尺寸按 4x2 给（250dp x 110dp），用户可以把高度拉大，行数会跟着变；
+  * 最小尺寸按 4x2 给（250dp x 110dp），用户可以把高度拉大：列表是
+    ListView，卡片多高就显示多少行，多出来的可以上下滑动；
   * updatePeriodMillis 是系统允许的最小值 30 分钟兜底刷新（刷新主要在 App 内
     数据变化时立刻触发，这里只防止「过了零点」还显示昨天的列表）；
   * targetCellWidth/Height 和 previewLayout 是 Android 12+ 的属性，
@@ -15,7 +16,7 @@
     android:minResizeHeight="110dp"
     android:minResizeWidth="250dp"
     android:minWidth="250dp"
-    android:previewLayout="@layout/widget_todo"
+    android:previewLayout="@layout/widget_todo_preview"
     android:resizeMode="horizontal|vertical"
     android:targetCellHeight="2"
     android:targetCellWidth="4"

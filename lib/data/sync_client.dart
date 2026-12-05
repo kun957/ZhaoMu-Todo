@@ -4,6 +4,12 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+import 'sync_exception.dart';
+
+// 异常定义搬到 `sync_exception.dart` 了：网盘同步也要抛同一种异常。
+// 这里 export 出去，所有 `import 'sync_client.dart'` 的旧代码不用改。
+export 'sync_exception.dart';
+
 /// 同步接口返回的一条变更。
 class RemoteChange {
   const RemoteChange({
@@ -478,25 +484,6 @@ class AccountInfo {
       ],
     );
   }
-}
-
-/// 同步接口调用失败。
-///
-/// [retryable] 区分「网络抖动、稍后重试可能成功」和「地址错了、token 不对，
-/// 重试也没用」—— 前者自动退避重试，后者直接把原因展示给用户。
-class SyncApiException implements Exception {
-  const SyncApiException(
-    this.message, {
-    this.statusCode,
-    this.retryable = false,
-  });
-
-  final String message;
-  final int? statusCode;
-  final bool retryable;
-
-  @override
-  String toString() => message;
 }
 
 /// 创建 [SyncClient] 的工厂。测试里换成带 MockClient 的版本；生产环境

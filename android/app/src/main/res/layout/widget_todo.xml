@@ -2,9 +2,14 @@
 <!--
   桌面小组件「今日待办」的卡片布局。
 
-  这里只放固定的骨架：标题行 + 空列表容器 + 空状态文字。
-  每一行待办由 TodoWidgetRenderer 在刷新时用 RemoteViews.addView 动态加进来，
-  行数按小组件当前高度算，所以 4x2 和 4x4 都能显示得下。
+  列表用 ListView 而不是 LinearLayout：RemoteViews 不支持 ScrollView，
+  想让超出一屏的待办能用手指滑出来，只有集合视图（ListView + RemoteViewsService）
+  这一条路 —— 行数由系统按卡片的实际高度裁，多出来的往上滑就能看到，
+  不再需要在代码里估算「这个高度能放几行」（那种估算要么少算、底部空一块，
+  要么多算、最后一行被裁掉半截）。
+
+  行数据由 TodoWidgetService 提供；本布局只放固定的骨架：
+  标题行 + 可滑动列表 + 列表为空时的提示。
 
   RemoteViews 只支持有限的 View，别在这里换用 ConstraintLayout / Compose。
 -->
@@ -19,7 +24,7 @@
     android:paddingEnd="10dp"
     android:paddingBottom="6dp">
 
-    <!-- 标题行：圆点 + 「今天」 + 右侧日期 -->
+    <!-- 标题行：圆点 + 「今天」 + 右侧「日期 · 共 N 条」 -->
     <LinearLayout
         android:id="@+id/widget_header"
         android:layout_width="match_parent"
@@ -43,30 +48,66 @@
             android:textColor="@color/widget_title"
             android:textSize="13sp" />
 
+        <!--
+          排序胶囊：上面写着当前用的是哪种排序，点一下换下一种
+          （时间 → 紧急 → 自定义 → 时间）。文案由 TodoWidgetRenderer 填。
+          胶囊在标题行里，而标题行整个挂着「打开 App」——子 View 有自己的
+          点击意图，所以点胶囊不会顺带打开 App。
+        -->
+        <TextView
+            android:id="@+id/widget_sort"
+            android:layout_width="wrap_content"
+            android:layout_height="20dp"
+            android:layout_marginStart="8dp"
+            android:background="@drawable/widget_chip_bg"
+            android:contentDescription="@string/widget_sort_action"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:text="@string/widget_sort_time"
+            android:textColor="@color/widget_accent"
+            android:textSize="9.5sp" />
+
         <TextView
             android:id="@+id/widget_date"
             android:layout_width="0dp"
             android:layout_height="wrap_content"
             android:layout_weight="1"
+            android:ellipsize="end"
             android:gravity="end"
+            android:maxLines="1"
             android:textColor="@color/widget_muted"
             android:textSize="10.5sp" />
     </LinearLayout>
 
-    <!-- 待办行容器：刷新时整块重建 -->
-    <LinearLayout
+    <!--
+      可滑动的待办列表：高度吃掉标题行剩下的全部空间。
+      行数不在这里写死，系统按真实高度摆几行就几行，剩下的靠滑动。
+    -->
+    <ListView
         android:id="@+id/widget_list"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
+        android:layout_height="0dp"
         android:layout_marginTop="2dp"
-        android:orientation="vertical" />
+        android:layout_weight="1"
+        android:cacheColorHint="@android:color/transparent"
+        android:clipToPadding="false"
+        android:divider="@null"
+        android:dividerHeight="0dp"
+        android:listSelector="@android:color/transparent"
+        android:overScrollMode="never"
+        android:scrollbars="none" />
 
-    <!-- 没有待办 / 读不到数据时的提示 -->
+    <!--
+      没有待办 / 读不到数据时的提示：作为列表的 empty view，列表里有内容时
+      系统会自动把它藏起来，不需要每次刷新手动切可见性。
+    -->
     <TextView
         android:id="@+id/widget_message"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
-        android:paddingTop="6dp"
+        android:paddingTop="8dp"
         android:textColor="@color/widget_muted"
         android:textSize="11.5sp"
         android:visibility="gone" />
