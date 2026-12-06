@@ -2,6 +2,13 @@
     <!-- 云同步必须联网：缺了这条，release 包一发请求就报「连接失败」 -->
     <uses-permission android:name="android.permission.INTERNET"/>
     <!--
+      App 内更新：下载完安装包后要把文件交给系统安装器。
+      没有这条权限，startActivity(ACTION_VIEW) 会被系统直接拦掉，表现为
+      「点了安装毫无反应」。声明了也仍需用户在设置里允许「安装未知应用」，
+      首次会引导他去开（见 MainActivity.openInstallPermissionSettings）。
+    -->
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES"/>
+    <!--
       只读系统日历：在「日程概览」里叠加显示手机上的日程。
       注意：WRITE_CALENDAR 必须声明，哪怕我们只读不写。
       原因：device_calendar 插件的 arePermissionsGranted() 要求
@@ -98,6 +105,23 @@
             android:name=".TodoWidgetService"
             android:exported="false"
             android:permission="android.permission.BIND_REMOTEVIEWS"/>
+        <!--
+          更新包的 FileProvider。
+
+          安装器是另一个进程，读不了本应用私有目录，只能拿到一个 content:// 授权。
+          暴露范围由 res/xml/file_paths.xml 限定成 cache/updates/ 一层，别的私有
+          文件（笔记图片、数据库备份）不会被顺带交出去。
+          exported=false + grantUriPermissions：只有拿到显式授权的 Intent 才能读。
+        -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths"/>
+        </provider>
         <!-- Don't delete the meta-data below.
              This is used by the Flutter tool to generate GeneratedPluginRegistrant.java -->
         <meta-data

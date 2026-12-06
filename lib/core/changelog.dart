@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.16';
+const String kAppVersion = '0.19.18';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 92;
+const int kAppBuild = 94;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,62 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.18',
+    date: '2026-12-06',
+    title: '更新日志的分组图标换了，和每条内容不再撞脸',
+    summary: '「新功能 / 优化 / 修复」那行小标题和下面每一条以前用的是同一个图标，'
+        '一屏里同一个形状重复好几次，反而看不出哪儿是分组。'
+        '现在小标题换成带底色的方框图标，和条目彻底分开。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '「更新日志」里「新功能」「优化」「修复」那行小标题换成了带底色的方形小图标'
+        '（火箭 / 调节滑块 / 虫子），和下面每条前面的图标彻底分开：'
+        '哪一行是分组、哪一条是具体改动，扫一眼就分得清。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '每条前面的小图标照旧：亮点是新增、上升箭头是变好、扳手是修好，'
+        '只是不再和分组标题撞在一起。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.17',
+    date: '2026-12-06',
+    title: '更新不用再去浏览器了：应用内下载，下完直接装',
+    summary: '点「立即更新」之后安装包直接在应用里下载，有进度条、大小和速度，'
+        '下完自动调起系统安装界面，点一次「安装」就完成，不用再跳浏览器、'
+        '也不用去下载列表里翻那个安装包。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '点「立即更新」不再跳到浏览器：安装包在应用内下载，能看到进度条、'
+        '已下载大小和当前速度，下完自动调起系统安装界面，点一次「安装」就完成。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '第一次更新时会引导你打开「允许安装未知应用」。这是 Android 对侧载应用的'
+        '规定，同一个开关只需打开一次，之后每次更新都直接下载安装。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '下载中途断了不用从头再来：重新进入更新会从断掉的地方接着下，'
+        '已经下过的部分不会白费。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '安装包改为经自家的服务器中转下载。以前是直连 GitHub，国内网络下经常'
+        '只有几十 KB/s、下到一半断流；现在走的链路和同步一样，稳定得多。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '更新失败时能看清是哪一步出的问题——没网、存储空间不足、还是被系统拦了，'
+        '每种情况给的提示和下一步操作都不一样，也都能一键改走浏览器下载。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.16',
     date: '2026-12-06',

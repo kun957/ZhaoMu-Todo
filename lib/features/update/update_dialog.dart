@@ -1,11 +1,15 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/apk_updater.dart';
 import '../../core/changelog.dart';
 import '../../core/version_check.dart';
 
 /// 用户在更新橱窗里的选择。
 enum UpdateAction {
-  /// 去下载安装包（打开浏览器）。
+  /// 下载并安装新版本。
+  ///
+  /// Android 上走应用内下载 + 系统安装器（见 `startUpdateInstall`），
+  /// 桌面和 Web 仍旧把安装包链接交给系统默认程序。
   download,
 
   /// 待会儿再说：本次使用内不再弹，横幅保留。
@@ -347,14 +351,23 @@ class _Body extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 10),
-        Text(
-          info.force
-              ? '这一版需要更新后才能继续使用。覆盖安装即可，任务和专注记录都会保留。'
-              : '点「立即更新」会在浏览器里下载安装包，覆盖安装即可，任务和专注记录都会保留。',
-          style: muted,
-        ),
+        Text(_footnote(info), style: muted),
       ],
     );
+  }
+
+  /// 最后那句「点了会发生什么」。
+  ///
+  /// 平台必须分开写：Android 已经是应用内下载 + 直接调起安装器，再说
+  /// 「会在浏览器里下载」就是骗人；桌面上那句话仍然准确。
+  static String _footnote(UpdateInfo info) {
+    if (info.force) {
+      return '这一版需要更新后才能继续使用。覆盖安装即可，任务和专注记录都会保留。';
+    }
+    if (ApkUpdater.supported) {
+      return '点「立即更新」会在这里下载，下完点一次「安装」就行。任务和专注记录都会保留。';
+    }
+    return '点「立即更新」会在浏览器里下载安装包，覆盖安装即可，任务和专注记录都会保留。';
   }
 }
 

@@ -174,9 +174,12 @@ class _VersionCard extends StatelessWidget {
   }
 }
 
-/// 一个分组标题：类型图标 + 「新功能 / 优化 / 修复」+ 一条细线。
+/// 一个分组标题：一枚方形徽标 + 「新功能 / 优化 / 修复」+ 一条细线。
 ///
-/// 图标和每条前面的那个是同一套：看到 ✨ 就知道下面这几条都是新功能。
+/// 标题的图标（[_headerIconFor]）和每条前面的（[_itemIconFor]）刻意不一样：
+/// 标题回答「这一组是什么」，条目回答「这一条具体做了什么」。以前两处共用一个
+/// 图标，一屏里同一形状要重复五六次，标题那一行反而被摊平、看不出分组 ——
+/// 现在标题是一枚带底色的方块，图标本身也更「类目」（火箭 / 滑块 / 虫子）。
 /// 右侧那条细线不是为了装饰 —— 一版里三组都出现时，它把「上一条」和
 /// 「下一个标题」切开，否则大白话的条目会连成一片，读者分不清归到哪组。
 class _KindHeader extends StatelessWidget {
@@ -193,12 +196,25 @@ class _KindHeader extends StatelessWidget {
     final scheme = theme.colorScheme;
     final color = _colorFor(kind, scheme);
 
+    // 底色是类型色兑一点透明度：浅色下 0.14 就够，深色下同一档几乎看不见，
+    // 单独抬到 0.22 —— 方块的「有底」是它和下面那些细图标拉开层级的唯一手段。
+    final badgeAlpha = theme.brightness == Brightness.dark ? 0.22 : 0.14;
+
     return Padding(
-      padding: EdgeInsets.only(top: first ? 0 : 10, bottom: 2),
+      padding: EdgeInsets.only(top: first ? 0 : 12, bottom: 5),
       child: Row(
         children: [
-          Icon(_iconFor(kind), size: 14, color: color),
-          const SizedBox(width: 5),
+          Container(
+            width: 22,
+            height: 22,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: color.withValues(alpha: badgeAlpha),
+              borderRadius: BorderRadius.circular(7),
+            ),
+            child: Icon(_headerIconFor(kind), size: 14, color: color),
+          ),
+          const SizedBox(width: 7),
           Text(
             kind.label,
             style: theme.textTheme.labelLarge?.copyWith(
@@ -221,6 +237,8 @@ class _KindHeader extends StatelessWidget {
 }
 
 /// 一条变化：类型小图标 + 正文。
+///
+/// 这里的图标是「动作」视角，比标题那枚更细、更轻：亮点 / 上升箭头 / 扳手。
 class _ChangeRow extends StatelessWidget {
   const _ChangeRow({required this.item});
 
@@ -238,7 +256,7 @@ class _ChangeRow extends StatelessWidget {
           Padding(
             padding: const EdgeInsets.only(top: 3),
             child: Icon(
-              _iconFor(item.kind),
+              _itemIconFor(item.kind),
               size: 15,
               color: _colorFor(item.kind, theme.colorScheme),
             ),
@@ -253,8 +271,22 @@ class _ChangeRow extends StatelessWidget {
   }
 }
 
-/// 类型 → 图标：新功能用「亮点」，优化用「上升箭头」，修复用「扳手」。
-IconData _iconFor(ChangeKind kind) => switch (kind) {
+/// 分组标题的图标：代表「这一类是什么」——火箭（新功能）、
+/// 调节滑块（优化）、虫子（修复）。
+///
+/// 用实心图标 + 方块底色，和下面那套描边小图标在形状和分量上都分得开。
+IconData _headerIconFor(ChangeKind kind) => switch (kind) {
+      ChangeKind.feature => Icons.rocket_launch,
+      ChangeKind.improve => Icons.tune,
+      ChangeKind.fix => Icons.bug_report,
+    };
+
+/// 单条内容的图标：代表「这一条做了什么」——亮点（新增）、
+/// 上升箭头（变好）、扳手（修好）。
+///
+/// 和 [_headerIconFor] 不重合是有意的：同一版里两组图标若长得一样，
+/// 读者只能靠位置判断层级，扫一眼分不清哪行是标题、哪行是内容。
+IconData _itemIconFor(ChangeKind kind) => switch (kind) {
       ChangeKind.feature => Icons.auto_awesome_outlined,
       ChangeKind.improve => Icons.trending_up_rounded,
       ChangeKind.fix => Icons.build_outlined,

@@ -1,10 +1,10 @@
-import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/changelog.dart';
 import '../../../core/version_check.dart';
 import '../../update/update_dialog.dart';
+import '../../update/update_install_dialog.dart';
 
 /// 设置页「关于」里的版本与更新入口。
 ///
@@ -47,7 +47,7 @@ class CheckUpdateTile extends ConsumerWidget {
         stale: state.failed,
       );
       if (action == UpdateAction.download && context.mounted) {
-        await _download(context, info);
+        await startUpdateInstall(context, info);
       }
       return;
     }
@@ -85,24 +85,6 @@ class CheckUpdateTile extends ConsumerWidget {
       case null:
         return '没查到版本信息，稍后再试';
     }
-  }
-
-  /// 打开下载页；打不开就把链接复制到剪贴板。
-  ///
-  /// 这条路是从设置页走的，「点了没反应」比「告诉用户怎么做」更糟，
-  /// 所以唤起浏览器失败时不静默：兜住异常，把地址直接交到剪贴板。
-  Future<void> _download(BuildContext context, UpdateInfo info) async {
-    final target = info.url.isNotEmpty ? info.url : info.page;
-    final opened = await openDownloadPage(target);
-    if (opened || !context.mounted) return;
-
-    await Clipboard.setData(ClipboardData(text: target));
-    if (!context.mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(content: Text('没能唤起浏览器，下载地址已复制，粘贴到浏览器打开即可')),
-      );
   }
 }
 

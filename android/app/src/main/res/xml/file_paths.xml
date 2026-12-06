@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  FileProvider 的暴露范围（配合 AndroidManifest 里的 androidx FileProvider）。
+
+  只放开 cache/updates/ 这一层：App 内更新把 APK 下到 getTemporaryDirectory()
+  下的 updates 子目录，安装器只需要读到这个文件。**不要**写成 "." 或加上
+  files-path —— 那会把笔记图片、数据库备份一起暴露给任何拿到授权的应用。
+-->
+<paths>
+    <cache-path name="updates" path="updates/"/>
+</paths>

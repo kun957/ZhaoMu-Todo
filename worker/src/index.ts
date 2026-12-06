@@ -525,16 +525,123 @@ async function latestTagViaRedirect(repo: string): Promise<string | null> {
  * `zhaomu-todo-<版本>-windows-setup.exe`），所以兜底分支可以安全地拼。
  * 命名规则要是改了，这里和 AGENTS.md 要一起改。
  */
+function assetName(version: string, platform: 'android' | 'windows'): string {
+  return platform === 'windows'
+    ? `zhaomu-todo-${version}-windows-setup.exe`
+    : `zhaomu-todo-${version}.apk`;
+}
+
 function guessAssetUrl(
   repo: string,
   version: string,
   platform: 'android' | 'windows',
 ): string {
-  const name =
+  return `https://github.com/${repo}/releases/download/v${version}/${assetName(version, platform)}`;
+}
+
+/**
+ * App 安装包的中转下载地址。
+ *
+ * 不让客户端直连 GitHub：`releases/download` 在国内经常几十 KB/s 甚至断流，
+ * 45 MB 的包在 App 内下一半失败，比跳浏览器更糟。经本 Worker 流式转发后走的是
+ * Cloudflare 边缘（用户同步本来就通），也支持 Range 续传。
+ */
+function appDownloadUrl(
+  origin: string,
+  platform: 'android' | 'windows',
+  version: string,
+): string {
+  return `${origin}/app/download?platform=${platform}&version=${encodeURIComponent(version)}`;
+}
+
+/**
+ * 安装包下载：把 GitHub Release 的资产流式转发给客户端。
+ *
+ * 三条设计：
+ *
+ * 1. **流式转发，不缓冲**。45 MB 全读进内存会把 Worker 直接撑爆，这里把
+ *    `upstream.body` 原样接出去，只手改响应头。
+ * 2. **透传 Range**。客户端断点续传靠它；自己重拼 Range 会让续传退化成
+ *    从头下，等于没做。
+ * 3. **失败 302 回 GitHub**。中转出问题（资产被删、边缘到 GitHub 抽风）时
+ *    不能给用户一个死链，退回原地址至少还能下。
+ */
+async function handleAppDownload(
+  req: Request,
+  url: URL,
+  env: Env,
+): Promise<Response> {
+  const platform: 'android' | 'windows' =
+    (url.searchParams.get('platform') ?? '').trim().toLowerCase() === 'windows'
+      ? 'windows'
+      : 'android';
+  const repo = (env.RELEASE_REPO ?? 'kun957/ZhaoMu-Todo').trim();
+  const version = (url.searchParams.get('version') ?? '')
+    .trim()
+    .replace(/^v/i, '');
+
+  // 版本号会被拼进上游 URL，只放行点分数字：放任 `..` 或 `/` 进来，
+  // 这个路由就成了任意地址的代理。
+  if (!/^\d+(\.\d+){0,3}$/.test(version)) {
+    return json({ error: 'bad_version' }, 400);
+  }
+
+  const upstreamUrl = guessAssetUrl(repo, version, platform);
+  const upstreamHeaders: Record<string, string> = {
+    'user-agent': 'zhaomu-todo-worker',
+  };
+  const range = req.headers.get('range');
+  if (range) upstreamHeaders.range = range;
+
+  let upstream: Response | null = null;
+  try {
+    upstream = await fetch(upstreamUrl, {
+      headers: upstreamHeaders,
+      redirect: 'follow',
+    });
+  } catch (err) {
+    console.warn('安装包中转失败', err);
+  }
+
+  // 206 是 Range 命中的正常结果，不能并进 `!ok` 判成失败
+  if (!upstream || (!upstream.ok && upstream.status !== 206)) {
+    if (upstream) console.warn('安装包上游返回', upstream.status, upstreamUrl);
+    return Response.redirect(upstreamUrl, 302);
+  }
+
+  const out = new Headers();
+  out.set(
+    'content-type',
     platform === 'windows'
-      ? `zhaomu-todo-${version}-windows-setup.exe`
-      : `zhaomu-todo-${version}.apk`;
-  return `https://github.com/${repo}/releases/download/v${version}/${name}`;
+      ? 'application/octet-stream'
+      : 'application/vnd.android.package-archive',
+  );
+  out.set(
+    'content-disposition',
+    `attachment; filename="${assetName(version, platform)}"`,
+  );
+  // 同一版本的文件不会再变，让浏览器和中间层敢多缓存一会儿
+  out.set('cache-control', 'public, max-age=86400');
+  out.set('access-control-allow-origin', '*');
+  out.set(
+    'access-control-expose-headers',
+    'content-length, content-range, accept-ranges',
+  );
+  for (const key of [
+    'content-length',
+    'content-range',
+    'accept-ranges',
+    'etag',
+    'last-modified',
+  ]) {
+    const value = upstream.headers.get(key);
+    if (value) out.set(key, value);
+  }
+
+  return new Response(upstream.body, {
+    status: upstream.status === 206 ? 206 : 200,
+    headers: out,
+  });
 }
 
 /**
@@ -591,7 +698,11 @@ async function handleAppLatest(url: URL, env: Env): Promise<Response> {
       payload = {
         platform,
         version,
-        url: asset?.browser_download_url ?? release.html_url ?? '',
+        // 一律给中转地址，不把 GitHub 直链交给客户端：直链在国内的速度
+        // 撑不起 App 内下载。中转挂了这条路由会 302 回原地址。
+        url: asset
+          ? appDownloadUrl(url.origin, platform, version)
+          : release.html_url ?? '',
         size: asset?.size ?? null,
         notes: summarizeReleaseNotes(body),
         detail: parseReleaseBlocks(body),
@@ -612,7 +723,7 @@ async function handleAppLatest(url: URL, env: Env): Promise<Response> {
       payload = {
         platform,
         version: atom.version,
-        url: guessAssetUrl(repo, atom.version, platform),
+        url: appDownloadUrl(url.origin, platform, atom.version),
         size: null,
         notes: atom.notes,
         detail: atom.detail,
@@ -630,7 +741,7 @@ async function handleAppLatest(url: URL, env: Env): Promise<Response> {
       payload = {
         platform,
         version,
-        url: guessAssetUrl(repo, version, platform),
+        url: appDownloadUrl(url.origin, platform, version),
         size: null,
         notes: [],
         detail: [],
@@ -3666,6 +3777,15 @@ export default {
     // 订阅/登录态影响 —— 提示「有新版本」的前提是用户还能打得开 App。
     if (req.method === 'GET' && url.pathname === '/app/latest') {
       return handleAppLatest(url, env);
+    }
+
+    // 安装包下载中转。同样放在鉴权之前：下载不该要求任何账号。
+    // HEAD 也放行 —— 客户端下之前可能先探一下大小和是否支持 Range。
+    if (
+      (req.method === 'GET' || req.method === 'HEAD') &&
+      url.pathname === '/app/download'
+    ) {
+      return handleAppDownload(req, url, env);
     }
 
     // ---- 管理面板：独立域名上的页面与登录 ----

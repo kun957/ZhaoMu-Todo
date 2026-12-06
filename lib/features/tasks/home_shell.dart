@@ -6,7 +6,6 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
-import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/legacy.dart';
@@ -28,6 +27,7 @@ import '../settings/settings_page.dart';
 import '../settings/sync_page.dart';
 import '../stats/stats_page.dart';
 import '../update/update_dialog.dart';
+import '../update/update_install_dialog.dart';
 import 'day_page.dart';
 import 'floating_card.dart';
 import 'task_providers.dart';
@@ -546,18 +546,13 @@ class _HomeShellState extends ConsumerState<HomeShell>
   }
 
   /// 打开下载页；打不开就把链接复制到剪贴板，别让用户对着一条点不动的横幅。
+  /// 用户要更新：Android 走应用内下载 + 系统安装器，桌面把安装包交给系统。
+  ///
+  /// 具体分派见 `startUpdateInstall` —— 首页横幅、设置页、手动检查三条路
+  /// 共用同一套行为，不各自实现一遍。
   Future<void> _openUpdate(UpdateInfo info) async {
-    final target = info.url.isNotEmpty ? info.url : info.page;
-    final opened = await openDownloadPage(target);
-    if (opened || !mounted) return;
-
-    await Clipboard.setData(ClipboardData(text: target));
     if (!mounted) return;
-    ScaffoldMessenger.of(context)
-      ..hideCurrentSnackBar()
-      ..showSnackBar(
-        const SnackBar(content: Text('没能唤起浏览器，下载地址已复制，粘贴到浏览器打开即可')),
-      );
+    await startUpdateInstall(context, info);
   }
 
   /// 首页顶部的「备份目录未授权」提示条。

@@ -14,6 +14,8 @@ import android.os.Build
 import android.os.Environment
 import android.provider.DocumentsContract
 import android.provider.MediaStore
+import android.provider.Settings
+import androidx.core.content.FileProvider
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
 import io.flutter.plugin.common.MethodChannel
@@ -175,7 +177,7 @@ class MainActivity : FlutterActivity() {
         // 冷启动（App 没在跑）时，intent 里可能已经带着「要看哪条任务」。
         readWidgetTask(intent)
 
-        // App 级操作。目前只有一个：用系统浏览器打开更新下载页。
+        // App 级操作：打开链接、拉起微信扫码、安装更新包。
         //
         // 为什么不引 url_launcher：需求就这一条，多背一个原生依赖不划算；
         // 而且个别定制 ROM 没有默认浏览器时插件会抛异常，这里直接调 Intent
@@ -185,6 +187,10 @@ class MainActivity : FlutterActivity() {
                 when (call.method) {
                     "openUrl" -> result.success(openUrl(call.argument<String>("url")))
                     "openWechatScan" -> result.success(openWechatScanner())
+                    "installApk" -> result.success(installApk(call.argument<String>("path")))
+                    "canInstallPackages" -> result.success(canInstallPackages())
+                    "openInstallPermissionSettings" ->
+                        result.success(openInstallPermissionSettings())
                     else -> result.notImplemented()
                 }
             }
@@ -236,6 +242,79 @@ class MainActivity : FlutterActivity() {
         } catch (e: Exception) {
             false
         }
+    }
+
+    /**
+     * 把已下载好的 APK 交给系统安装器。
+     *
+     * Android 8.0 起应用不能自己装包：任何安装都必须过系统那个「是否安装」
+     * 弹框，由用户确认一次。这是系统安全设计，root / 系统签名之外绕不过去。
+     * 能做的是把「去浏览器下载 → 在文件管理器里找安装包」这两步省掉：
+     * 用 FileProvider 把私有目录里的文件授权给安装器，用户只需点「安装」。
+     *
+     * 返回：
+     * - `installed`：已拉起安装器（用户随后会看到系统弹框）
+     * - `need_permission`：还没允许「安装未知应用」，Dart 侧要引导去开
+     * - `no_file`：文件不存在或大小为 0（下载没写完）
+     * - `no_installer`：设备上没有能处理 APK 的安装器（极少数定制 ROM）
+     */
+    private fun installApk(raw: String?): String {
+        val file = File(raw?.trim().orEmpty())
+        if (!file.isFile || file.length() <= 0L) return "no_file"
+        if (!canInstallPackages()) return "need_permission"
+        return try {
+            val uri = FileProvider.getUriForFile(this, "$packageName.fileprovider", file)
+            startActivity(
+                Intent(Intent.ACTION_VIEW).apply {
+                    setDataAndType(uri, "application/vnd.android.package-archive")
+                    // 少了这个标志，安装器读不到 content:// 指向的文件，
+                    // 表现是弹框里显示「解析安装包出现问题」
+                    addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+            )
+            "installed"
+        } catch (e: Exception) {
+            "no_installer"
+        }
+    }
+
+    /** 现在是否允许安装来自本应用的未知来源安装包。 */
+    private fun canInstallPackages(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            packageManager.canRequestPackageInstalls()
+        } else {
+            // 8.0 之前是全局「未知来源」开关，没有按应用区分的查询接口，
+            // 直接交给安装器，系统会自己拦。
+            true
+        }
+
+    /**
+     * 跳到「允许安装未知应用」的开关页，并直接定位到本应用。
+     *
+     * 国产 ROM 上这个页面的实现五花八门，带 package 参数的 Intent 有时没有
+     * 应用接手。逐级退到「未知来源总开关」和「安全设置」，至少让用户能自己
+     * 找到，而不是点了没反应。
+     */
+    private fun openInstallPermissionSettings(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
+        val candidates = listOf(
+            Intent(
+                Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                Uri.parse("package:$packageName"),
+            ),
+            Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES),
+            Intent(Settings.ACTION_SECURITY_SETTINGS),
+        )
+        for (candidate in candidates) {
+            try {
+                startActivity(candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return true
+            } catch (e: Exception) {
+                // 这个 ROM 没这个页面，试下一个
+            }
+        }
+        return false
     }
 
     /**
@@ -1282,9 +1361,10 @@ class MainActivity : FlutterActivity() {
         private const val WIDGET_CHANNEL = "cn.lighttodo.todo/widget"
 
         /**
-         * App 级操作通道（目前只有 openUrl）。
+         * App 级操作通道：打开链接、拉起微信扫码、安装更新包。
          *
-         * Dart 侧在 lib/core/version_check.dart 的 `openDownloadPage`。
+         * Dart 侧在 lib/core/version_check.dart（`openDownloadPage`）
+         * 和 lib/core/apk_updater.dart（下载、安装、权限引导）。
          */
         private const val APP_CHANNEL = "cn.lighttodo.todo/app"
 
