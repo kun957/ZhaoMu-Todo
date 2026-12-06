@@ -6,6 +6,7 @@ import 'dart:convert';
 
 import 'package:flutter/foundation.dart'
     show TargetPlatform, defaultTargetPlatform, kIsWeb;
+import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:window_manager/legacy.dart';
@@ -13,6 +14,7 @@ import 'package:window_manager/legacy.dart';
 import '../../core/day.dart';
 import '../../core/desktop_shell.dart';
 import '../../core/theme_controller.dart';
+import '../../core/version_check.dart';
 import '../../data/auto_backup.dart';
 import '../../data/backup_service.dart';
 import '../../data/home_widget.dart';
@@ -25,9 +27,11 @@ import '../settings/purchase_page.dart';
 import '../settings/settings_page.dart';
 import '../settings/sync_page.dart';
 import '../stats/stats_page.dart';
+import '../update/update_dialog.dart';
 import 'day_page.dart';
 import 'floating_card.dart';
 import 'task_providers.dart';
+import 'widgets/update_banner.dart';
 
 /// 应用外壳：窄屏用底部导航，宽屏自动切成左侧导航栏。
 ///
@@ -100,6 +104,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
     _homeWidget = ref.read(homeWidgetProvider);
     unawaited(_homeWidget!.onAppResumed());
     _scheduleMidnightRefresh();
+    // 版本检查：晚几秒再问，别和启动时的同步抢带宽、也别拖慢首屏。
+    // 控制器内部有 6 小时一次的节流，失败静默，所以这里不用管结果。
+    unawaited(_checkUpdateLater());
     // 等第一帧画完再弹「找到自动备份」的对话框，避免和启动动画抢焦点。
     // 演示模式下不弹：那会盖住要截的云同步页。
     if (_demoPage == 'sync') {
@@ -482,6 +489,77 @@ class _HomeShellState extends ConsumerState<HomeShell>
       );
   }
 
+  /// 启动后延迟几秒再查版本。
+  ///
+  /// 放到首帧之后：同步在启动时会拉一轮网络，版本检查没必要跟它抢带宽；
+  /// 用户也不会在开屏那一两秒里就去找「有新版本」。
+  Future<void> _checkUpdateLater() async {
+    await Future<void>.delayed(const Duration(seconds: 5));
+    if (!mounted) return;
+    await ref.read(updateCheckProvider.notifier).checkIfDue();
+    if (!mounted) return;
+    await _maybePromptUpdate();
+  }
+
+  /// 自动查到新版本时弹更新橱窗。
+  ///
+  /// 判断走 [UpdateCheckState.shouldAutoPrompt]，而不是「这次查到了才弹」：
+  /// 断网启动时检查会被节流跳过，但缓存里已知的版本照样该提醒 —— 用户没网
+  /// 不代表他不想装新版。
+  Future<void> _maybePromptUpdate() async {
+    final notifier = ref.read(updateCheckProvider.notifier);
+    final state = ref.read(updateCheckProvider);
+    final info = state.latest;
+    if (info == null || !state.shouldAutoPrompt) return;
+
+    final action = await showUpdateDialog(
+      context,
+      info,
+      // 自动弹的才给「今天不再提醒」：用户没主动问，打扰他了就该有出口
+      allowMuteToday: true,
+    );
+    if (!mounted) return;
+
+    switch (action) {
+      case UpdateAction.download:
+        await _openUpdate(info);
+      case UpdateAction.later:
+        notifier.snoozeThisSession();
+      case UpdateAction.muteToday:
+        await notifier.muteToday();
+      case null:
+        // 点外部或返回键关掉：当作「稍后」，但这一版 banner 还挂着
+        break;
+    }
+  }
+
+  /// 首页顶部的「有新版本」提示条（外观见 [UpdateBanner]）。
+  Widget _updateBanner({required bool isFirst}) {
+    final info = ref.watch(updateCheckProvider).latest;
+    if (info == null) return const SizedBox.shrink();
+    return UpdateBanner(
+      info: info,
+      isFirst: isFirst,
+      onOpen: () => _openUpdate(info),
+      onDismiss: () => ref.read(updateCheckProvider.notifier).dismissBanner(),
+    );
+  }
+
+  /// 打开下载页；打不开就把链接复制到剪贴板，别让用户对着一条点不动的横幅。
+  Future<void> _openUpdate(UpdateInfo info) async {
+    final target = info.url.isNotEmpty ? info.url : info.page;
+    final opened = await openDownloadPage(target);
+    if (opened || !mounted) return;
+
+    await Clipboard.setData(ClipboardData(text: target));
+    if (!mounted) return;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        const SnackBar(content: Text('没能唤起浏览器，下载地址已复制，粘贴到浏览器打开即可')),
+      );
+  }
+
   /// 首页顶部的「备份目录未授权」提示条。
   ///
   /// 背景一直铺到状态栏下面，所以顶部 padding 加上了状态栏高度。
@@ -537,6 +615,21 @@ class _HomeShellState extends ConsumerState<HomeShell>
     );
   }
 
+  /// tab 图标；[dot] 为 true 时在右上角挂一个小圆点。
+  ///
+  /// 用圆点而不是数字角标：这不是「待办数量」，只是「设置里有东西可看」的
+  /// 弱提示。用户把首页横幅关掉之后，也只有它还能告诉用户有新版本。
+  Widget _tabIcon(IconData data, {required bool dot}) {
+    final icon = Icon(data);
+    return dot
+        ? Badge(
+            backgroundColor: Theme.of(context).colorScheme.error,
+            smallSize: 7,
+            child: icon,
+          )
+        : icon;
+  }
+
   Widget _buildShell(BuildContext context) {
     final index = ref.watch(homeTabProvider);
     final wide = MediaQuery.sizeOf(context).width >= 900;
@@ -547,13 +640,23 @@ class _HomeShellState extends ConsumerState<HomeShell>
     final showBackupHint =
         !kIsWeb && index == 0 && folderAccess.value == false;
 
+    // 有新版本时，首页顶部挂一条不打断操作的横幅。
+    // 只在首页出现：切到日历/专注时不占地方，也不打断正在进行的事。
+    final updateState = ref.watch(updateCheckProvider);
+    final showUpdateBanner = index == 0 && updateState.showBanner;
+    // 设置 tab 上的小圆点：横幅关掉之后，这是唯一还能发现新版本的地方。
+    // 不看 dismissed：用户关掉的是「横幅」，不是「有新版本」这件事本身。
+    final settingsDot = updateState.hasUpdate;
+    final hasHint = showBackupHint || showUpdateBanner;
+
     final pages = IndexedStack(index: index, children: _pages);
     final body = Column(
       children: [
         if (showBackupHint) _backupFolderHint(),
+        if (showUpdateBanner) _updateBanner(isFirst: !showBackupHint),
         Expanded(
           // 提示条已经占掉了状态栏那块高度，页面自己就别再留一遍顶部 padding。
-          child: showBackupHint
+          child: hasHint
               ? MediaQuery.removePadding(
                   context: context,
                   removeTop: true,
@@ -571,11 +674,17 @@ class _HomeShellState extends ConsumerState<HomeShell>
           selectedIndex: index,
           onDestinationSelected: _onTabSelected,
           destinations: [
-            for (final tab in _tabs)
+            for (var i = 0; i < _tabs.length; i++)
               NavigationDestination(
-                icon: Icon(tab.icon),
-                selectedIcon: Icon(tab.selected),
-                label: tab.label,
+                icon: _tabIcon(
+                  _tabs[i].icon,
+                  dot: settingsDot && i == _tabs.length - 1,
+                ),
+                selectedIcon: _tabIcon(
+                  _tabs[i].selected,
+                  dot: settingsDot && i == _tabs.length - 1,
+                ),
+                label: _tabs[i].label,
               ),
           ],
         ),
@@ -616,11 +725,17 @@ class _HomeShellState extends ConsumerState<HomeShell>
               ),
             ),
             destinations: [
-              for (final tab in _tabs)
+              for (var i = 0; i < _tabs.length; i++)
                 NavigationRailDestination(
-                  icon: Icon(tab.icon),
-                  selectedIcon: Icon(tab.selected),
-                  label: Text(tab.label),
+                  icon: _tabIcon(
+                    _tabs[i].icon,
+                    dot: settingsDot && i == _tabs.length - 1,
+                  ),
+                  selectedIcon: _tabIcon(
+                    _tabs[i].selected,
+                    dot: settingsDot && i == _tabs.length - 1,
+                  ),
+                  label: Text(_tabs[i].label),
                 ),
             ],
           ),

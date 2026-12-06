@@ -8,6 +8,21 @@
  * 数据隔离靠 `space_id`：一个同步码对应一个 space，所有查询都带它。
  */
 
+import panelHtml from './admin/panel.html';
+import {
+  handleCancel,
+  handleKeyLogin,
+  handleLogin as panelLogin,
+  handleLoginPage,
+  handleLogout as panelLogout,
+  handleOverview,
+  handlePanelPage,
+  isPanelRequest,
+  loginRedirect,
+  panelAuthed,
+  panelCookieValue,
+} from './admin/panel';
+
 export interface Env {
   DB: D1Database;
   /**
@@ -73,6 +88,31 @@ export interface Env {
   PRICE_MONTH_CENTS?: string;
   /** 年付金额（分）。默认 5000 = ¥50。 */
   PRICE_YEAR_CENTS?: string;
+  /**
+   * 管理面板的域名，逗号分隔。命中这些 host 的请求走面板页面，
+   * 其它域名照常走同步接口 —— 同一个 Worker，两副面孔。
+   *
+   * 不配时默认 `admin.ykp957.xyz`。
+   */
+  PANEL_HOSTS?: string;
+  /** 面板「服务器信息」里显示的同步地址，只是展示用。 */
+  SYNC_ORIGIN?: string;
+  /**
+   * App 更新检查读哪个仓库的最新 Release，形如 `owner/repo`。
+   *
+   * 不配时默认 `kun957/ZhaoMu-Todo`。自建部署的可以指到自己的仓库，
+   * 或者干脆不配、让 `/app/latest` 一直返回 503（App 端会静默忽略）。
+   */
+  RELEASE_REPO?: string;
+  /**
+   * 可选：GitHub 只读 token。
+   *
+   * 不配也能用（未认证 60 次/小时，叠加 10 分钟边缘缓存通常够），
+   * 但 Cloudflare 的出口 IP 是共享的，赶上别人把额度吃光就会 403。
+   * 配一个只读 token 后额度是 5000 次/小时，基本不会失手。
+   * 配法：`npx wrangler secret put GITHUB_TOKEN`（别写进 wrangler.toml）。
+   */
+  GITHUB_TOKEN?: string;
 }
 
 /** 客户端推上来的一条变更。 */
@@ -173,6 +213,456 @@ const json = (data: unknown, status = 200): Response =>
       'access-control-allow-origin': '*',
     },
   });
+
+/**
+ * 带边缘缓存的 fetch。
+ *
+ * `cf.cacheTtl` 让 GitHub 的响应在 Cloudflare 边缘存十分钟：发版后最多十分钟
+ * 能被查到，同时把真正打到 GitHub 的请求从「每个客户端一次」压到「每十分钟一次」。
+ * 这在实测会被限流的匿名 API 上是必需的。
+ *
+ * 为什么外面还套一层 try：本地 miniflare 不支持 `cf` 选项，带它会直接
+ * "Network connection lost"。退回普通请求后功能完全一样，只是本地不缓存 ——
+ * 正确性优先，缓存是优化。
+ */
+async function fetchRelease(
+  input: string,
+  init: RequestInit = {},
+): Promise<Response> {
+  try {
+    return await fetch(input, {
+      ...init,
+      cf: { cacheTtl: 600, cacheEverything: true },
+    } as RequestInit);
+  } catch {
+    return fetch(input, init);
+  }
+}
+
+/** GitHub Release 里本项目会用到的字段。 */
+interface GitHubRelease {
+  tag_name?: string;
+  html_url?: string;
+  body?: string;
+  published_at?: string;
+  assets?: { name?: string; size?: number; browser_download_url?: string }[];
+}
+
+/**
+ * 更新说明里的一个段落。App 的更新橱窗直接按这个顺序往下画，
+ * **不需要再打开浏览器** —— 用户往下滑就能读完。
+ *
+ *   section  `## 新功能` 这种分组标题
+ *   heading  Release 正文里整行加粗的小标题（「桌面今日待办小组件」）
+ *   item     列表项，也就是具体哪一条变了
+ *   text     普通段落
+ */
+type NoteKind = 'section' | 'heading' | 'item' | 'text';
+
+interface NoteBlock {
+  kind: NoteKind;
+  text: string;
+}
+
+/** `/app/latest` 返回给 App 的内容，字段都是可选的容错读法。 */
+interface LatestApp {
+  platform: 'android' | 'windows';
+  version: string;
+  url: string;
+  size: number | null;
+  /** 首页横幅那一条用的一句。 */
+  notes: string[];
+  /** 完整说明，按段落切好。 */
+  detail: NoteBlock[];
+  page: string;
+  force: boolean;
+  publishedAt: string | null;
+}
+
+/**
+ * 从 Release 正文里挑一条给首页横幅用。
+ *
+ * 横幅只有一行地方，塞不进整篇说明；完整内容走 [parseReleaseBlocks] 的
+ * `detail`。这里只取列表项的第一条（去掉加粗、代码符号和截断），
+ * 拿不到就返回空数组，App 会退而显示「有新版本」，不影响使用。
+ */
+function summarizeReleaseNotes(body: string, limit = 5): string[] {
+  const out: string[] = [];
+  for (const raw of body.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line || line.startsWith('#') || line.startsWith('|')) continue;
+    if (line.startsWith('!')) continue;
+    if (!/^[-*]\s+/.test(line)) continue;
+    const text = inlineText(line.replace(/^[-*]\s+/, ''));
+    if (!text || out.includes(text)) continue;
+    out.push(text.length > 60 ? `${text.slice(0, 58)}…` : text);
+    if (out.length >= limit) break;
+  }
+  return out;
+}
+
+/** 说明里最多带多少段、多少字。一版改动再多也够用，同时兜住响应体积。 */
+const NOTE_MAX_BLOCKS = 220;
+const NOTE_MAX_CHARS = 12000;
+
+/**
+ * App 里画不出来的分组直接丢掉。
+ *
+ * 「下载与安装」那段是表格 + 大小，橱窗顶部已经写了安装包大小和
+ * 「覆盖安装保留数据」，再塞一遍只会让用户多滑一屏。
+ */
+function skipSection(title: string): boolean {
+  return title === '下载与安装' || title.startsWith('下载与安装');
+}
+
+/** 去掉行内 markdown / 零碎标签，只留给人看的文字。 */
+function inlineText(raw: string): string {
+  return raw
+    .replace(/!\[[^\]]*\]\([^)]*\)/g, '')
+    .replace(/\[([^\]]+)\]\([^)]*\)/g, '$1')
+    .replace(/<[^>]+>/g, '')
+    .replace(/\*\*/g, '')
+    .replace(/`/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * 把 Release 的 markdown 正文切成能直接渲染的段落。
+ *
+ * 只认三种画得出来的东西：`##` 分组标题、整行加粗的小标题、列表项。
+ * 表格、图片、「[force]」这类标记一律跳过 —— App 里没有表格，
+ * 硬塞一行 `| 平台 | 文件 |` 只会变成乱码。
+ */
+function parseReleaseBlocks(body: string): NoteBlock[] {
+  const blocks: NoteBlock[] = [];
+  let skipping = false;
+  let chars = 0;
+
+  for (const raw of body.split(/\r?\n/)) {
+    const line = raw.trim();
+    if (!line) continue;
+
+    if (line.startsWith('#')) {
+      const title = inlineText(line.replace(/^#+\s*/, ''));
+      skipping = !title || skipSection(title);
+      if (!skipping) blocks.push({ kind: 'section', text: title });
+      continue;
+    }
+    if (skipping) continue;
+    if (line.startsWith('|') || line.startsWith('!')) continue;
+
+    let block: NoteBlock | null = null;
+    if (/^[-*]\s+/.test(line)) {
+      const text = inlineText(line.replace(/^[-*]\s+/, ''));
+      if (text) block = { kind: 'item', text };
+    } else if (/^\*\*[^*]+\*\*$/.test(line)) {
+      // 整行加粗：正文里用小标题分组，单独一行不带列表符号
+      const text = inlineText(line);
+      if (text) block = { kind: 'heading', text };
+    } else {
+      const text = inlineText(line);
+      if (text && !/^\[force\]$/i.test(text)) block = { kind: 'text', text };
+    }
+
+    if (!block) continue;
+    chars += block.text.length;
+    if (chars > NOTE_MAX_CHARS) break;
+    blocks.push(block);
+    if (blocks.length >= NOTE_MAX_BLOCKS) break;
+  }
+  return blocks;
+}
+
+/**
+ * 兜底路径：GitHub 的 atom feed 只能给渲染好的 HTML。
+ *
+ * 用 `<h*>` / `<li>` / `<p>` 三种标签还原出同样的分段：`<p>` 里整段被
+ * `<strong>` 包住的是小标题，其余的当普通段落。列表里的 `<code>`、`<a>`
+ * 由 [inlineText] 一并剥掉。
+ */
+function parseAtomBlocks(html: string): NoteBlock[] {
+  const blocks: NoteBlock[] = [];
+  let skipping = false;
+  let chars = 0;
+
+  for (const match of html.matchAll(
+    /<(h[1-6]|li|p)\b[^>]*>([\s\S]*?)<\/\1>/gi,
+  )) {
+    const tag = match[1].toLowerCase();
+    const inner = match[2];
+
+    if (tag.startsWith('h')) {
+      const title = stripTags(inner);
+      skipping = !title || skipSection(title);
+      if (!skipping) blocks.push({ kind: 'section', text: title });
+      continue;
+    }
+    if (skipping) continue;
+
+    if (tag === 'li') {
+      const text = inlineText(inner);
+      if (text) blocks.push({ kind: 'item', text });
+    } else {
+      const text = inlineText(inner);
+      if (!text) continue;
+      const bold = /^<(strong|b)\b[^>]*>([\s\S]*?)<\/\1>$/.test(inner.trim());
+      blocks.push({ kind: bold ? 'heading' : 'text', text });
+    }
+
+    chars += blocks[blocks.length - 1]?.text.length ?? 0;
+    if (chars > NOTE_MAX_CHARS || blocks.length >= NOTE_MAX_BLOCKS) break;
+  }
+  return blocks;
+}
+
+/**
+ * 兜底 A：GitHub 的 releases atom feed。
+ *
+ * 一个请求同时给出最新版本号和正文，而且**不吃 API 配额**。这是 API 被
+ * 限流时最有用的那条路 —— 实测不带 token 的 API 会直接 403。
+ * 拿不到附件大小（atom 里没有），App 会退而只显示版本号和说明。
+ */
+async function latestFromAtom(repo: string): Promise<{
+  version: string;
+  notes: string[];
+  detail: NoteBlock[];
+  page: string;
+  publishedAt: string | null;
+} | null> {
+  try {
+    const res = await fetchRelease(`https://github.com/${repo}/releases.atom`, {
+      headers: {
+        accept: 'application/atom+xml',
+        'user-agent': 'zhaomu-todo-worker',
+      },
+    });
+    if (!res.ok) return null;
+
+    const xml = await res.text();
+    const entry = /<entry>([\s\S]*?)<\/entry>/.exec(xml)?.[1];
+    if (!entry) return null;
+
+    // 标题形如 `v0.19.7 — 网盘同步、桌面小组件与悬浮小窗`，只取版本号部分
+    const title = decodeXml(/<title>([\s\S]*?)<\/title>/.exec(entry)?.[1] ?? '');
+    const version = /(\d+(?:\.\d+)+)/.exec(title)?.[1] ?? '';
+    if (!version) return null;
+
+    // 正文是 HTML 转义的：先解码，再按 <li> 取条目，最后剥标签
+    const html = decodeXml(
+      /<content[^>]*>([\s\S]*?)<\/content>/.exec(entry)?.[1] ?? '',
+    );
+    const notes: string[] = [];
+    for (const item of html.matchAll(/<li>([\s\S]*?)<\/li>/g)) {
+      const text = stripTags(item[1]);
+      if (!text || notes.includes(text)) continue;
+      notes.push(text.length > 60 ? `${text.slice(0, 58)}…` : text);
+      if (notes.length >= 5) break;
+    }
+
+    return {
+      version,
+      notes,
+      // 完整说明也从同一份 HTML 里还原，App 不用再跳浏览器
+      detail: parseAtomBlocks(html),
+      page:
+        /<link[^>]*rel="alternate"[^>]*href="([^"]+)"/.exec(entry)?.[1] ?? '',
+      publishedAt: /<updated>([\s\S]*?)<\/updated>/.exec(entry)?.[1] ?? null,
+    };
+  } catch (err) {
+    // 兜底失败本身不该让接口报错，但要留一条日志，否则线上出问题查不到原因
+    console.warn('releases.atom 解析失败', err);
+    return null;
+  }
+}
+
+/** 解码 XML/HTML 实体。`&amp;` 必须最后替换，否则 `&amp;lt;` 会被解两次。 */
+function decodeXml(value: string): string {
+  return value
+    .replace(/&lt;/g, '<')
+    .replace(/&gt;/g, '>')
+    .replace(/&quot;/g, '"')
+    .replace(/&#39;/g, "'")
+    .replace(/&nbsp;/g, ' ')
+    .replace(/&amp;/g, '&');
+}
+
+/** 去掉标签、压平空白。 */
+function stripTags(html: string): string {
+  return html
+    .replace(/<[^>]+>/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * 兜底 B：从 GitHub 网页的重定向里读出最新 tag。
+ *
+ * `github.com/<repo>/releases/latest` 会 302 到 `/releases/tag/v0.19.7`，
+ * 这条路径同样**不吃 API 配额**，是最轻的一层：只拿版本号，不带说明。
+ */
+async function latestTagViaRedirect(repo: string): Promise<string | null> {
+  try {
+    const res = await fetchRelease(`https://github.com/${repo}/releases/latest`, {
+      // 不跟随：要的正是 302 响应里那个 location
+      redirect: 'manual',
+      headers: { 'user-agent': 'zhaomu-todo-worker' },
+    });
+    const location = res.headers.get('location') ?? '';
+    const match = /\/releases\/tag\/([^/?#]+)/.exec(location);
+    if (!match) return null;
+    return decodeURIComponent(match[1]).replace(/^v/i, '').trim() || null;
+  } catch (err) {
+    console.warn('releases/latest 重定向失败', err);
+    return null;
+  }
+}
+
+/**
+ * 按发版约定拼下载地址。
+ *
+ * dist/ 里的命名从 0.16 起就没变过（`zhaomu-todo-<版本>.apk`、
+ * `zhaomu-todo-<版本>-windows-setup.exe`），所以兜底分支可以安全地拼。
+ * 命名规则要是改了，这里和 AGENTS.md 要一起改。
+ */
+function guessAssetUrl(
+  repo: string,
+  version: string,
+  platform: 'android' | 'windows',
+): string {
+  const name =
+    platform === 'windows'
+      ? `zhaomu-todo-${version}-windows-setup.exe`
+      : `zhaomu-todo-${version}.apk`;
+  return `https://github.com/${repo}/releases/download/v${version}/${name}`;
+}
+
+/**
+ * App 更新检查：告诉客户端「现在最新是哪个版本、装哪个文件」。
+ *
+ * 侧载安装的 APK 没有应用商店帮忙推送，App 只能主动问一个固定地址。
+ * 这里**不自己维护版本表**：直接读 GitHub 的最新 Release，所以发版流程
+ * 一点不用改 —— Release 一发布，下次检查就是新版本。
+ *
+ * 为什么不让 App 直连 GitHub：国内访问 api.github.com 时通时不通，未认证
+ * 还有 60 次/小时 的限流。经本 Worker 中转后，10 分钟边缘缓存把真正打到
+ * GitHub 的请求压到每小时个位数，而域名是用户同步本来就走得通的那个。
+ */
+async function handleAppLatest(url: URL, env: Env): Promise<Response> {
+  const platform: 'android' | 'windows' =
+    (url.searchParams.get('platform') ?? '').trim().toLowerCase() === 'windows'
+      ? 'windows'
+      : 'android';
+  const repo = (env.RELEASE_REPO ?? 'kun957/ZhaoMu-Todo').trim();
+
+  const headers: Record<string, string> = {
+    accept: 'application/vnd.github+json',
+    'user-agent': 'zhaomu-todo-worker',
+  };
+  // 匿名额度只有 60 次/小时，而且和同一出口 IP 的其它项目共享（实测会被
+  // 别人吃光、直接 403）。配了 token 就用上，额度是 5000 次/小时。
+  const token = (env.GITHUB_TOKEN ?? '').trim();
+  if (token) headers.authorization = `Bearer ${token}`;
+
+  let release: GitHubRelease | null = null;
+  try {
+    const res = await fetchRelease(
+      `https://api.github.com/repos/${repo}/releases/latest`,
+      { headers },
+    );
+    if (res.ok) release = (await res.json()) as GitHubRelease;
+    else console.warn('GitHub API 返回', res.status);
+  } catch (err) {
+    // 网络抖动：走下面的兜底分支，再不行才 503。
+    console.warn('GitHub API 请求失败', err);
+  }
+
+  let payload: LatestApp | null = null;
+
+  if (release) {
+    // tag 约定带 `v` 前缀（v0.19.7）；去掉它才和 App 里的 kAppVersion 同形。
+    const version = (release.tag_name ?? '').trim().replace(/^v/i, '');
+    if (version) {
+      const wantExt = platform === 'windows' ? /\.exe$/i : /\.apk$/i;
+      const asset = (release.assets ?? []).find((a) =>
+        wantExt.test(a.name ?? ''),
+      );
+      const body = release.body ?? '';
+      payload = {
+        platform,
+        version,
+        url: asset?.browser_download_url ?? release.html_url ?? '',
+        size: asset?.size ?? null,
+        notes: summarizeReleaseNotes(body),
+        detail: parseReleaseBlocks(body),
+        page: release.html_url ?? '',
+        // 正文里写 [force] 才强制更新；默认 false，
+        // 别让一次发版把所有老版本踢下线。
+        force: /\[force\]/i.test(body),
+        publishedAt: release.published_at ?? null,
+      };
+    }
+  }
+
+  // API 不可用（限流 / 网络 / 仓库改名）时降级。实测不带 token 的 API 会
+  // 直接 403，所以这两条兜底大概率是线上常态，不能省。
+  if (!payload) {
+    const atom = await latestFromAtom(repo);
+    if (atom) {
+      payload = {
+        platform,
+        version: atom.version,
+        url: guessAssetUrl(repo, atom.version, platform),
+        size: null,
+        notes: atom.notes,
+        detail: atom.detail,
+        page: atom.page || `https://github.com/${repo}/tags`,
+        force: false,
+        publishedAt: atom.publishedAt,
+      };
+    }
+  }
+
+  // 最后一层：只要版本号也行，安装地址按发版约定拼。
+  if (!payload) {
+    const version = await latestTagViaRedirect(repo);
+    if (version) {
+      payload = {
+        platform,
+        version,
+        url: guessAssetUrl(repo, version, platform),
+        size: null,
+        notes: [],
+        detail: [],
+        page: `https://github.com/${repo}/releases/tag/v${version}`,
+        force: false,
+        publishedAt: null,
+      };
+    }
+  }
+
+  // 两条路都走不通就明说。**不要**返回一个编造的版本号，否则客户端会误判。
+  if (!payload) {
+    return new Response(JSON.stringify({ error: 'release_unavailable' }), {
+      status: 503,
+      headers: {
+        'content-type': 'application/json; charset=utf-8',
+        'cache-control': 'no-store',
+        'access-control-allow-origin': '*',
+      },
+    });
+  }
+
+  return new Response(JSON.stringify(payload), {
+    status: 200,
+    headers: {
+      'content-type': 'application/json; charset=utf-8',
+      // 客户端自己还有 24 小时节流，这里放开一点，省得每次启动都打到 Worker。
+      'cache-control': 'public, max-age=1800',
+      'access-control-allow-origin': '*',
+    },
+  });
+}
 
 /** 认证结果。带上明文 token 是为了 `/account/bind` 能把旧 token 登记进来。 */
 interface Auth {
@@ -2732,8 +3222,11 @@ async function handleSubmitOrder(
   });
 }
 
-/** 管理端鉴权：`x-admin-token` 必须等于 ADMIN_TOKEN。没配就 503。 */
-function checkAdmin(req: Request, env: Env): Response | null {
+/**
+ * 管理端鉴权：`x-admin-token` 必须等于 ADMIN_TOKEN，或者带上登录后种的
+ * 面板 cookie（值是 HMAC，不含明文口令）。没配就 503。
+ */
+async function checkAdmin(req: Request, env: Env): Promise<Response | null> {
   const expected = (env.ADMIN_TOKEN ?? '').trim();
   if (!expected) {
     // 不配密钥 = 人人可核销，所以宁可整块关掉。
@@ -2743,10 +3236,9 @@ function checkAdmin(req: Request, env: Env): Response | null {
     );
   }
   const got = (req.headers.get('x-admin-token') ?? '').trim();
-  if (!constantTimeEqual(got, expected)) {
-    return json({ error: 'unauthorized' }, 401);
-  }
-  return null;
+  if (got && constantTimeEqual(got, expected)) return null;
+  if (await panelAuthed(req, env)) return null;
+  return json({ error: 'unauthorized' }, 401);
 }
 
 /** 订单列表的状态过滤。白名单拼 SQL，绝不把 query 参数直接拼进去。 */
@@ -3168,6 +3660,41 @@ export default {
       });
     }
 
+    // ---- App 更新检查 ----
+    //
+    // 放在鉴权之前：它只读公开的 Release 信息，不需要账号，也不该被
+    // 订阅/登录态影响 —— 提示「有新版本」的前提是用户还能打得开 App。
+    if (req.method === 'GET' && url.pathname === '/app/latest') {
+      return handleAppLatest(url, env);
+    }
+
+    // ---- 管理面板：独立域名上的页面与登录 ----
+    //
+    // 同一个 Worker 服务两个域名：面板域名只多认这几条路由，/billing/*
+    // 仍然落到下面的管理接口（cookie 会在 checkAdmin 里通过）。同步域名
+    // 完全不知道面板的存在。
+    const panelHosts = (env.PANEL_HOSTS ?? 'admin.ykp957.xyz')
+      .split(',')
+      .map((host) => host.trim().toLowerCase())
+      .filter(Boolean);
+    if (isPanelRequest(url, panelHosts)) {
+      const quick = await handleKeyLogin(url, env);
+      if (quick) return quick;
+      if (url.pathname === '/' || url.pathname === '/index.html') {        if (!(await panelAuthed(req, env))) return loginRedirect();
+        return handlePanelPage(panelHtml);
+      }
+      if (url.pathname === '/__admin/login') {
+        return req.method === 'POST' ? panelLogin(req, env) : handleLoginPage(url);
+      }
+      if (url.pathname === '/__admin/logout') {
+        return panelLogout();
+      }
+      if (url.pathname === '/admin/overview') {
+        if (!(await panelAuthed(req, env))) return json({ error: 'unauthorized' }, 401);
+        return handleOverview(env);
+      }
+    }
+
     // 账号入口：注册、登录、找回密码都不需要先有同步码。
     if (req.method === 'POST' && url.pathname === '/account/signup/code') {
       return handleSignupCode(req, env);
@@ -3206,13 +3733,14 @@ export default {
     const adminPaths = [
       '/billing/orders',
       '/billing/confirm',
+      '/billing/cancel',
       '/billing/gift',
       '/billing/accounts',
       '/billing/grant',
       '/billing/overview',
     ];
     if (adminPaths.includes(url.pathname)) {
-      const denied = checkAdmin(req, env);
+      const denied = await checkAdmin(req, env);
       if (denied) return denied;
       if (req.method === 'GET' && url.pathname === '/billing/orders') {
         return handleListOrders(env, url);
@@ -3225,6 +3753,9 @@ export default {
       }
       if (req.method === 'POST' && url.pathname === '/billing/confirm') {
         return handleConfirmOrder(req, env);
+      }
+      if (req.method === 'POST' && url.pathname === '/billing/cancel') {
+        return handleCancel(req, env);
       }
       if (req.method === 'POST' && url.pathname === '/billing/gift') {
         return handleCreateGift(req, env);

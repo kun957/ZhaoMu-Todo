@@ -103,3 +103,6 @@ __pycache__/
 # 真实收款码：含收款方信息，不进公开仓库。
 # 仓库里只留 assets/pay/qr.example.png；自己构建时把真图存成 qr.png。
 /assets/pay/qr.png
+
+# wrangler 配置备份（含 D1 / R2 绑定，不入库）
+/worker/wrangler.toml.bak*

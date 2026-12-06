@@ -1,8 +1,11 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 
+import 'package:flutter/services.dart' show Clipboard, ClipboardData;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/qr_image_saver.dart';
 import '../../data/sync_client.dart';
 import '../../data/sync_controller.dart';
 
@@ -27,6 +30,9 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
   BillingOrder? _order;
   bool _busy = false;
   bool _paid = false;
+
+  /// 长按收款码：存相册 / 拉起微信扫一扫。
+  final QrImageSaver _qrSaver = const QrImageSaver();
 
   /// 付款后每 3 秒问一次「核销了没」。界面上说清楚是「自动刷新」，
   /// 免得用户以为要自己退出去再进来。
@@ -402,7 +408,6 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
 
   Widget _payCard(ThemeData theme, BillingOrder order) {
     final scheme = theme.colorScheme;
-    final qr = _config?.payQrUrl ?? '';
     final expired = order.isClosed;
 
     return _surface(
@@ -414,21 +419,19 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
             if (expired)
               _qrPlaceholder(theme)
             else
-              ClipRRect(
-                borderRadius: BorderRadius.circular(12),
-                // 默认用打进安装包的那张（assets/pay/qr.png）；
-                // 服务端配了 PAY_QR_URL 就用远程那张覆盖，换码不用发版。
-                child: qr.isEmpty
-                    ? _builtinQr(theme)
-                    : Image.network(
-                        qr,
-                        width: 200,
-                        height: 200,
-                        fit: BoxFit.contain,
-                        // 图床挂了 / 断网时退回内置那张，别让用户看空框。
-                        errorBuilder: (_, __, ___) => _builtinQr(theme),
-                      ),
+              _qrView(theme, order),
+            if (!expired) ...[
+              const SizedBox(height: 10),
+              Text(
+                Platform.isAndroid
+                    ? '长按（或点一下）这里，直接存到相册并打开微信扫一扫'
+                    : '长按（或点一下）这里可以保存收款码',
+                textAlign: TextAlign.center,
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
               ),
+            ],
             const SizedBox(height: 14),
             Text(
               order.status == 'submitted'
@@ -507,6 +510,118 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
         ),
       ),
     );
+  }
+
+  /// 收款码本体：点一下 / 长按都弹出「存相册 / 拉起微信扫一扫」。
+  ///
+  /// 为什么是这两个动作而不是「长按直接付款」：微信没有对第三方开放
+  /// 「识别这张图里的二维码」，我们只能把用户原来那串
+  /// 「截图 → 打开微信 → 扫一扫 → 相册选图」压成「点一下 → 相册里选它」。
+  Widget _qrView(ThemeData theme, BillingOrder order) {
+    final qr = _config?.payQrUrl ?? '';
+    return GestureDetector(
+      onTap: _busy ? null : () => _openQrActions(order),
+      onLongPress: _busy ? null : () => _openQrActions(order),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        // 默认用打进安装包的那张（assets/pay/qr.png）；
+        // 服务端配了 PAY_QR_URL 就用远程那张覆盖，换码不用发版。
+        child: qr.isEmpty
+            ? _builtinQr(theme)
+            : Image.network(
+                qr,
+                width: 200,
+                height: 200,
+                fit: BoxFit.contain,
+                // 图床挂了 / 断网时退回内置那张，别让用户看空框。
+                errorBuilder: (_, __, ___) => _builtinQr(theme),
+              ),
+      ),
+    );
+  }
+
+  Future<void> _openQrActions(BillingOrder order) async {
+    final action = await showModalBottomSheet<_QrAction>(
+      context: context,
+      showDragHandle: true,
+      builder: (sheetContext) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (Platform.isAndroid) ...[
+              ListTile(
+                leading: const Icon(Icons.qr_code_scanner),
+                title: const Text('存到相册并打开微信扫一扫'),
+                subtitle: const Text('进扫码页点右上角「相册」，选刚存的那张图'),
+                onTap: () =>
+                    Navigator.of(sheetContext).pop(_QrAction.saveAndScan),
+              ),
+              ListTile(
+                leading: const Icon(Icons.download_outlined),
+                title: const Text('只存到相册'),
+                subtitle: const Text('之后自己用微信「扫一扫 → 相册」选它'),
+                onTap: () => Navigator.of(sheetContext).pop(_QrAction.saveOnly),
+              ),
+            ] else
+              ListTile(
+                leading: const Icon(Icons.download_outlined),
+                title: const Text('保存收款码'),
+                subtitle: const Text('存到「下载」目录，用手机微信扫屏幕上的码即可'),
+                onTap: () => Navigator.of(sheetContext).pop(_QrAction.saveOnly),
+              ),
+            ListTile(
+              leading: const Icon(Icons.copy_all_outlined),
+              title: const Text('复制订单备注'),
+              subtitle: Text(order.shortCode),
+              onTap: () => Navigator.of(sheetContext).pop(_QrAction.copyCode),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (action == null || !mounted) return;
+
+    switch (action) {
+      case _QrAction.copyCode:
+        await Clipboard.setData(ClipboardData(text: order.shortCode));
+        _toast('备注 ${order.shortCode} 已复制，付款时填在「添加备注」里');
+      case _QrAction.saveOnly:
+        await _saveQr(openWechat: false);
+      case _QrAction.saveAndScan:
+        await _saveQr(openWechat: true);
+    }
+  }
+
+  Future<void> _saveQr({required bool openWechat}) async {
+    try {
+      final bytes = await _qrSaver.loadBytes(
+        assetPath: 'assets/pay/qr.png',
+        url: _config?.payQrUrl ?? '',
+      );
+      if (bytes == null) {
+        _toast('取不到收款码图片，换个网络再试一次');
+        return;
+      }
+      final result = await _qrSaver.save(bytes, baseName: '朝暮Todo收款码');
+      if (!mounted) return;
+
+      if (!openWechat) {
+        _toast('已存到「${result.location}」，微信「扫一扫 → 相册」里选它');
+        return;
+      }
+
+      final opened = await _qrSaver.openWechatScanner();
+      if (!mounted) return;
+      _toast(
+        opened
+            ? '已存到相册并打开了微信，点右上角「相册」选「${result.fileName}」'
+            : '已存到「${result.location}」。没找到微信，请手动打开微信扫一扫再选这张图',
+      );
+    } on QrSaveException catch (error) {
+      _toast(error.message);
+    } catch (error) {
+      _toast('保存失败：$error');
+    }
   }
 
   Widget _paidCard(ThemeData theme) {
@@ -709,4 +824,16 @@ class _RedeemDialogState extends State<_RedeemDialog> {
       ],
     );
   }
+}
+
+/// 收款码长按 / 点击后可以做的事。
+enum _QrAction {
+  /// 存到相册，然后拉起微信扫一扫。
+  saveAndScan,
+
+  /// 只存到相册（桌面版只有这一项）。
+  saveOnly,
+
+  /// 复制订单短码，付款时填在备注里。
+  copyCode,
 }

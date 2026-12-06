@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/official_server.dart';
 import '../../core/theme_controller.dart';
 import '../../data/attachment_blob_client.dart';
 import '../../data/attachment_sync.dart';
@@ -567,7 +568,11 @@ class _SyncPageState extends ConsumerState<SyncPage> {
                 Align(
                   alignment: Alignment.centerLeft,
                   child: SelectableText(
-                    url.isEmpty ? '还没有填写' : url,
+                    // 官方那台不报 URL：用户看到的应该是「官方服务器」，
+                    // 而不是一串他不需要记住的域名。
+                    url.isEmpty
+                        ? '还没有填写'
+                        : (isOfficialServer(url) ? '官方服务器' : url),
                     style: theme.textTheme.bodySmall?.copyWith(
                       color: scheme.onSurfaceVariant,
                       height: 1.6,

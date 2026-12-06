@@ -66,6 +66,56 @@ void main() {
     }
   });
 
+  // 分组规则和发版脚本共用一套段名；顺序写反了 App 里和 Release 页就对不上。
+  test('分组标题用的是发版脚本那三个段名', () {
+    expect(
+      ChangeKind.values.map((kind) => kind.label).toList(),
+      ['新功能', '优化', '修复'],
+    );
+  });
+
+  testWidgets('老版本也按同样的规则分组，类型顺序不受条目书写顺序影响', (tester) async {
+    tester.view.physicalSize = const Size(800, 2200);
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    // 故意把 fix 写在最前面：卡片应该按「新功能 → 优化 → 修复」重排。
+    // 第二版整版只有一条修复，标题照样要留着。
+    const entries = [
+      ChangelogEntry(
+        version: '9.9.9',
+        date: '2026-01-01',
+        title: '三种都有',
+        items: [
+          ChangeItem(ChangeKind.fix, '修了一点'),
+          ChangeItem(ChangeKind.feature, '加了个功能'),
+          ChangeItem(ChangeKind.improve, '调了一下'),
+        ],
+      ),
+      ChangelogEntry(
+        version: '9.9.8',
+        date: '2026-01-01',
+        title: '只有修复',
+        items: [ChangeItem(ChangeKind.fix, '只修了一个')],
+      ),
+    ];
+
+    await tester.pumpWidget(
+      const MaterialApp(home: ChangelogPage(entries: entries)),
+    );
+
+    expect(find.text('新功能'), findsOneWidget);
+    expect(find.text('优化'), findsOneWidget);
+    expect(find.text('修复'), findsNWidgets(2));
+
+    final newY = tester.getTopLeft(find.text('新功能')).dy;
+    final improveY = tester.getTopLeft(find.text('优化')).dy;
+    final fixY = tester.getTopLeft(find.text('修复').first).dy;
+    expect(newY, lessThan(improveY));
+    expect(improveY, lessThan(fixY));
+  });
+
   test('首次安装记为已读，不会一打开就提示有新版本', () async {
     SharedPreferences.setMockInitialValues({});
     final prefs = await SharedPreferences.getInstance();
@@ -107,6 +157,16 @@ void main() {
     expect(find.text(kChangelog.first.title), findsOneWidget);
   });
 
+  testWidgets('真实数据里每张卡片都带分组标题和小图标', (tester) async {
+    await tester.pumpWidget(const MaterialApp(home: ChangelogPage()));
+
+    // 首屏就能看到的几张卡片都应该是分组后的样子；
+    // 具体哪几组、顺序如何，由上面那条造数据的用例管。
+    expect(find.text('新功能'), findsWidgets);
+    expect(find.text('优化'), findsWidgets);
+    expect(find.byIcon(Icons.auto_awesome_outlined), findsWidgets);
+  });
+
   testWidgets('设置页的更新日志入口能打开页面，并把新版本标记为已读', (tester) async {
     SharedPreferences.setMockInitialValues({'changelog_seen_version': '0.9.0'});
     final prefs = await SharedPreferences.getInstance();
@@ -123,15 +183,18 @@ void main() {
     );
     await tester.pump();
 
-    // 入口在「关于」卡片里，默认视口需要先往下滚
-    final entry = find.text('更新日志');
+    // 路径：设置列表 →「关于朝暮Todo」→ 更新日志
+    final about = find.text('关于朝暮Todo');
     await tester.dragUntilVisible(
-      entry,
+      about,
       find.byType(Scrollable).first,
       const Offset(0, -300),
     );
     await tester.pumpAndSettle();
+    await tester.tap(about);
+    await tester.pumpAndSettle();
 
+    final entry = find.text('更新日志');
     await tester.tap(entry);
     await tester.pumpAndSettle();
 

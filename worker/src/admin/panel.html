@@ -1,0 +1,1488 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>云同步管理 · 朝暮Todo</title>
+  <meta name="theme-color" content="#07110d">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='8' fill='%2307110d'/%3E%3Cpath d='M9.5 21a4.2 4.2 0 0 1 .7-8.3 5.3 5.3 0 0 1 10.2 1.4A3.7 3.7 0 0 1 22 21Z' fill='%237be0c0'/%3E%3C/svg%3E">
+  <style>
+    :root {
+      --bg: #07110d;
+      --bg-soft: #0a1712;
+      --surface: rgba(255, 255, 255, 0.045);
+      --surface-2: rgba(255, 255, 255, 0.07);
+      --ink: #f1f8f4;
+      --muted: #9db3aa;
+      --faint: #6d8a7f;
+      --line: rgba(255, 255, 255, 0.09);
+      --line-strong: rgba(255, 255, 255, 0.16);
+      --mint: #7be0c0;
+      --mint-strong: #5fd4b0;
+      --mint-deep: #2fa886;
+      --amber: #ffc978;
+      --peach: #ff9e7a;
+      --grad: linear-gradient(100deg, #9befd3 0%, #ffd28a 55%, #ff9e7a 100%);
+      --radius: 20px;
+      --radius-lg: 26px;
+      --shadow: 0 30px 80px -40px rgba(0, 0, 0, 0.9);
+    }
+
+    * { box-sizing: border-box; }
+    html, body { margin: 0; }
+    body {
+      min-height: 100vh;
+      background: var(--bg);
+      color: var(--ink);
+      font: 15px/1.6 system-ui, -apple-system, "Segoe UI", "Microsoft YaHei", "PingFang SC", sans-serif;
+      -webkit-font-smoothing: antialiased;
+      overflow-x: hidden;
+    }
+
+    .glow { position: fixed; border-radius: 50%; filter: blur(90px); pointer-events: none; z-index: 0; }
+    .glow-a { width: 560px; height: 560px; background: var(--mint-deep); opacity: 0.32; top: -260px; left: -160px; }
+    .glow-b { width: 440px; height: 440px; background: var(--peach); opacity: 0.14; bottom: -220px; right: -120px; }
+
+    .page {
+      position: relative;
+      z-index: 1;
+      width: 100%;
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 30px 28px 56px;
+    }
+
+    /* ------------------------------------------------------------ 顶栏 */
+    .topbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 18px;
+      padding-bottom: 28px;
+    }
+    .brand { display: flex; align-items: center; gap: 14px; min-width: 0; }
+    .mark {
+      width: 46px; height: 46px; flex: none;
+      display: grid; place-items: center;
+      border-radius: 15px;
+      background: linear-gradient(145deg, rgba(123, 224, 192, 0.22), rgba(255, 201, 120, 0.12));
+      border: 1px solid rgba(123, 224, 192, 0.28);
+      box-shadow: 0 10px 30px -12px rgba(123, 224, 192, 0.5);
+    }
+    .mark svg { width: 24px; height: 24px; stroke: var(--mint); }
+    .brand h1 { margin: 0; font-size: 22px; letter-spacing: 0.2px; font-weight: 700; }
+    .brand p { margin: 2px 0 0; font-size: 12.5px; color: var(--muted); }
+    .brand p b { color: var(--ink); font-weight: 500; }
+
+    .top-actions { display: flex; align-items: center; gap: 10px; flex: none; }
+
+    .chip {
+      display: inline-flex; align-items: center; gap: 8px;
+      height: 36px; padding: 0 14px;
+      border-radius: 99px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      font-size: 12.5px; color: var(--muted);
+      white-space: nowrap;
+    }
+    .chip i { width: 7px; height: 7px; border-radius: 50%; background: var(--faint); }
+    .chip.online { color: #bff3e2; border-color: rgba(123, 224, 192, 0.3); }
+    .chip.online i { background: var(--mint); box-shadow: 0 0 0 4px rgba(123, 224, 192, 0.14); }
+    .chip.offline { color: #ffc8b7; border-color: rgba(255, 158, 122, 0.32); }
+    .chip.offline i { background: var(--peach); }
+
+    .btn {
+      height: 36px; padding: 0 16px;
+      display: inline-flex; align-items: center; gap: 8px;
+      border-radius: 99px;
+      border: 1px solid var(--line-strong);
+      background: var(--surface);
+      color: var(--ink);
+      font: inherit; font-size: 13px;
+      cursor: pointer;
+      transition: background 0.18s, border-color 0.18s, transform 0.18s;
+    }
+    .btn:hover { background: var(--surface-2); border-color: rgba(123, 224, 192, 0.4); }
+    .btn:active { transform: scale(0.97); }
+    .btn svg { width: 15px; height: 15px; }
+    .btn.spinning svg { animation: spin 0.9s linear infinite; }
+    @keyframes spin { to { transform: rotate(360deg); } }
+
+    /* ------------------------------------------------------------ 概览 */
+    .stats {
+      display: grid;
+      grid-template-columns: repeat(6, minmax(0, 1fr));
+      gap: 12px;
+    }
+    .stat {
+      position: relative;
+      padding: 16px 16px 14px;
+      border-radius: 18px;
+      background: var(--surface);
+      border: 1px solid var(--line);
+      overflow: hidden;
+    }
+    .stat::before {
+      content: '';
+      position: absolute; inset: 0 0 auto 0; height: 1px;
+      background: linear-gradient(90deg, transparent, rgba(123, 224, 192, 0.55), transparent);
+      opacity: 0.7;
+    }
+    .stat-label { font-size: 12px; color: var(--muted); }
+    .stat b {
+      display: block;
+      margin: 4px 0 1px;
+      font-size: 25px;
+      line-height: 1.15;
+      font-weight: 700;
+      font-variant-numeric: tabular-nums;
+      letter-spacing: -0.4px;
+    }
+    .stat b.small { font-size: 20px; }
+    .stat-sub { font-size: 11.5px; color: var(--faint); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+    .stat.accent b { background: var(--grad); -webkit-background-clip: text; background-clip: text; color: transparent; }
+
+    /* ------------------------------------------------------------ 面板 */
+    .panel {
+      margin-top: 16px;
+      padding: 22px 22px 18px;
+      border-radius: var(--radius-lg);
+      background: var(--surface);
+      border: 1px solid var(--line);
+      box-shadow: var(--shadow);
+    }
+    .panel-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin-bottom: 14px; }
+    .panel-head h2 { margin: 0; font-size: 16.5px; font-weight: 650; }
+    .panel-head .sub { font-size: 12px; color: var(--faint); }
+    .panel-head .sub b { color: var(--muted); font-weight: 500; font-variant-numeric: tabular-nums; }
+
+    /* 空间占用条 */
+    .space-list { display: grid; gap: 4px; }
+    .space-row {
+      display: grid;
+      grid-template-columns: minmax(120px, 190px) minmax(80px, 1fr) 116px;
+      align-items: center;
+      gap: 14px;
+      padding: 9px 0;
+    }
+    .space-name {
+      display: flex; align-items: center; gap: 9px;
+      min-width: 0; font-size: 13.5px;
+    }
+    .space-name .dot { width: 9px; height: 9px; border-radius: 3px; flex: none; }
+    .space-name span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .space-name .tag { flex: none; }
+    .space-track { height: 9px; border-radius: 99px; background: rgba(255, 255, 255, 0.06); overflow: hidden; }
+    .space-fill {
+      height: 100%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, var(--mint-deep), var(--mint));
+      min-width: 3px;
+      transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .space-val { text-align: right; font-size: 12.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+    .space-val b { color: var(--ink); font-weight: 600; }
+
+    /* 账户列表 */
+    .accounts { margin: 0 -22px -18px; }
+    .account { border-top: 1px solid var(--line); }
+    .account:first-child { border-top: 0; }
+    .account-main {
+      display: flex;
+      align-items: center;
+      gap: 14px;
+      padding: 15px 22px;
+      cursor: pointer;
+      transition: background 0.16s;
+      outline: none;
+    }
+    .account-main:hover { background: rgba(255, 255, 255, 0.025); }
+    .account-main:focus-visible { background: rgba(123, 224, 192, 0.07); }
+    .avatar {
+      width: 40px; height: 40px; flex: none;
+      border-radius: 50%;
+      display: grid; place-items: center;
+      font-weight: 700; font-size: 15px;
+      color: #bff3e2;
+      background: linear-gradient(140deg, rgba(123, 224, 192, 0.28), rgba(255, 201, 120, 0.16));
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      text-transform: uppercase;
+    }
+    .who { flex: 1 1 180px; min-width: 0; }
+    .who .name { display: flex; align-items: center; gap: 8px; font-weight: 620; font-size: 14.5px; }
+    .who .meta {
+      font-size: 12.3px; color: var(--muted);
+      white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    }
+    .tag {
+      display: inline-flex; align-items: center;
+      height: 18px; padding: 0 7px;
+      border-radius: 6px;
+      font-size: 10.5px; font-weight: 500;
+      background: rgba(123, 224, 192, 0.12);
+      color: #a9eeda;
+      border: 1px solid rgba(123, 224, 192, 0.18);
+      white-space: nowrap;
+    }
+    .tag.warn { background: rgba(255, 201, 120, 0.1); color: var(--amber); border-color: rgba(255, 201, 120, 0.2); }
+    .tag.test {
+      background: rgba(255, 255, 255, 0.055);
+      color: var(--faint);
+      border-color: rgba(255, 255, 255, 0.1);
+      letter-spacing: 0.02em;
+    }
+
+    .metric { flex: none; width: 84px; text-align: right; }
+    .metric b { display: block; font-size: 14.5px; font-weight: 600; font-variant-numeric: tabular-nums; }
+    .metric span { font-size: 11.5px; color: var(--faint); }
+    .chevron { width: 17px; height: 17px; flex: none; color: var(--faint); transition: transform 0.22s; }
+    .account.open .chevron { transform: rotate(180deg); }
+
+    .account-detail { display: none; padding: 2px 22px 22px 76px; }
+    .account.open .account-detail { display: block; animation: fade-in 0.22s ease; }
+    @keyframes fade-in { from { opacity: 0; transform: translateY(-4px); } to { opacity: 1; transform: none; } }
+
+    .detail-grid { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1.1fr); gap: 22px; }
+    .detail-block h4 {
+      margin: 0 0 9px;
+      font-size: 11.5px; font-weight: 600;
+      letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--faint);
+    }
+    .kv { display: flex; align-items: center; gap: 8px; font-size: 12.8px; color: var(--muted); padding: 3px 0; min-width: 0; }
+    .kv .k { flex: none; width: 62px; color: var(--faint); }
+    .kv code {
+      font: 12px ui-monospace, SFMono-Regular, Consolas, monospace;
+      background: rgba(255, 255, 255, 0.05);
+      border: 1px solid var(--line);
+      border-radius: 6px;
+      padding: 1px 6px;
+      color: #cde9df;
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+      flex: 1; min-width: 0;
+    }
+    .copy {
+      flex: none;
+      height: 22px; padding: 0 8px;
+      font: inherit; font-size: 11px;
+      border-radius: 6px;
+      border: 1px solid var(--line);
+      background: transparent;
+      color: var(--muted);
+      cursor: pointer;
+    }
+    .copy:hover { color: var(--mint); border-color: rgba(123, 224, 192, 0.35); }
+
+    .devices { list-style: none; margin: 0; padding: 0; display: grid; gap: 7px; }
+    .devices li {
+      display: flex; align-items: center; gap: 10px;
+      padding: 8px 12px;
+      border: 1px solid var(--line);
+      border-radius: 11px;
+      background: rgba(255, 255, 255, 0.02);
+      font-size: 12.8px;
+    }
+    .devices .d-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #d9ece4; }
+    .devices .d-time { color: var(--faint); font-size: 11.8px; white-space: nowrap; }
+    .devices .d-state { font-size: 11px; padding: 1px 7px; border-radius: 5px; white-space: nowrap; }
+    .d-state.ok { color: #9fe8d3; background: rgba(123, 224, 192, 0.1); }
+    .d-state.revoked { color: #ffb59f; background: rgba(255, 158, 122, 0.1); }
+
+    .empty {
+      padding: 26px 10px;
+      text-align: center;
+      color: var(--faint);
+      font-size: 13px;
+    }
+
+    /* 免费额度 */
+    .quota-groups {
+      display: grid;
+      grid-template-columns: repeat(3, minmax(0, 1fr));
+      gap: 22px;
+    }
+    .quota-group h3 {
+      margin: 0 0 6px;
+      font-size: 11px; font-weight: 600;
+      letter-spacing: 0.08em; text-transform: uppercase;
+      color: var(--faint);
+    }
+    .q-row { padding: 6px 0; }
+    .q-head { display: flex; align-items: baseline; justify-content: space-between; gap: 8px; }
+    .q-label { font-size: 12.8px; color: var(--muted); white-space: nowrap; }
+    .q-value { font-size: 12px; color: var(--faint); font-variant-numeric: tabular-nums; white-space: nowrap; }
+    .q-value b { color: var(--ink); font-weight: 600; font-size: 12.5px; }
+    .q-track {
+      margin-top: 5px;
+      height: 8px;
+      border-radius: 99px;
+      background: rgba(255, 255, 255, 0.06);
+      overflow: hidden;
+    }
+    .q-fill {
+      height: 100%;
+      border-radius: 99px;
+      background: linear-gradient(90deg, var(--mint-deep), var(--mint));
+      min-width: 2px;
+      transition: width 0.55s cubic-bezier(0.22, 1, 0.36, 1);
+    }
+    .q-row.warn .q-fill { background: linear-gradient(90deg, #b58a3e, var(--amber)); }
+    .q-row.danger .q-fill { background: linear-gradient(90deg, #c96a4e, var(--peach)); }
+    .q-row.total .q-label { color: var(--ink); font-weight: 600; }
+    .q-row.total .q-value b { font-size: 13px; }
+    .q-hint { margin: 12px 0 0; font-size: 11.5px; color: var(--faint); line-height: 1.7; }
+
+    /* 服务器信息 */
+    .info-grid {
+      display: grid;
+      grid-template-columns: repeat(4, minmax(0, 1fr));
+      gap: 14px;
+    }
+    .info-item { min-width: 0; }
+    .info-item .k { font-size: 11.5px; color: var(--faint); }
+    .info-item .v {
+      font-size: 13px; color: var(--muted);
+      overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+    }
+    .info-item .v b { color: var(--ink); font-weight: 550; }
+
+    /* 错误 / 骨架 */
+    .error-box {
+      margin-top: 16px;
+      padding: 18px 20px;
+      border-radius: 18px;
+      border: 1px solid rgba(255, 158, 122, 0.3);
+      background: rgba(255, 158, 122, 0.07);
+      color: #ffd2c2;
+      font-size: 13.5px;
+    }
+    .error-box b { display: block; margin-bottom: 4px; color: #ffb59f; }
+    .error-box code {
+      font: 12px ui-monospace, Consolas, monospace;
+      background: rgba(0, 0, 0, 0.3);
+      border-radius: 6px;
+      padding: 2px 7px;
+      color: #ffd9cc;
+    }
+    .error-box p { margin: 8px 0 0; color: #e8b7a6; line-height: 1.7; }
+
+    .skeleton { display: grid; gap: 12px; margin-top: 16px; }
+    .sk-line, .sk-block {
+      border-radius: 12px;
+      background: linear-gradient(90deg, rgba(255, 255, 255, 0.04), rgba(255, 255, 255, 0.08), rgba(255, 255, 255, 0.04));
+      background-size: 200% 100%;
+      animation: shimmer 1.4s linear infinite;
+    }
+    .sk-line { height: 14px; }
+    .sk-block { height: 74px; }
+    @keyframes shimmer { to { background-position: -200% 0; } }
+
+    footer {
+      margin-top: 26px;
+      display: flex;
+      justify-content: space-between;
+      gap: 16px;
+      flex-wrap: wrap;
+      font-size: 11.8px;
+      color: var(--faint);
+    }
+    footer .sep { opacity: 0.5; margin: 0 6px; }
+
+    /* ------------------------------------------------------------ 响应式 */
+    @media (max-width: 1040px) {
+      .stats { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+      .info-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .quota-groups { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+    }
+    @media (max-width: 760px) {
+      .page { padding: 20px 16px 40px; }
+      .topbar { flex-wrap: wrap; padding-bottom: 20px; }
+      .panel-head { flex-wrap: wrap; }
+      .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+      .account-main { flex-wrap: wrap; gap: 10px 12px; }
+      .who { flex: 1 1 100%; }
+      .metric { width: auto; flex: 1; text-align: left; }
+      .metric b { font-size: 13.5px; }
+      .chevron { margin-left: auto; }
+      .account-detail { padding-left: 22px; }
+      .detail-grid { grid-template-columns: 1fr; gap: 16px; }
+      .space-row { grid-template-columns: 1fr; gap: 6px; }
+      .space-val { text-align: left; }
+      .info-grid { grid-template-columns: 1fr; }
+      .quota-groups { grid-template-columns: 1fr; gap: 16px; }
+    }
+
+    /* ------------------------------------------------------------ 视图切换 */
+    .view-tabs {
+      display: flex; gap: 4px;
+      margin: 0 0 18px;
+      padding: 4px;
+      width: fit-content;
+      max-width: 100%;
+      border-radius: 99px;
+      border: 1px solid var(--line);
+      background: var(--surface);
+    }
+    .view-tab {
+      border: none; background: transparent; color: var(--muted);
+      font: inherit; font-size: 13px; padding: 7px 18px;
+      border-radius: 99px; cursor: pointer; white-space: nowrap;
+      transition: background 0.16s, color 0.16s;
+    }
+    .view-tab:hover { color: var(--ink); }
+    .view-tab.on {
+      background: rgba(123, 224, 192, 0.16);
+      color: var(--mint);
+      font-weight: 600;
+    }
+
+    .view { display: none; }
+    .view.active { display: block; }
+
+    /* ------------------------------------------------------------ 开通与充值 */
+    .billing { margin-top: 0; }
+
+    .bill-stats {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(126px, 1fr));
+      gap: 10px;
+      margin-bottom: 18px;
+    }
+    .bill-stat {
+      padding: 12px 14px;
+      border-radius: 14px;
+      background: rgba(255, 255, 255, 0.03);
+      border: 1px solid var(--line);
+    }
+    .bill-stat span { display: block; font-size: 12px; color: var(--muted); }
+    .bill-stat b {
+      display: block; margin-top: 2px;
+      font-size: 20px; font-weight: 700;
+      font-variant-numeric: tabular-nums; letter-spacing: -0.3px;
+    }
+    .bill-stat.hot b { color: var(--mint); }
+
+    .bill-block {
+      border-top: 1px solid var(--line);
+      padding-top: 16px;
+      margin-top: 16px;
+    }
+    .bill-block:first-of-type { border-top: none; padding-top: 0; margin-top: 0; }
+
+    .bill-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; margin-bottom: 10px; }
+    .bill-head h3 { margin: 0; font-size: 14px; font-weight: 600; }
+    .bill-head .grow { flex: 1; min-width: 170px; }
+
+    .bill-tabs {
+      display: flex; gap: 3px; padding: 3px;
+      border-radius: 99px; border: 1px solid var(--line);
+      background: rgba(255, 255, 255, 0.04);
+    }
+    .bill-tab {
+      border: none; background: transparent; color: var(--muted);
+      font: inherit; font-size: 12.5px; padding: 4px 11px;
+      border-radius: 99px; cursor: pointer; transition: background 0.16s, color 0.16s;
+    }
+    .bill-tab.on { background: rgba(123, 224, 192, 0.16); color: var(--mint); }
+
+    .bill-input {
+      height: 32px; padding: 0 11px;
+      border-radius: 9px; border: 1px solid var(--line);
+      background: rgba(0, 0, 0, 0.22); color: var(--ink);
+      font: inherit; font-size: 12.5px; outline: none;
+      transition: border-color 0.16s;
+    }
+    .bill-input:focus { border-color: rgba(123, 224, 192, 0.5); }
+    .bill-input::placeholder { color: var(--faint); }
+    #b-order-filter { width: 190px; }
+    #b-days { width: 84px; }
+
+    .bill-radio {
+      display: flex; align-items: center; gap: 6px;
+      font-size: 12.5px; color: var(--muted); cursor: pointer;
+    }
+    .bill-radio input { accent-color: var(--mint); }
+
+    .bill-list { display: flex; flex-direction: column; }
+
+    .bill-row {
+      display: flex; align-items: center; gap: 12px;
+      padding: 10px 2px;
+      border-top: 1px solid rgba(255, 255, 255, 0.05);
+    }
+    .bill-list .bill-row:first-child { border-top: none; }
+
+    .bill-code {
+      flex: none; cursor: pointer; user-select: all;
+      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+      font-size: 15px; font-weight: 700; letter-spacing: 2px;
+      color: var(--mint);
+    }
+    .bill-who { flex: 1; min-width: 0; }
+    .bill-who .n { font-size: 13.5px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    .bill-who .m { font-size: 11.5px; color: var(--faint); margin-top: 1px; }
+    .bill-act { display: flex; align-items: center; gap: 8px; flex: none; }
+
+    .bill-badge {
+      display: inline-block; padding: 2px 9px; border-radius: 99px;
+      font-size: 11.5px; white-space: nowrap;
+      border: 1px solid transparent;
+    }
+    .bill-badge.ok { background: rgba(123, 224, 192, 0.12); color: var(--mint); border-color: rgba(123, 224, 192, 0.25); }
+    .bill-badge.warn { background: rgba(255, 201, 120, 0.12); color: var(--amber); border-color: rgba(255, 201, 120, 0.28); }
+    .bill-badge.danger { background: rgba(255, 158, 122, 0.12); color: var(--peach); border-color: rgba(255, 158, 122, 0.28); }
+    .bill-badge.muted { background: rgba(255, 255, 255, 0.05); color: var(--muted); border-color: var(--line); }
+
+    .bill-acct { padding: 12px 2px; border-top: 1px solid rgba(255, 255, 255, 0.05); }
+    .bill-list .bill-acct:first-child { border-top: none; }
+    .bill-acct .top { display: flex; align-items: center; gap: 9px; flex-wrap: wrap; }
+    .bill-acct .top b { font-size: 14px; }
+    .bill-acct .meta { font-size: 11.5px; color: var(--faint); margin: 3px 0 8px; }
+    .bill-acct .acts { display: flex; gap: 6px; flex-wrap: wrap; }
+    .btn.mini { height: 28px; padding: 0 10px; font-size: 12px; }
+    .btn.mini.ghost {
+      border-color: transparent;
+      background: transparent;
+      color: var(--muted);
+      padding: 0 8px;
+    }
+    .btn.mini.ghost:hover {
+      color: var(--peach);
+      background: rgba(255, 158, 122, 0.08);
+      border-color: rgba(255, 158, 122, 0.25);
+    }
+
+    .bill-gift-box {
+      margin-top: 12px; padding: 14px;
+      border-radius: 14px;
+      border: 1px dashed rgba(123, 224, 192, 0.4);
+      background: rgba(123, 224, 192, 0.07);
+    }
+    .bill-gift-code {
+      font-family: ui-monospace, "Cascadia Mono", Consolas, monospace;
+      font-size: 18px; font-weight: 700; letter-spacing: 1.5px;
+      color: var(--mint); word-break: break-all; margin-bottom: 8px;
+    }
+    .bill-gift-hint { font-size: 11.5px; color: var(--faint); margin-top: 6px; line-height: 1.5; }
+
+    .bill-toast {
+      position: fixed; left: 50%; bottom: 28px;
+      transform: translate(-50%, 16px);
+      padding: 10px 18px; border-radius: 99px;
+      font-size: 13px; max-width: calc(100vw - 40px); text-align: center;
+      background: #0f2a22; color: var(--mint);
+      border: 1px solid rgba(123, 224, 192, 0.35);
+      box-shadow: 0 18px 40px -18px rgba(0, 0, 0, 0.9);
+      opacity: 0; pointer-events: none;
+      transition: opacity 0.2s, transform 0.2s;
+      z-index: 60;
+    }
+    .bill-toast.show { opacity: 1; transform: translate(-50%, 0); }
+    .bill-toast.bad {
+      background: #2a1414; color: var(--peach);
+      border-color: rgba(255, 158, 122, 0.4);
+    }
+
+    @media (max-width: 720px) {
+      .bill-row { flex-wrap: wrap; }
+      .bill-who { flex-basis: calc(100% - 95px); }
+      .bill-act { width: 100%; justify-content: flex-end; }
+      #b-order-filter { width: 100%; }
+      #b-days { width: 70px; }
+    }
+  </style>
+</head>
+<body>
+  <div class="glow glow-a"></div>
+  <div class="glow glow-b"></div>
+
+  <div class="page">
+    <header class="topbar">
+      <div class="brand">
+        <div class="mark" aria-hidden="true">
+          <svg viewBox="0 0 24 24" fill="none" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M6.8 18.5a4 4 0 0 1 .6-7.9 5 5 0 0 1 9.7 1.2 3.4 3.4 0 0 1 1.1 6.7"/>
+            <path d="M12 12.5v6M9.5 15l2.5-2.5 2.5 2.5"/>
+          </svg>
+        </div>
+        <div>
+          <h1>云同步管理</h1>
+          <p id="server-line">朝暮Todo · 本地管理面板</p>
+        </div>
+      </div>
+      <div class="top-actions">
+        <span class="chip" id="status-chip"><i></i><span id="status-text">连接中</span></span>
+        <button class="btn" id="refresh" type="button" title="重新读取服务器数据">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M20 11a8 8 0 1 0-2.3 6.1"/><path d="M20 4v7h-7"/>
+          </svg>
+          刷新
+        </button>
+      </div>
+    </header>
+
+    <nav class="view-tabs" id="view-tabs" aria-label="视图切换">
+      <button type="button" class="view-tab on" data-view="billing">开通与充值</button>
+      <button type="button" class="view-tab" data-view="server">服务器看板</button>
+    </nav>
+
+    <main id="app">
+      <section id="billing" class="panel billing view active">
+        <div class="panel-head">
+          <h2>开通与充值</h2>
+          <span class="sub">直接读写 D1 · 核对到账后点「核销」即开通</span>
+        </div>
+
+        <div id="b-stats" class="bill-stats">
+          <div class="bill-stat"><span>待核销</span><b>—</b></div>
+        </div>
+
+        <div class="bill-block">
+          <div class="bill-head">
+            <h3>订单</h3>
+            <div class="bill-tabs" id="b-tabs">
+              <button type="button" class="bill-tab on" data-filter="open">待核销</button>
+              <button type="button" class="bill-tab" data-filter="paid">已核销</button>
+              <button type="button" class="bill-tab" data-filter="all">全部</button>
+            </div>
+            <input id="b-order-filter" class="bill-input" type="search" placeholder="按短码 / 用户名过滤" autocomplete="off">
+          </div>
+          <div id="b-orders" class="bill-list"><div class="empty">加载中…</div></div>
+        </div>
+
+        <div class="bill-block">
+          <div class="bill-head">
+            <h3>账号</h3>
+            <input id="b-q" class="bill-input grow" type="search" placeholder="用户名 / 邮箱 / 空间 id（留空看最近注册）" autocomplete="off">
+          </div>
+          <div id="b-accounts" class="bill-list"><div class="empty">加载中…</div></div>
+        </div>
+
+        <div class="bill-block">
+          <div class="bill-head">
+            <h3>生成兑换码</h3>
+            <label class="bill-radio"><input type="radio" name="b-kind" value="days" checked> 按天数</label>
+            <input id="b-days" class="bill-input" type="number" value="30" min="1" max="3650">
+            <label class="bill-radio"><input type="radio" name="b-kind" value="perm"> 永久</label>
+            <input id="b-note" class="bill-input grow" type="text" placeholder="备注：给谁（只有你看得到）" autocomplete="off">
+            <button type="button" class="btn" id="b-make">生成</button>
+          </div>
+          <div id="b-gift"></div>
+        </div>
+      </section>
+
+      <div id="dashboard" class="view">
+        <div class="skeleton" aria-hidden="true">
+          <div class="sk-block"></div>
+          <div class="sk-block"></div>
+          <div class="sk-block"></div>
+        </div>
+      </div>
+    </main>
+
+    <footer>
+      <div>
+        <span>看板只读 · 「开通与充值」会写库</span><span class="sep">·</span>
+        <span>数据来自 Cloudflare D1</span>
+      </div>
+      <div id="foot-time">—</div>
+    </footer>
+  </div>
+
+  <script>
+    'use strict';
+
+    const API = '';
+    const REFRESH_MS = 30000;
+
+    const state = {
+      data: null,
+      error: null,
+      loading: true,
+      refreshing: false,
+      expanded: new Set(),
+    };
+
+    // 订阅面板单独维护：它也要定时刷新，但骨架写在 HTML 里、只更新列表容器，
+    // 这样 30 秒刷新不会把搜索框和输入焦点重建掉。
+    const bill = {
+      overview: null,
+      orders: [],
+      accounts: [],
+      filter: 'open',
+      error: null,
+    };
+
+    /** 2100-01-01 起算作「永久」，和 Worker / App 的判断一致。 */
+    const PERMANENT_FROM = Date.UTC(2099, 0, 1);
+
+    const $ = (sel, el = document) => el.querySelector(sel);
+    const numFmt = new Intl.NumberFormat('zh-CN');
+
+    function esc(value) {
+      return String(value == null ? '' : value).replace(/[&<>"']/g, (c) => ({
+        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;',
+      }[c]));
+    }
+
+    function fmtNum(n) {
+      return numFmt.format(Number(n) || 0);
+    }
+
+    function fmtBytes(bytes) {
+      const n = Number(bytes) || 0;
+      if (n <= 0) return '0 B';
+      const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+      let value = n;
+      let i = 0;
+      while (value >= 1024 && i < units.length - 1) { value /= 1024; i += 1; }
+      const digits = value >= 100 ? 0 : value >= 10 ? 1 : 2;
+      return value.toFixed(digits).replace(/\.0+$/, '') + ' ' + units[i];
+    }
+
+    function fmtDate(ms) {
+      if (!ms) return '—';
+      const d = new Date(ms);
+      if (Number.isNaN(d.getTime())) return '—';
+      const p = (x) => String(x).padStart(2, '0');
+      return d.getFullYear() + '-' + p(d.getMonth() + 1) + '-' + p(d.getDate()) + ' ' + p(d.getHours()) + ':' + p(d.getMinutes());
+    }
+
+    function rel(ms) {
+      if (!ms) return '—';
+      const diff = Date.now() - ms;
+      if (diff < 0) return '刚刚';
+      if (diff < 60e3) return '刚刚';
+      if (diff < 3600e3) return Math.floor(diff / 60e3) + ' 分钟前';
+      if (diff < 86400e3) return Math.floor(diff / 3600e3) + ' 小时前';
+      if (diff < 30 * 86400e3) return Math.floor(diff / 86400e3) + ' 天前';
+      return fmtDate(ms).slice(0, 10);
+    }
+
+    const initial = (name) => (String(name || '?').trim() || '?').slice(0, 1);
+
+    const barColors = ['#5fd4b0', '#ffc978', '#ff9e7a', '#9befd3', '#b6a8ff', '#8dd0ff'];
+
+    function statusChip() {
+      const chip = $('#status-chip');
+      const text = $('#status-text');
+      const server = state.data && state.data.server;
+      if (!server) {
+        // 订阅视图不查同步服务器，也就没有延迟数据：这里显示服务通不通。
+        const ok = !state.error && !bill.error && Boolean(bill.overview);
+        const bad = Boolean(bill.error || state.error);
+        chip.className = 'chip' + (ok ? ' online' : (bad ? ' offline' : ''));
+        text.textContent = ok ? '服务正常' : (bad ? '未连接' : '连接中');
+        return;
+      }
+      if (server.online) {
+        chip.className = 'chip online';
+        text.textContent = server.latencyMs ? '在线 · ' + server.latencyMs + ' ms' : '在线';
+      } else {
+        chip.className = 'chip offline';
+        text.textContent = '无法连接';
+      }
+    }
+
+    function renderSkeleton() {
+      $('#dashboard').innerHTML = [
+        '<div class="skeleton" aria-hidden="true">',
+        '<div class="sk-block"></div>',
+        '<div class="sk-block"></div>',
+        '<div class="sk-block"></div>',
+        '</div>',
+      ].join('');
+    }
+
+    function renderError() {
+      $('#dashboard').innerHTML = [
+        '<div class="error-box">',
+        '<b>暂时读不到服务器数据</b>',
+        '<div>' + esc(state.error || '未知错误') + '</div>',
+        '<p>数据服务只在本机运行，需要先启动它：<br>',
+        '双击 <code>sync-admin/启动云同步管理.cmd</code>，或在项目根目录运行 <code>node sync-admin/server.mjs</code>，然后刷新本页。</p>',
+        '</div>',
+      ].join('');
+      $('#server-line').textContent = '朝暮Todo · 管理接口未启动';
+      $('#foot-time').textContent = '—';
+    }
+
+    function statCards(data) {
+      const s = data.summary;
+      const a = data.analytics7d;
+      const cards = [
+        { label: '账户', value: fmtNum(s.accounts), sub: fmtNum(s.spaces) + ' 个同步空间' + (s.testAccounts ? ' · 含 ' + fmtNum(s.testAccounts) + ' 个测试' : ''), accent: true },
+        { label: '设备', value: fmtNum(s.devices), sub: '活跃凭据 ' + fmtNum(s.tokensActive) + ' / ' + fmtNum(s.tokensTotal) },
+        { label: '记录', value: fmtNum(s.records), sub: '变更流 ' + fmtNum(s.changes) + ' 条' },
+        { label: '数据占用', value: fmtBytes(s.payloadBytes), sub: '附件图片 ' + fmtNum(s.attachments) + ' 张' },
+        { label: '数据库', value: s.dbBytes ? fmtBytes(s.dbBytes) : '—', sub: (s.dbTables ? s.dbTables + ' 张表' : 'D1') + (s.dbRegion ? ' · ' + s.dbRegion : '') },
+        {
+          label: '近 7 天查询',
+          value: a ? fmtNum(a.readQueries) : '—',
+          sub: a ? '写入 ' + fmtNum(a.writeQueries) + ' 次' : 'Analytics 不可用',
+        },
+      ];
+      return '<section class="stats">' + cards.map((c) => [
+        '<div class="stat' + (c.accent ? ' accent' : '') + '">',
+        '<span class="stat-label">' + esc(c.label) + '</span>',
+        '<b class="' + (String(c.value).length > 7 ? 'small' : '') + '">' + esc(c.value) + '</b>',
+        '<span class="stat-sub">' + esc(c.sub) + '</span>',
+        '</div>',
+      ].join('')).join('') + '</section>';
+    }
+
+    function spaceBars(data) {
+      const rows = data.accounts.slice().sort((x, y) => (y.bytes + y.changesBytes) - (x.bytes + x.changesBytes));
+      if (!rows.length) return '<div class="empty">还没有账户。</div>';
+      const max = Math.max(...rows.map((r) => r.bytes + r.changesBytes), 1);
+      return '<div class="space-list">' + rows.map((row, i) => {
+        const total = row.bytes + row.changesBytes;
+        const pct = Math.max(2, Math.round((total / max) * 100));
+        return [
+          '<div class="space-row">',
+          '<div class="space-name">',
+          '<i class="dot" style="background:' + barColors[i % barColors.length] + '"></i>',
+          '<span>' + esc(row.spaceName || row.username) + '</span>',
+          row.test ? '<span class="tag test" title="测试账号：占空间但不产生收入，可用 --clean-test-accounts 清理">测试</span>' : '',
+          '</div>',
+          '<div class="space-track"><div class="space-fill" style="width:' + pct + '%;background:linear-gradient(90deg,' + barColors[i % barColors.length] + '66,' + barColors[i % barColors.length] + ')"></div></div>',
+          '<div class="space-val"><b>' + esc(fmtBytes(total)) + '</b> · ' + fmtNum(row.records) + ' 条</div>',
+          '</div>',
+        ].join('');
+      }).join('') + '</div>';
+    }
+
+    function deviceItem(d) {
+      const name = d.name && d.name !== '未命名设备' ? d.name : '设备 ' + String(d.id || '').slice(0, 8);
+      return [
+        '<li>',
+        '<span class="d-name" title="' + esc(d.id || '') + '">' + esc(name) + '</span>',
+        '<span class="d-time">' + esc(d.lastSeen ? rel(d.lastSeen) : '从未同步') + '</span>',
+        '<span class="d-state ' + (d.revoked ? 'revoked' : 'ok') + '">' + (d.revoked ? '已吊销' : '活跃') + '</span>',
+        '</li>',
+      ].join('');
+    }
+
+    function accountDetail(a) {
+      const devices = a.deviceList && a.deviceList.length
+        ? '<ul class="devices">' + a.deviceList.map(deviceItem).join('') + '</ul>'
+        : '<div class="empty" style="padding:14px 0">还没有同步过的设备。</div>';
+      const tokens = a.activeTokens + ' 枚活跃 · ' + a.revokedTokens + ' 枚已吊销';
+      return [
+        '<div class="detail-grid">',
+        '<div class="detail-block">',
+        '<h4>同步空间</h4>',
+        '<div class="kv"><span class="k">类型</span><span>' + (a.test ? '测试账号 · 不产生收入，可用命令行清理' : '普通账号') + '</span></div>',
+        '<div class="kv"><span class="k">空间 ID</span><code title="' + esc(a.spaceId) + '">' + esc(a.spaceId) + '</code><button class="copy" data-copy="' + esc(a.spaceId) + '" type="button">复制</button></div>',
+        '<div class="kv"><span class="k">创建于</span><span>' + esc(fmtDate(a.spaceCreatedAt || a.createdAt)) + '</span></div>',
+        '<div class="kv"><span class="k">记录</span><span>' + fmtNum(a.records) + ' 条（任务 ' + fmtNum(a.tasks) + ' · 专注 ' + fmtNum(a.focus) + ' · 已完成 ' + fmtNum(a.done) + '）</span></div>',
+        '<div class="kv"><span class="k">占用</span><span>' + esc(fmtBytes(a.bytes + a.changesBytes)) + '（记录 ' + esc(fmtBytes(a.bytes)) + ' + 变更流 ' + esc(fmtBytes(a.changesBytes)) + '）</span></div>',
+        '<div class="kv"><span class="k">变更流</span><span>' + fmtNum(a.changes) + ' 条 · 最新序号 ' + fmtNum(a.lastSeq) + '</span></div>',
+        '<div class="kv"><span class="k">附件图片</span><span>' + fmtNum(a.attachments) + ' 张引用' + (a.pendingBlobDeletes ? ' · ' + fmtNum(a.pendingBlobDeletes) + ' 张待删' : '') + '</span></div>',
+        '<div class="kv"><span class="k">凭据</span><span>' + esc(tokens) + '</span></div>',
+        '</div>',
+        '<div class="detail-block">',
+        '<h4>设备 · ' + fmtNum(a.devices) + ' 台</h4>',
+        devices,
+        '</div>',
+        '</div>',
+      ].join('');
+    }
+
+    function accountRow(a, index) {
+      const open = state.expanded.has(a.spaceId);
+      const verified = a.emailVerified
+        ? '<span class="tag">邮箱已验证</span>'
+        : '<span class="tag warn">邮箱未验证</span>';
+      const testTag = a.test
+        ? '<span class="tag test" title="邮箱是 example 等保留域名，或用户名里带独立的 e2e 段">测试</span>'
+        : '';
+      return [
+        '<div class="account' + (open ? ' open' : '') + '" data-space="' + esc(a.spaceId) + '">',
+        '<div class="account-main" role="button" tabindex="0" aria-expanded="' + open + '">',
+        '<div class="avatar" style="color:' + barColors[index % barColors.length] + '">' + esc(initial(a.username)) + '</div>',
+        '<div class="who">',
+        '<div class="name">' + esc(a.username) + testTag + verified + '</div>',
+        '<div class="meta">' + esc(a.email || '未绑定邮箱') + ' · ' + esc(a.spaceName) + '</div>',
+        '</div>',
+        '<div class="metric"><b>' + fmtNum(a.records) + '</b><span>记录</span></div>',
+        '<div class="metric"><b>' + fmtNum(a.devices) + '</b><span>设备</span></div>',
+        '<div class="metric"><b>' + esc(fmtBytes(a.bytes + a.changesBytes)) + '</b><span>占用</span></div>',
+        '<div class="metric"><b>' + esc(rel(a.lastActive)) + '</b><span>最近活跃</span></div>',
+        '<svg class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>',
+        '</div>',
+        '<div class="account-detail">' + accountDetail(a) + '</div>',
+        '</div>',
+      ].join('');
+    }
+
+    function quotaRow(item, opts) {
+      const options = opts || {};
+      const used = Number(item.used) || 0;
+      const limit = Number(item.limit) || 0;
+      const pct = limit > 0 ? (used / limit) * 100 : 0;
+      const cls = options.total ? ' total' : (pct >= 80 ? ' danger' : pct >= 50 ? ' warn' : '');
+      const usedText = item.unit === 'bytes' ? fmtBytes(used) : fmtNum(used);
+      const limitText = item.unit === 'bytes' ? fmtBytes(limit) : fmtNum(limit);
+      const pctText = pct === 0 ? '0%' : pct < 0.1 ? '<0.1%' : pct.toFixed(1) + '%';
+      const width = Math.min(100, Math.max(1.5, pct));
+      return [
+        '<div class="q-row' + cls + '">',
+        '<div class="q-head">',
+        '<span class="q-label">' + esc(item.label) + '</span>',
+        '<span class="q-value"><b>' + esc(usedText) + '</b> / ' + esc(limitText) + ' · ' + esc(pctText) + '</span>',
+        '</div>',
+        '<div class="q-track"><i class="q-fill" style="width:' + width + '%"></i></div>',
+        '</div>',
+      ].join('');
+    }
+
+    function quotaPanel(data) {
+      const q = data.quota;
+      if (!q) return '';
+      const storage = q.storage;
+      const month = q.monthStart.slice(0, 7);
+      return [
+        '<section class="panel">',
+        '<div class="panel-head"><h2>免费额度</h2><span class="sub">Cloudflare 免费计划 · 今日按 UTC 计（北京时间 08:00 重置）</span></div>',
+        '<div class="quota-groups">',
+        '<div class="quota-group"><h3>存储</h3>',
+        quotaRow({ label: 'D1 + R2 合计', used: storage.total.used, limit: storage.total.limit, unit: 'bytes' }, { total: true }),
+        quotaRow({ label: 'D1 数据库', used: storage.d1.used, limit: storage.d1.limit, unit: 'bytes' }),
+        quotaRow({ label: 'R2 附件', used: storage.r2.used, limit: storage.r2.limit, unit: 'bytes' }),
+        '</div>',
+        '<div class="quota-group"><h3>今日 · ' + esc(q.today) + '</h3>',
+        q.daily.map((item) => quotaRow(item)).join(''),
+        '</div>',
+        '<div class="quota-group"><h3>本月 · ' + esc(month) + '</h3>',
+        q.monthly.map((item) => quotaRow(item)).join(''),
+        '</div>',
+        '</div>',
+        '<p class="q-hint">额度是 Cloudflare 免费计划的固定值，D1 与 R2 独立计算；R2 当前 <b>' + fmtNum(q.r2Objects) + '</b> 个对象。用量包含本面板自己的查询（每次刷新约几十行读）。</p>',
+        '</section>',
+      ].join('');
+    }
+
+    function accountsPanel(data) {
+      if (!data.accounts.length) {
+        return '<div class="panel"><div class="panel-head"><h2>账户</h2></div><div class="empty">服务器上还没有账号。第一次注册后会出现在这里。</div></div>';
+      }
+      return [
+        '<div class="panel">',
+        '<div class="panel-head"><h2>账户</h2><span class="sub">共 <b>' + fmtNum(data.accounts.length) + '</b> 个 · 点击展开设备</span></div>',
+        '<div class="accounts">',
+        data.accounts.map(accountRow).join(''),
+        '</div>',
+        '</div>',
+      ].join('');
+    }
+
+    function infoPanel(data) {
+      const s = data.summary;
+      const c = data.config;
+      return [
+        '<div class="panel">',
+        '<div class="panel-head"><h2>服务器信息</h2><span class="sub">云端只读</span></div>',
+        '<div class="info-grid">',
+        '<div class="info-item"><div class="k">同步服务</div><div class="v" title="' + esc(data.server.url) + '"><b>' + esc(data.server.url.replace(/^https?:\/\//, '')) + '</b></div></div>',
+        '<div class="info-item"><div class="k">数据库</div><div class="v"><b>' + esc(c.databaseName) + '</b> · ' + esc(fmtBytes(s.dbBytes)) + '</div></div>',
+        '<div class="info-item"><div class="k">数据库 ID</div><div class="v" title="' + esc(c.databaseId || '') + '"><b>' + (c.databaseId ? esc(String(c.databaseId).slice(0, 18)) + '…' : '—') + '</b></div></div>',
+        '<div class="info-item"><div class="k">上次读取</div><div class="v"><b>' + esc(fmtDate(data.generatedAt)) + '</b></div></div>',
+        '</div>',
+        '</div>',
+      ].join('');
+    }
+
+    function render() {
+      if (state.error && !state.data) { renderError(); statusChip(); return; }
+      if (!state.data) { renderSkeleton(); statusChip(); return; }
+      const data = state.data;
+      const head = state.error
+        ? '<div class="error-box" style="margin-bottom:16px"><b>刷新失败，显示的是上次数据</b><div>' + esc(state.error) + '</div></div>'
+        : '';
+      $('#dashboard').innerHTML = [
+        head,
+        statCards(data),
+        quotaPanel(data),
+        '<section class="panel">',
+        '<div class="panel-head"><h2>空间占用</h2><span class="sub">共 <b>' + esc(fmtBytes(data.summary.payloadBytes)) + '</b> · 记录与变更流</span></div>',
+        spaceBars(data),
+        '</section>',
+        accountsPanel(data),
+        infoPanel(data),
+      ].join('');
+      statusChip();
+      $('#server-line').innerHTML = '朝暮Todo · <b>' + esc(data.server.url.replace(/^https?:\/\//, '')) + '</b>' + (data.config.region ? ' · ' + esc(data.config.region) : '');
+      $('#foot-time').textContent = '最后刷新 ' + fmtDate(data.generatedAt);
+      state.expanded = new Set(state.expanded);
+    }
+
+    // ---------------------------------------------------------------- 订阅
+
+    function money(cents) {
+      const n = Number(cents) || 0;
+      return '¥' + (n % 100 === 0 ? String(n / 100) : (n / 100).toFixed(2));
+    }
+
+    async function apiGet(path) {
+      const res = await fetch(API + path, { headers: { Accept: 'application/json' } });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || payload.ok === false) {
+        throw new Error(payload.error || ('管理接口返回 HTTP ' + res.status));
+      }
+      return payload;
+    }
+
+    async function apiPost(path, body) {
+      const res = await fetch(API + path, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Accept: 'application/json' },
+        body: JSON.stringify(body || {}),
+      });
+      const payload = await res.json().catch(() => ({}));
+      if (!res.ok || payload.ok === false) {
+        throw new Error(payload.error || ('管理接口返回 HTTP ' + res.status));
+      }
+      return payload;
+    }
+
+    let flashTimer = null;
+    function flash(text, bad) {
+      let node = $('#bill-toast');
+      if (!node) {
+        node = document.createElement('div');
+        node.id = 'bill-toast';
+        document.body.appendChild(node);
+      }
+      node.textContent = text;
+      node.className = 'bill-toast show' + (bad ? ' bad' : '');
+      clearTimeout(flashTimer);
+      flashTimer = setTimeout(() => { node.className = 'bill-toast'; }, 3600);
+    }
+
+    const ORDER_LABEL = {
+      pending: ['未付款', 'muted'],
+      submitted: ['已点「我已付款」', 'warn'],
+      paid: ['已核销', 'ok'],
+      expired: ['已关闭', 'muted'],
+    };
+
+    function subBadge(s) {
+      if (!s) return '<span class="bill-badge muted">未开通</span>';
+      if (s.expiresAt >= PERMANENT_FROM) return '<span class="bill-badge ok">永久</span>';
+      if (s.state === 'active') {
+        return '<span class="bill-badge ' + (s.daysLeft <= 7 ? 'warn' : 'ok') + '">剩余 ' + fmtNum(s.daysLeft) + ' 天</span>';
+      }
+      if (s.state === 'grace') return '<span class="bill-badge warn">已到期 · 宽限期</span>';
+      return '<span class="bill-badge danger">已到期</span>';
+    }
+
+    function renderBillStats() {
+      const host = $('#b-stats');
+      if (bill.error) {
+        host.innerHTML = '<div class="error-box" style="grid-column:1/-1"><b>订阅面板读不到数据</b><div>' + esc(bill.error) + '</div></div>';
+        return;
+      }
+      const o = (bill.overview && bill.overview.orders) || {};
+      const a = (bill.overview && bill.overview.accounts) || {};
+      const items = [
+        { label: '待核销', value: fmtNum(o.open || 0) + ' 笔', hot: (o.open || 0) > 0 },
+        { label: '今天已开通', value: fmtNum(o.paidToday || 0) + ' 笔' },
+        { label: '今天收入', value: money(o.paidTodayCents) },
+        { label: '近 30 天', value: money(o.revenue30dCents) },
+        { label: '有效订阅', value: fmtNum(a.activeSubscriptions || 0) + ' 个' },
+        { label: '账号', value: fmtNum(a.total || 0) + ' 个' },
+      ];
+      host.innerHTML = items.map((it) => [
+        '<div class="bill-stat' + (it.hot ? ' hot' : '') + '">',
+        '<span>' + esc(it.label) + '</span>',
+        '<b>' + esc(it.value) + '</b>',
+        '</div>',
+      ].join('')).join('');
+    }
+
+    function renderBillOrders() {
+      const host = $('#b-orders');
+      if (bill.error) { host.innerHTML = '<div class="empty">—</div>'; return; }
+      const kw = ($('#b-order-filter').value || '').trim().toUpperCase();
+      const list = bill.orders.filter((o) => {
+        if (!kw) return true;
+        return (o.shortCode || '').toUpperCase().includes(kw)
+          || (o.username || '').toUpperCase().includes(kw)
+          || (o.email || '').toUpperCase().includes(kw);
+      });
+      if (!list.length) {
+        host.innerHTML = '<div class="empty">' + (bill.orders.length ? '没有匹配的订单。' : '这里没有订单。') + '</div>';
+        return;
+      }
+      host.innerHTML = list.map((o) => {
+        // 订单本身 30 分钟就「超时」了，但钱可能真的到账了（用户先付款、
+        // 后补备注）。这里不禁用核销，只把「超时」标出来，让人多看一眼。
+        const overdue = o.status !== 'paid' && o.expiresAt && o.expiresAt < Date.now();
+        const st = overdue
+          ? ['已超时 · 待核销', 'warn']
+          : (ORDER_LABEL[o.status] || [o.status, 'muted']);
+        const who = o.username || o.email || ('空间 ' + String(o.spaceId || '').slice(0, 8));
+        const canConfirm = o.status === 'pending' || o.status === 'submitted';
+        return [
+          '<div class="bill-row">',
+          '<div class="bill-code" data-copy="' + esc(o.shortCode) + '" title="点击复制短码">' + esc(o.shortCode) + '</div>',
+          '<div class="bill-who">',
+          '<div class="n">' + esc(who) + '</div>',
+          '<div class="m">' + money(o.amountCents) + ' · ' + fmtNum(o.days) + ' 天 · ' + esc(fmtDate(o.createdAt)) + '</div>',
+          '</div>',
+          '<div class="bill-act">',
+          '<span class="bill-badge ' + st[1] + '">' + esc(st[0]) + '</span>',
+          canConfirm ? '<button type="button" class="btn mini ghost" data-bill="cancel" data-id="' + esc(o.id) + '">取消</button>' : '',
+          canConfirm ? '<button type="button" class="btn mini" data-bill="confirm" data-id="' + esc(o.id) + '">核销</button>' : '',
+          '</div>',
+          '</div>',
+        ].join('');
+      }).join('');
+    }
+
+    function renderBillAccounts() {
+      const host = $('#b-accounts');
+      if (bill.error) { host.innerHTML = '<div class="empty">—</div>'; return; }
+      if (!bill.accounts.length) {
+        host.innerHTML = '<div class="empty">没找到账号。</div>';
+        return;
+      }
+      host.innerHTML = bill.accounts.map((a) => {
+        const s = a.subscription;
+        const expires = s && s.expiresAt ? '到期 ' + fmtDate(s.expiresAt) : '从没开通过';
+        return [
+          '<div class="bill-acct">',
+          '<div class="top"><b>' + esc(a.username) + '</b>' + subBadge(s) + '</div>',
+          '<div class="meta">' + esc(a.email || '没绑邮箱') + (a.emailVerified ? ' · 已验证' : '')
+            + ' · ' + esc(expires) + ' · 空间 ' + esc(String(a.spaceId).slice(0, 8))
+            + (a.source ? ' · 来源 ' + esc(a.source) : '') + '</div>',
+          '<div class="acts">',
+          '<button type="button" class="btn mini" data-bill="grant" data-id="' + esc(a.spaceId) + '" data-days="30">+30 天</button>',
+          '<button type="button" class="btn mini" data-bill="grant" data-id="' + esc(a.spaceId) + '" data-days="365">+365 天</button>',
+          '<button type="button" class="btn mini" data-bill="grant" data-id="' + esc(a.spaceId) + '" data-perm="1">设为永久</button>',
+          '<button type="button" class="btn mini" data-bill="grant" data-id="' + esc(a.spaceId) + '" data-days="custom">自定义…</button>',
+          '</div>',
+          '</div>',
+        ].join('');
+      }).join('');
+    }
+
+    function renderBill() {
+      renderBillStats();
+      renderBillOrders();
+      renderBillAccounts();
+    }
+
+    async function loadBilling() {
+      try {
+        const [overview, orders, accounts] = await Promise.all([
+          apiGet('/billing/overview'),
+          apiGet('/billing/orders?hours=720&status=' + encodeURIComponent(bill.filter)),
+          apiGet('/billing/accounts?q=' + encodeURIComponent($('#b-q').value || '')),
+        ]);
+        bill.overview = overview;
+        bill.orders = orders.orders || [];
+        bill.accounts = accounts.accounts || [];
+        bill.error = null;
+      } catch (err) {
+        bill.error = (err && err.message) || '读取失败';
+      }
+      renderBill();
+      statusChip();
+    }
+
+    async function loadBillingOrders() {
+      try {
+        const data = await apiGet('/billing/orders?hours=720&status=' + encodeURIComponent(bill.filter));
+        bill.orders = data.orders || [];
+        bill.error = null;
+      } catch (err) {
+        bill.error = (err && err.message) || '读取失败';
+      }
+      renderBill();
+    }
+
+    async function loadBillingAccounts() {
+      try {
+        const data = await apiGet('/billing/accounts?q=' + encodeURIComponent($('#b-q').value || ''));
+        bill.accounts = data.accounts || [];
+      } catch (err) {
+        bill.error = (err && err.message) || '读取失败';
+      }
+      renderBill();
+    }
+
+    async function doConfirm(id) {
+      const order = bill.orders.find((o) => o.id === id);
+      if (!order) return;
+      const who = order.username || order.email || ('空间 ' + String(order.spaceId).slice(0, 8));
+      const overdue = order.expiresAt && order.expiresAt < Date.now();
+      const ok = window.confirm(
+        '确认已经收到 ' + money(order.amountCents) + '？\n\n'
+        + '核销后会立刻给「' + who + '」加 ' + order.days + ' 天。\n'
+        + (overdue ? '注意：这单已经超过 30 分钟有效期，确认钱真的到了再点确定。\n' : '')
+        + '还没对过收款记录就先点取消。'
+      );
+      if (!ok) return;
+      try {
+        const res = await apiPost('/billing/confirm', { orderId: id });
+        if (res.alreadyPaid) {
+          flash('这笔之前已经核销过，没有重复加天数', true);
+        } else {
+          flash('已核销：+' + res.days + ' 天' + (res.subscription ? '，剩余 ' + res.subscription.daysLeft + ' 天' : ''));
+        }
+        await loadBilling();
+      } catch (err) {
+        flash('核销失败：' + ((err && err.message) || '未知错误'), true);
+      }
+    }
+
+    async function doCancel(id) {
+      const order = bill.orders.find((o) => o.id === id);
+      if (!order) return;
+      const ok = window.confirm(
+        '取消短码 ' + order.shortCode + ' 这单？\n\n'
+        + '取消后订单作废、从「待核销」里消失；用户那边购买页会提示「已过期，重新下单」。\n'
+        + '如果用户其实还会付款，别取消 —— 钱到了就没有单可以对上了。'
+      );
+      if (!ok) return;
+      try {
+        await apiPost('/billing/cancel', { orderId: id });
+        flash('已取消 ' + order.shortCode);
+        await loadBilling();
+      } catch (err) {
+        flash('取消失败：' + ((err && err.message) || '未知错误'), true);
+      }
+    }
+
+    async function doGrant(spaceId, days, permanent) {
+      const account = bill.accounts.find((a) => a.spaceId === spaceId);
+      const who = (account && account.username) || spaceId;
+      const label = permanent ? '永久' : (days + ' 天');
+      const ok = window.confirm(
+        '给「' + who + '」加 ' + label + '？\n\n'
+        + '这会直接写进订阅（来源标 manual），不产生订单。'
+      );
+      if (!ok) return;
+      try {
+        const res = await apiPost('/billing/grant', {
+          spaceId,
+          days: permanent ? 0 : days,
+          permanent: Boolean(permanent),
+        });
+        flash('已加 ' + label + (res.subscription ? '，现在剩余 ' + res.subscription.daysLeft + ' 天' : ''));
+        await loadBilling();
+      } catch (err) {
+        flash('开通失败：' + ((err && err.message) || '未知错误'), true);
+      }
+    }
+
+    async function makeGift() {
+      const permanent = document.querySelector('input[name=b-kind]:checked').value === 'perm';
+      const days = Number($('#b-days').value) || 0;
+      if (!permanent && (days < 1 || days > 3650)) {
+        flash('天数要在 1 到 3650 之间', true);
+        return;
+      }
+      const btn = $('#b-make');
+      btn.disabled = true;
+      try {
+        const res = await apiPost('/billing/gift', {
+          days,
+          permanent,
+          note: $('#b-note').value || '',
+        });
+        const label = res.permanent ? '永久' : (res.days + ' 天');
+        $('#b-gift').innerHTML = [
+          '<div class="bill-gift-box">',
+          '<div class="bill-gift-code">' + esc(res.code) + '</div>',
+          '<button type="button" class="btn mini" data-copy="' + esc(res.code) + '">复制兑换码</button>',
+          '<div class="bill-gift-hint">' + esc(label) + ' · 只显示这一次，服务端只存哈希。<br>'
+            + '对方在 App「设置 → 云同步 → 开通 / 续费 → 兑换码」里输入。</div>',
+          '</div>',
+        ].join('');
+        flash('兑换码已生成');
+      } catch (err) {
+        flash('生成失败：' + ((err && err.message) || '未知错误'), true);
+      } finally {
+        btn.disabled = false;
+      }
+    }
+
+    async function load(force) {
+      if (state.refreshing) return;
+      state.refreshing = true;
+      const btn = $('#refresh');
+      btn.classList.add('spinning');
+      try {
+        const res = await fetch(API + '/admin/overview' + (force ? '?force=1' : ''), {
+          headers: { Accept: 'application/json' },
+        });
+        const payload = await res.json().catch(() => ({}));
+        if (!res.ok || payload.ok === false) {
+          throw new Error(payload.error || ('管理接口返回 HTTP ' + res.status));
+        }
+        state.data = payload;
+        state.error = null;
+      } catch (err) {
+        state.error = (err && err.message) || '无法连接管理接口';
+        if (err instanceof TypeError && String(err.message).includes('fetch')) {
+          state.error = '无法连接管理接口（' + API + '/admin/overview）';
+        }
+      } finally {
+        state.refreshing = false;
+        state.loading = false;
+        btn.classList.remove('spinning');
+        render();
+      }
+    }
+
+    // ---------------------------------------------------------------- 视图切换
+
+    const VIEW_KEY = 'zhaomu.admin.view';
+
+    function currentView() {
+      return localStorage.getItem(VIEW_KEY) === 'server' ? 'server' : 'billing';
+    }
+
+    /**
+     * 切换「开通与充值 / 服务器看板」。
+     *
+     * 两个视图的数据各拉各的：默认只加载订阅面板，切到看板时才去查那 9 条
+     * 统计 + Analytics，省得每次打开都先等一个重查询。
+     */
+    function setView(name) {
+      const view = name === 'server' ? 'server' : 'billing';
+      localStorage.setItem(VIEW_KEY, view);
+      Array.from(document.querySelectorAll('#view-tabs .view-tab')).forEach((tab) => {
+        tab.classList.toggle('on', tab.getAttribute('data-view') === view);
+      });
+      $('#billing').classList.toggle('active', view === 'billing');
+      $('#dashboard').classList.toggle('active', view === 'server');
+      if (view === 'server' && !state.data && !state.error) load(true);
+    }
+
+    // ---------------------------------------------------------------- 交互
+
+    document.addEventListener('click', (event) => {
+      const viewTab = event.target.closest('#view-tabs [data-view]');
+      if (viewTab) {
+        setView(viewTab.getAttribute('data-view'));
+        return;
+      }
+      const copyBtn = event.target.closest('[data-copy]');
+      if (copyBtn) {
+        event.stopPropagation();
+        const text = copyBtn.getAttribute('data-copy') || '';
+        const done = () => {
+          const old = copyBtn.textContent;
+          copyBtn.textContent = '已复制';
+          setTimeout(() => { copyBtn.textContent = old; }, 1200);
+        };
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(text).then(done).catch(done);
+        } else {
+          const ta = document.createElement('textarea');
+          ta.value = text;
+          document.body.appendChild(ta);
+          ta.select();
+          try { document.execCommand('copy'); } catch (_) {}
+          ta.remove();
+          done();
+        }
+        return;
+      }
+
+      const billBtn = event.target.closest('[data-bill]');
+      if (billBtn) {
+        const action = billBtn.getAttribute('data-bill');
+        const id = billBtn.getAttribute('data-id') || '';
+        if (action === 'confirm') {
+          doConfirm(id);
+          return;
+        }
+        if (action === 'cancel') {
+          doCancel(id);
+          return;
+        }
+        if (action === 'grant') {
+          if (billBtn.getAttribute('data-perm')) {
+            doGrant(id, 0, true);
+            return;
+          }
+          const days = billBtn.getAttribute('data-days');
+          if (days === 'custom') {
+            const input = window.prompt('加多少天？（1–3650）', '30');
+            if (!input) return;
+            const n = Number(input);
+            if (!Number.isFinite(n) || n < 1 || n > 3650) {
+              flash('天数要在 1 到 3650 之间', true);
+              return;
+            }
+            doGrant(id, Math.round(n), false);
+            return;
+          }
+          doGrant(id, Number(days), false);
+          return;
+        }
+      }
+
+      const main = event.target.closest('.account-main');
+      if (!main) return;
+      const account = main.closest('.account');
+      const space = account && account.getAttribute('data-space');
+      if (!space) return;
+      if (state.expanded.has(space)) state.expanded.delete(space);
+      else state.expanded.add(space);
+      render();
+    });
+
+    document.addEventListener('keydown', (event) => {
+      if (event.key !== 'Enter' && event.key !== ' ') return;
+      const main = event.target.closest && event.target.closest('.account-main');
+      if (!main) return;
+      event.preventDefault();
+      main.click();
+    });
+
+    $('#refresh').addEventListener('click', () => { load(true); loadBilling(); });
+
+    $('#b-tabs').addEventListener('click', (event) => {
+      const tab = event.target.closest('[data-filter]');
+      if (!tab) return;
+      bill.filter = tab.getAttribute('data-filter');
+      Array.from(document.querySelectorAll('#b-tabs .bill-tab'))
+        .forEach((t) => t.classList.toggle('on', t === tab));
+      loadBillingOrders();
+    });
+
+    $('#b-order-filter').addEventListener('input', renderBillOrders);
+
+    let billSearchTimer = null;
+    $('#b-q').addEventListener('input', () => {
+      clearTimeout(billSearchTimer);
+      billSearchTimer = setTimeout(loadBillingAccounts, 300);
+    });
+
+    document.querySelectorAll('input[name=b-kind]').forEach((radio) => {
+      radio.addEventListener('change', () => {
+        const permanent = document.querySelector('input[name=b-kind]:checked').value === 'perm';
+        $('#b-days').disabled = permanent;
+      });
+    });
+
+    $('#b-make').addEventListener('click', makeGift);
+
+    setInterval(() => {
+      if (document.hidden) return;
+      // 只刷当前视图：看板那套查询比较重，不在看板上时不必每 30 秒跑一遍。
+      if (currentView() === 'server') load(false);
+      else loadBilling();
+    }, REFRESH_MS);
+
+    setView(currentView());
+    loadBilling();
+  </script>
+</body>
+</html>

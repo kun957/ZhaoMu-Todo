@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/official_server.dart';
 import '../../core/theme_controller.dart';
 import '../../data/database.dart';
 import '../../data/space.dart';
@@ -95,9 +96,12 @@ class _AccountPageState extends ConsumerState<AccountPage> {
   Future<void> _load() async {
     final config = await ref.read(syncStoreProvider).load();
     if (!mounted) return;
-    _baseUrl.text = widget.baseUrl.trim().isNotEmpty
-        ? widget.baseUrl
-        : config.baseUrl;
+    // 官方地址不在界面上露出来：留空就代表「用官方」，只有自建才把内容填进去。
+    // 之前登录过官方的人 prefs 里存着地址，这里也把它折成空，别让 URL 出现在输入框。
+    final saved = widget.baseUrl.trim().isNotEmpty
+        ? widget.baseUrl.trim()
+        : config.baseUrl.trim();
+    _baseUrl.text = isOfficialServer(saved) ? '' : saved;
     setState(() {});
   }
 
@@ -151,13 +155,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     SyncClient? client;
     try {
       final config = await store.load();
-      final typed = _baseUrl.text.trim();
-      final baseUrl = SyncStore.normalizeBaseUrl(
-        typed.isNotEmpty ? typed : widget.baseUrl,
-      );
-      if (baseUrl.isEmpty) {
-        throw const SyncApiException('请先填写服务地址');
-      }
+      final baseUrl = _requireBaseUrl();
 
       final username = _username.text.trim();
       final password = _password.text;
@@ -398,15 +396,18 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     }
   }
 
+  /// 这次登录 / 注册要打哪台服务器。
+  ///
+  /// 优先级：用户这次填的 > 外面传进来的 > 官方。官方兜底意味着这里
+  /// 永远不会抛「请先填写服务地址」—— 地址对普通用户是不可见的配置。
   String _requireBaseUrl() {
     final typed = _baseUrl.text.trim();
-    final baseUrl = SyncStore.normalizeBaseUrl(
-      typed.isNotEmpty ? typed : widget.baseUrl,
-    );
-    if (baseUrl.isEmpty) {
-      throw const SyncApiException('请先填写服务地址');
-    }
-    return baseUrl;
+    final fallback = typed.isNotEmpty
+        ? typed
+        : (widget.baseUrl.trim().isNotEmpty
+            ? widget.baseUrl.trim()
+            : kOfficialServerUrl);
+    return SyncStore.normalizeBaseUrl(fallback);
   }
 
   bool _looksLikeEmail(String email) =>
@@ -709,41 +710,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
                     ],
                   ],
                   const SizedBox(height: 18),
-                  ExpansionTile(
-                    tilePadding: EdgeInsets.zero,
-                    childrenPadding: EdgeInsets.zero,
-                    shape: const Border(),
-                    collapsedShape: const Border(),
-                    // 第一次用时直接展开：没有服务地址，登录会先报「请先填写服务地址」，
-                    // 用户找不到地方填就成了死循环。
-                    initiallyExpanded: _baseUrl.text.trim().isEmpty,
-                    leading: const Icon(Icons.dns_outlined, size: 20),
-                    title: Text(
-                      '服务地址',
-                      style: theme.textTheme.titleSmall,
-                    ),
-                    subtitle: Text(
-                      _baseUrl.text.trim().isEmpty
-                          ? '还没填，点这里填同步服务地址'
-                          : _baseUrl.text.trim(),
-                      style: theme.textTheme.bodySmall?.copyWith(
-                        color: theme.colorScheme.onSurfaceVariant,
-                      ),
-                    ),
-                    children: [
-                      TextField(
-                        controller: _baseUrl,
-                        keyboardType: TextInputType.url,
-                        autocorrect: false,
-                        decoration: const InputDecoration(
-                          hintText: 'https://你的服务地址',
-                          helperText: '自己部署的同步服务地址，不用带结尾斜杠',
-                          border: OutlineInputBorder(),
-                        ),
-                      ),
-                      const SizedBox(height: 8),
-                    ],
-                  ),
+                  _serverTile(theme),
                   if (_error != null) ...[
                     const SizedBox(height: 12),
                     _Notice(text: _error!, color: theme.colorScheme.error),
@@ -792,6 +759,67 @@ class _AccountPageState extends ConsumerState<AccountPage> {
           ),
         ],
       ),
+    );
+  }
+
+  /// 「服务器」折叠区。
+  ///
+  /// 默认就是官方地址，收起来只显示一行「官方服务器 · 不用改」——
+  /// 普通用户不需要看见一个 URL 才知道能注册。自己搭了同步服务的人点开，
+  /// 把地址换成自己的；填过自建地址的默认展开，让他们一眼看到填的是哪台。
+  Widget _serverTile(ThemeData theme) {
+    final scheme = theme.colorScheme;
+    final official = isOfficialServer(_baseUrl.text);
+    return ExpansionTile(
+      tilePadding: EdgeInsets.zero,
+      childrenPadding: EdgeInsets.zero,
+      shape: const Border(),
+      collapsedShape: const Border(),
+      initiallyExpanded: !official,
+      leading: const Icon(Icons.dns_outlined, size: 20),
+      title: Text('服务器', style: theme.textTheme.titleSmall),
+      subtitle: Text(
+        official ? '官方服务器 · 不用改' : '自建：${_baseUrl.text.trim()}',
+        style: theme.textTheme.bodySmall?.copyWith(
+          color: scheme.onSurfaceVariant,
+        ),
+      ),
+      children: [
+        Align(
+          alignment: Alignment.centerLeft,
+          child: Text(
+            '默认连官方服务器，注册、登录、开通专业版都在那里完成，不用填地址。'
+            '只有自己部署了同步服务，才在下面换成自己的。',
+            style: theme.textTheme.bodySmall?.copyWith(
+              color: scheme.onSurfaceVariant,
+              height: 1.6,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        TextField(
+          controller: _baseUrl,
+          keyboardType: TextInputType.url,
+          autocorrect: false,
+          // 换了地址要立刻更新上面的「官方 / 自建」和「用回官方」按钮。
+          onChanged: (_) => setState(() {}),
+          decoration: const InputDecoration(
+            hintText: 'https://你的服务地址',
+            helperText: '留空就用官方服务器；自己填的不用带结尾斜杠',
+            border: OutlineInputBorder(),
+          ),
+        ),
+        if (!official)
+          Align(
+            alignment: Alignment.centerLeft,
+            child: TextButton(
+              onPressed: () =>
+                  setState(() => _baseUrl.text = kOfficialServerUrl),
+              child: const Text('用回官方服务器'),
+            ),
+          ),
+        const SizedBox(height: 8),
+      ],
     );
   }
 

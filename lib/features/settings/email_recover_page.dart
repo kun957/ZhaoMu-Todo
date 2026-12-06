@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../core/official_server.dart';
 import '../../data/sync_client.dart';
 import '../../data/sync_controller.dart';
 import '../../data/sync_store.dart';
@@ -62,6 +63,8 @@ class _EmailRecoverPageState extends ConsumerState<EmailRecoverPage> {
     } else if (config.baseUrl.isNotEmpty) {
       _baseUrl.text = config.baseUrl;
     }
+    // 官方地址不显示：留空 = 官方。和账号页一个规矩，别把 URL 摆给用户看。
+    if (isOfficialServer(_baseUrl.text)) _baseUrl.text = '';
     setState(() {});
   }
 
@@ -69,9 +72,12 @@ class _EmailRecoverPageState extends ConsumerState<EmailRecoverPage> {
 
   String _resolveBaseUrl() {
     final typed = _baseUrl.text.trim();
-    return SyncStore.normalizeBaseUrl(
-      typed.isNotEmpty ? typed : widget.baseUrl.trim(),
-    );
+    final fallback = typed.isNotEmpty
+        ? typed
+        : (widget.baseUrl.trim().isNotEmpty
+            ? widget.baseUrl.trim()
+            : kOfficialServerUrl);
+    return SyncStore.normalizeBaseUrl(fallback);
   }
 
   void _startCountdown() {
@@ -296,10 +302,10 @@ class _EmailRecoverPageState extends ConsumerState<EmailRecoverPage> {
                     shape: const Border(),
                     collapsedShape: const Border(),
                     leading: const Icon(Icons.dns_outlined, size: 20),
-                    title: Text('服务地址', style: theme.textTheme.titleSmall),
+                    title: Text('服务器', style: theme.textTheme.titleSmall),
                     subtitle: Text(
                       _baseUrl.text.trim().isEmpty
-                          ? '未填写，点这里填写'
+                          ? '官方服务器 · 不用改'
                           : _baseUrl.text.trim(),
                       style: theme.textTheme.bodySmall?.copyWith(
                         color: theme.colorScheme.onSurfaceVariant,
@@ -310,9 +316,10 @@ class _EmailRecoverPageState extends ConsumerState<EmailRecoverPage> {
                         controller: _baseUrl,
                         keyboardType: TextInputType.url,
                         autocorrect: false,
+                        onChanged: (_) => setState(() {}),
                         decoration: const InputDecoration(
                           hintText: 'https://你的服务地址',
-                          helperText: '自己部署的同步服务地址，不用带结尾斜杠',
+                          helperText: '留空就用官方服务器；自己填的不用带结尾斜杠',
                           border: OutlineInputBorder(),
                         ),
                       ),

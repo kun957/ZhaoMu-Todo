@@ -13,6 +13,7 @@ import '../../core/desktop_shell.dart';
 import '../../core/theme.dart';
 import '../../core/theme_controller.dart';
 import '../../core/theme_presets.dart';
+import '../../core/version_check.dart';
 import '../../data/auto_backup.dart';
 import '../../data/backup_history.dart';
 import '../../data/backup_service.dart';
@@ -24,8 +25,8 @@ import '../../data/space_transfer.dart';
 import '../../data/sync_controller.dart';
 import '../calendar/calendar_providers.dart';
 import '../tasks/task_providers.dart';
+import 'about_page.dart';
 import 'account_page.dart';
-import 'changelog_page.dart';
 import 'data_view_page.dart';
 import 'space_transfer_dialog.dart';
 import 'sync_page.dart';
@@ -124,10 +125,7 @@ class SettingsPage extends ConsumerWidget {
                 const SizedBox(height: 26),
                 const _SettingsSection(
                   title: '关于',
-                  children: [
-                    _VersionTile(),
-                    _ChangelogTile(),
-                  ],
+                  children: [_AboutTile()],
                 ),
                 const SizedBox(height: 8),
               ],
@@ -323,8 +321,7 @@ class _BrightnessTile extends ConsumerWidget {
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final current = ref.watch(themeModeProvider);
-    final label =
-        _options.firstWhere((option) => option.$1 == current).$2;
+    final label = _options.firstWhere((option) => option.$1 == current).$2;
 
     return ListTile(
       leading: const Icon(Icons.brightness_6_outlined),
@@ -371,26 +368,6 @@ class _BrightnessTile extends ConsumerWidget {
     if (choice != null) {
       await ref.read(themeModeProvider.notifier).select(choice);
     }
-  }
-}
-
-/// 版本号：只显示，不可点，所以不给箭头也不给点击反馈。
-class _VersionTile extends StatelessWidget {
-  const _VersionTile();
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = Theme.of(context);
-    return ListTile(
-      leading: const Icon(Icons.info_outline),
-      title: const Text('版本'),
-      trailing: Text(
-        kAppVersion,
-        style: theme.textTheme.bodyMedium?.copyWith(
-          color: theme.colorScheme.onSurfaceVariant,
-        ),
-      ),
-    );
   }
 }
 
@@ -1168,51 +1145,51 @@ class _AccountCard extends ConsumerWidget {
 }
 
 /// 更新日志入口。
-class _ChangelogTile extends ConsumerWidget {
-  const _ChangelogTile();
+/// 「关于」入口：版本号写在副标题，有新版本时补一句并挂个点。
+///
+/// 检查更新本身仍在关于页里（和微信「设置 → 关于微信 → 检查新版本」一个路子），
+/// 这里只负责把「有个新版本」这件事在设置首页就露出来 —— 否则用户一旦
+/// 关掉首页横幅，除了滚到最底部的那行绿字就再没有别的提示。
+class _AboutTile extends ConsumerWidget {
+  const _AboutTile();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final theme = Theme.of(context);
-    final unread = ref.watch(changelogUnreadProvider);
-    final latest = kChangelog.first;
+    final scheme = theme.colorScheme;
+    final state = ref.watch(updateCheckProvider);
+    final info = state.latest;
 
     return ListTile(
-      leading: const Icon(Icons.new_releases_outlined),
-      title: const Text('更新日志'),
-      subtitle: Text('${latest.label} · ${latest.title}'),
+      leading: const Icon(Icons.info_outline),
+      title: const Text('关于朝暮Todo'),
+      subtitle: Text(
+        state.hasUpdate && info != null
+            ? 'v$kAppVersion · 有新版本 ${info.version}'
+            : 'v$kAppVersion',
+        style: state.hasUpdate ? TextStyle(color: scheme.primary) : null,
+      ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (unread)
+          if (state.hasUpdate)
             Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
+              width: 8,
+              height: 8,
               decoration: BoxDecoration(
-                color: theme.colorScheme.primary,
-                borderRadius: BorderRadius.circular(999),
-              ),
-              child: Text(
-                '新',
-                style: theme.textTheme.labelSmall?.copyWith(
-                  color: theme.colorScheme.onPrimary,
-                  fontWeight: FontWeight.w600,
-                ),
+                color: scheme.primary,
+                shape: BoxShape.circle,
               ),
             ),
           const Icon(Icons.chevron_right),
         ],
       ),
-      onTap: () {
-        // 打开即视为已读：回到设置页时小红点应该已经消失
-        ref.read(changelogSeenProvider.notifier).markRead();
-        Navigator.of(context).push(
-          MaterialPageRoute<void>(builder: (_) => const ChangelogPage()),
-        );
-      },
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(builder: (_) => const AboutPage()),
+      ),
     );
   }
 }
-
 /// 「每日遗留提醒」开关。
 ///
 /// 关掉之后首页就不再问「昨天的活要不要挪到今天」，适合习惯让任务停在
@@ -1302,9 +1279,7 @@ class _FloatingTile extends StatelessWidget {
         secondary: const Icon(Icons.picture_in_picture_alt_outlined),
         title: const Text('悬浮小窗'),
         subtitle: Text(
-          floating
-              ? '已缩小并置顶，托盘菜单里选「退出悬浮小窗」可还原'
-              : '缩成置顶小卡片，随时看今天的待办',
+          floating ? '已缩小并置顶，托盘菜单里选「退出悬浮小窗」可还原' : '缩成置顶小卡片，随时看今天的待办',
         ),
         value: floating,
         onChanged: (value) => DesktopShell.instance.setFloating(value),

@@ -87,6 +87,18 @@ void main() {
     await captureGolden(tester, 'changelog_dark');
   });
 
+  // 老版本卡片也走同一套分组，翻下去看一张，确认和历史内容放在一起不难看。
+  testWidgets('preview: 更新日志（翻到很早的一版）', (tester) async {
+    await pumpPreview(tester, dark: false);
+    await tester.scrollUntilVisible(
+      find.text('v0.16.17'),
+      600,
+      scrollable: find.byType(Scrollable).first,
+    );
+    await tester.pumpAndSettle();
+    await captureGolden(tester, 'changelog_history');
+  });
+
   testWidgets('preview: 设置页（备份 + 数据视图入口）', (tester) async {
     // 存一个旧版本号，让入口挂上「新」徽章
     SharedPreferences.setMockInitialValues({

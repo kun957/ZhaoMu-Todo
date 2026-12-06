@@ -7,21 +7,29 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.7';
+const String kAppVersion = '0.19.16';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 83;
+const int kAppBuild = 92;
 
-/// 一条更新内容的类型，只影响图标与配色，不参与排序。
+/// 一条更新内容的类型。
+///
+/// [label] 同时用作 App 内更新日志的分组标题和发版脚本的 `## 新功能`：
+/// 两处措辞一致，用户在 App 里和 Release 页上看到的是同一套分类。
 enum ChangeKind {
   /// 新功能
-  feature,
+  feature('新功能'),
 
   /// 已有功能的调整
-  improve,
+  improve('优化'),
 
   /// 问题修复
-  fix,
+  fix('修复');
+
+  const ChangeKind(this.label);
+
+  /// 分组标题，也是发版脚本用的段名。
+  final String label;
 }
 
 /// 更新日志里的一行。
@@ -69,6 +77,238 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.16',
+    date: '2026-12-06',
+    title: '更新日志也按新功能、优化、修复分组了',
+    summary: '和 GitHub 上那篇 Release 说明一样：每一版先按「新功能」「优化」「修复」'
+        '分成几组，再逐条列，每条前面的小图标都还在。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '「更新日志」里每一版都按「新功能」「优化」「修复」分成几组，每组前面有一行'
+        '小标题；改得多的时候也能分清哪条是新加的、哪条只是顺手调了调。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '整份列表都一起重排了，不只从这一版往后：往下翻到以前任何一版，看到的都是'
+        '同样的分组，不用新旧两种读法来回切。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '每条前面的小图标照旧保留（新功能是亮点、优化是上升箭头、修复是扳手），'
+        '分组标题用的也是同一套图标，扫一眼就知道下面几条属于哪一类。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.15',
+    date: '2026-12-06',
+    title: '「关于」页更清爽：只留版本号，去掉开源许可',
+    summary: '关于页的版本号后面不再跟着「构建 90」这类内部编号，'
+        '底下的「开源许可」入口也拿掉了，这一页只留版本号、检查更新和更新日志。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '「关于朝暮Todo」页图标下面只显示版本号（形如 v0.19.15），'
+        '去掉了后面的构建号。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '「关于」页不再有「开源许可」这一行，页面只留检查更新和更新日志两件事。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.14',
+    date: '2026-12-06',
+    title: '更新窗里能直接读完整说明，往下滑就行',
+    summary: '以前更新窗只列五条摘要，想看全得点开链接跳浏览器。'
+        '现在整篇说明都放进窗里，按「新功能 / 优化 / 修复」分好组，往下滑就能读完。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '更新窗里能看到这一版的全部改动，不再只有五条摘要；'
+        '按「新功能」「优化」「修复」分组，每组前面有标题，多的时候也能分得清。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '说明直接在窗里往下滑就能看完，不用再点链接跳到浏览器重新找；'
+        '滑到一半时底部会淡下去一层，看得出下面还有内容。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '标题右边会写「共 N 项」，一眼知道这一版一共改了多少处、要滑多久。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.13',
+    date: '2026-12-06',
+    title: '有新版本时直接弹窗，改了什么一眼能看到',
+    summary: '新版提醒不再只是页顶一条细横幅：打开 App 看到新版本时，'
+        '会弹出一个更新窗，把这一版改了什么列清楚，再让你决定装不装。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '打开 App 发现有新版本时会弹出一个更新窗：最上面是新版本号，'
+        '中间逐条列出这一版改了什么，底下是「立即更新」「稍后更新」'
+        '「今天不再提醒」。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '自己点「检查更新」查到新版本时也会弹这个窗，但不出现「今天不再提醒」——'
+        '这次是你主动问的，没必要再给一个把提醒关掉的开关。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '「稍后更新」只压住这一次，下次打开还会再提醒；'
+        '「今天不再提醒」按天算，到第二天零点自动恢复。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '更新窗里多了「查看完整更新说明」，点一下能到网页上看这一版的全部内容。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '更新说明从最多三条变成五条，改得多的时候不用再去翻网页。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.12',
+    date: '2026-12-06',
+    title: '「关于」单独成页，检查更新更好找',
+    summary: '设置最后那两行搬进了一个正经的「关于」页：图标、版本号、检查更新、'
+        '更新日志都在里面；有新版本时，底部「设置」上会亮一个小红点。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '设置 →「关于朝暮Todo」现在是一整页：上面是图标和版本号'
+        '（形如 v0.19.12 · 构建 88），下面依次是检查更新、更新日志、开源许可。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '设置列表底部的「关于」收成了一行入口，副标题直接写当前版本，'
+        '不用再滚到最底才知道自己装的是哪一版。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '有新版本时，底部「设置」图标上会亮一个小红点——'
+        '首页横幅关掉之后，也还能发现该更新了。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '「关于」里多了「开源许可」，能看到这个 App 用到的开源库和各自的许可证。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.11',
+    date: '2026-12-06',
+    title: '收款码点一下就能付，不用先截图',
+    summary: '开通专业版那一屏的收款码现在点一下或长按就能存进相册，并把微信扫一扫直接打开，'
+        '少了自己截图、再翻相册找图这两步。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '开通专业版的收款码支持点一下或长按：弹出来的选项里「存到相册并打开微信扫一扫」'
+        '会一步做到两件事，进扫码页点右上角「相册」选刚存的那张就能付。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '收款码下面多了一行提示「长按这里」，不用再自己猜能不能点；'
+        '存下的图固定叫「朝暮Todo收款码」，在相册里一眼能认出来。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '弹窗里还能直接复制订单备注，付款时粘到「添加备注」里，不用再手抄那一串短码。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.10',
+    date: '2026-12-06',
+    title: '「检查更新」点一下就是真的去查',
+    summary: '设置里这一行现在会告诉你是查过了、还是没查成：查成了就明说已是最新，'
+        '有新版本就列出改了什么、包多大；没查成也会说清是没网还是服务器没响应。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '设置 →「检查更新」点一下就会重新问一次服务器，哪怕几分钟前刚自动查过也一样：'
+        '有新版本先让你看改了什么、安装包多大，再决定下不下。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '这一行下面多了一句「上次检查：3 分钟前」，能确认后台的自动检查还在正常跑。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '没查成时不再只写一句「没查成功」：没连上网络、服务器没响应分开说，'
+        '并且可以直接点「重试」。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '断网时如果之前查到过新版，仍然会把那个版本列出来，只是注明是上次查到的，'
+        '不会让你以为刚查过。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.9',
+    date: '2026-12-06',
+    title: 'App 自己会查新版本了',
+    summary: '不用再去官网翻有没有新版：打开 App 就知道，点一下直接下载覆盖安装，'
+        '任务和专注记录都还在。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '首页顶部会出现一条「有新版本」的提示，写着这一版改了什么；'
+        '点「去更新」直接打开下载页，不想看就点右边的叉，这一版不再打扰你。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '设置 →「检查更新」可以随时手动查一次：有新版会先告诉你改了什么、'
+        '安装包多大，再决定下不下；已经是最新版也会明说。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '自动检查最多 6 小时一次，没网或查不到就安静略过，不弹窗、也不拖慢启动。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '查到的结果会存一份：断网时打开 App 也照样看得到「有新版本」，不用等联网。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.8',
+    date: '2026-12-05',
+    title: '注册不用再填服务器地址了',
+    summary: 'App 内置了官方服务器：注册、登录、忘记密码、开通专业版默认都走它，'
+        '新用户填个邮箱收验证码就能建号。自己搭过同步服务的，地址仍然能改。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '注册和登录页不再要求先填「服务地址」：默认连官方服务器，填邮箱、收验证码、'
+        '设个密码就能建号，开通专业版也在同一台服务器上完成。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '原来那个「服务地址」收成了「服务器」一栏，默认只显示「官方服务器 · 不用改」；'
+        '自己部署过同步服务的点开就能换成自己的地址，换完还有一颗「用回官方服务器」。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '界面里不显示那串地址：没换过服务器时，「服务器」一栏只写「官方服务器 · 不用改」，'
+        '输入框留空就代表用它；只有自己填过地址才会看到自己那个。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '「忘记密码」也默认走官方服务器，新设备上不会再卡在「请先填写服务地址」这一步。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.7',
     date: '2026-12-05',

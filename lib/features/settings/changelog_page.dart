@@ -7,7 +7,13 @@ import '../../core/changelog.dart';
 /// 内容来自 [kChangelog]（代码内静态数据），不联网、不查数据库，
 /// 所以离线、第一次安装都能正常打开。
 class ChangelogPage extends StatelessWidget {
-  const ChangelogPage({super.key});
+  const ChangelogPage({super.key, this.entries = kChangelog});
+
+  /// 要展示的版本列表，默认就是全部历史。
+  ///
+  /// 留成参数是为了能用自己造的两三条数据测排版（比如「一版里三种类型都有」
+  /// 和「整版只有一条修复」），不用去翻几十张真卡片。
+  final List<ChangelogEntry> entries;
 
   @override
   Widget build(BuildContext context) {
@@ -41,7 +47,7 @@ class ChangelogPage extends StatelessWidget {
                             ),
                             const SizedBox(height: 2),
                             Text(
-                              '当前 v$kAppVersion · 共 ${kChangelog.length} 个版本',
+                              '当前 v$kAppVersion · 共 ${entries.length} 个版本',
                               style: theme.textTheme.bodySmall,
                             ),
                           ],
@@ -54,11 +60,11 @@ class ChangelogPage extends StatelessWidget {
                   child: ListView(
                     padding: const EdgeInsets.fromLTRB(16, 4, 16, 32),
                     children: [
-                      for (var i = 0; i < kChangelog.length; i++) ...[
+                      for (var i = 0; i < entries.length; i++) ...[
                         if (i > 0) const SizedBox(height: 12),
                         _VersionCard(
-                          entry: kChangelog[i],
-                          isCurrent: kChangelog[i].version == kAppVersion,
+                          entry: entries[i],
+                          isCurrent: entries[i].version == kAppVersion,
                         ),
                       ],
                       const SizedBox(height: 20),
@@ -137,50 +143,129 @@ class _VersionCard extends StatelessWidget {
               Text(entry.summary!, style: theme.textTheme.bodySmall),
             ],
             const SizedBox(height: 10),
-            for (final item in entry.items)
-              Padding(
-                padding: const EdgeInsets.only(bottom: 7),
-                child: Row(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.only(top: 3),
-                      child: Icon(
-                        _iconFor(item.kind),
-                        size: 15,
-                        color: _colorFor(item.kind, scheme),
-                      ),
-                    ),
-                    const SizedBox(width: 8),
-                    Expanded(
-                      child: Text(
-                        item.text,
-                        style: theme.textTheme.bodyMedium,
-                      ),
-                    ),
-                  ],
-                ),
-              ),
+            ..._groupedRows(),
           ],
         ),
       ),
     );
   }
 
-  /// 类型 → 图标：新功能用「亮点」，改进用「上升箭头」，修复用「扳手」。
-  IconData _iconFor(ChangeKind kind) => switch (kind) {
-        ChangeKind.feature => Icons.auto_awesome_outlined,
-        ChangeKind.improve => Icons.trending_up_rounded,
-        ChangeKind.fix => Icons.build_outlined,
-      };
-
-  /// 类型 → 颜色：新增用主色，改进用第三色，修复保持中性。
-  Color _colorFor(ChangeKind kind, ColorScheme scheme) => switch (kind) {
-        ChangeKind.feature => scheme.primary,
-        ChangeKind.improve => scheme.tertiary,
-        ChangeKind.fix => scheme.onSurfaceVariant,
-      };
+  /// 按「新功能 → 优化 → 修复」分组摊开，空组整段省掉。
+  ///
+  /// 组的顺序取 [ChangeKind.values] 的声明顺序（feature / improve / fix），
+  /// 和发版脚本拼 Release 正文用的顺序是同一套，两边读起来一致。
+  ///
+  /// 全部版本都走这里，包括很早以前那些 —— 一份列表里新旧两种读法来回切，
+  /// 翻到中间根本不知道自己看的是哪一年的规矩。只有一种类型时标题也留着：
+  /// 那一行正好回答「这一版是加功能还是修 bug」，省掉反而要逐条去认图标。
+  List<Widget> _groupedRows() {
+    final rows = <Widget>[];
+    var firstGroup = true;
+    for (final kind in ChangeKind.values) {
+      final group = entry.items.where((item) => item.kind == kind).toList();
+      if (group.isEmpty) continue;
+      rows.add(_KindHeader(kind: kind, first: firstGroup));
+      firstGroup = false;
+      for (final item in group) {
+        rows.add(_ChangeRow(item: item));
+      }
+    }
+    return rows;
+  }
 }
+
+/// 一个分组标题：类型图标 + 「新功能 / 优化 / 修复」+ 一条细线。
+///
+/// 图标和每条前面的那个是同一套：看到 ✨ 就知道下面这几条都是新功能。
+/// 右侧那条细线不是为了装饰 —— 一版里三组都出现时，它把「上一条」和
+/// 「下一个标题」切开，否则大白话的条目会连成一片，读者分不清归到哪组。
+class _KindHeader extends StatelessWidget {
+  const _KindHeader({required this.kind, required this.first});
+
+  final ChangeKind kind;
+
+  /// 是不是这一版的第一组：后面几组要多留一点上方间距。
+  final bool first;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final color = _colorFor(kind, scheme);
+
+    return Padding(
+      padding: EdgeInsets.only(top: first ? 0 : 10, bottom: 2),
+      child: Row(
+        children: [
+          Icon(_iconFor(kind), size: 14, color: color),
+          const SizedBox(width: 5),
+          Text(
+            kind.label,
+            style: theme.textTheme.labelLarge?.copyWith(
+              color: color,
+              fontWeight: FontWeight.w700,
+              letterSpacing: 0.2,
+            ),
+          ),
+          const SizedBox(width: 10),
+          Expanded(
+            child: Container(
+              height: 1,
+              color: scheme.outlineVariant.withValues(alpha: 0.45),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 一条变化：类型小图标 + 正文。
+class _ChangeRow extends StatelessWidget {
+  const _ChangeRow({required this.item});
+
+  final ChangeItem item;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Padding(
+      padding: const EdgeInsets.only(bottom: 7),
+      child: Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 3),
+            child: Icon(
+              _iconFor(item.kind),
+              size: 15,
+              color: _colorFor(item.kind, theme.colorScheme),
+            ),
+          ),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Text(item.text, style: theme.textTheme.bodyMedium),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+/// 类型 → 图标：新功能用「亮点」，优化用「上升箭头」，修复用「扳手」。
+IconData _iconFor(ChangeKind kind) => switch (kind) {
+      ChangeKind.feature => Icons.auto_awesome_outlined,
+      ChangeKind.improve => Icons.trending_up_rounded,
+      ChangeKind.fix => Icons.build_outlined,
+    };
+
+/// 类型 → 颜色：新功能用主色，优化用第三色，修复保持中性。
+Color _colorFor(ChangeKind kind, ColorScheme scheme) => switch (kind) {
+      ChangeKind.feature => scheme.primary,
+      ChangeKind.improve => scheme.tertiary,
+      ChangeKind.fix => scheme.onSurfaceVariant,
+    };
 
 /// 版本号后面的小标签（当前版本 / 最初版本）。
 class _Pill extends StatelessWidget {

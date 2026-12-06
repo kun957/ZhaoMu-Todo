@@ -8,6 +8,7 @@ import android.content.ContentResolver
 import android.content.ContentUris
 import android.content.ContentValues
 import android.content.Intent
+import android.media.MediaScannerConnection
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
@@ -90,6 +91,14 @@ class MainActivity : FlutterActivity() {
                             ),
                         )
 
+                    // 收款码「长按 → 保存到相册」，落到 Pictures/朝暮Todo。
+                    "saveImageToPictures" ->
+                        saveImageToPictures(
+                            call.argument<ByteArray>("bytes"),
+                            call.argument<String>("name"),
+                            result,
+                        )
+
                     // 目录授权：让用户把「文档」（或其中的「朝暮Todo」）交给 App 管。
                     "pickBackupFolder" -> pickBackupFolder(result)
 
@@ -165,6 +174,20 @@ class MainActivity : FlutterActivity() {
 
         // 冷启动（App 没在跑）时，intent 里可能已经带着「要看哪条任务」。
         readWidgetTask(intent)
+
+        // App 级操作。目前只有一个：用系统浏览器打开更新下载页。
+        //
+        // 为什么不引 url_launcher：需求就这一条，多背一个原生依赖不划算；
+        // 而且个别定制 ROM 没有默认浏览器时插件会抛异常，这里直接调 Intent
+        // 能干净地兜回 false，让 Dart 侧提示用户手动复制链接。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, APP_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "openUrl" -> result.success(openUrl(call.argument<String>("url")))
+                    "openWechatScan" -> result.success(openWechatScanner())
+                    else -> result.notImplemented()
+                }
+            }
     }
 
     /**
@@ -192,8 +215,56 @@ class MainActivity : FlutterActivity() {
         source.removeExtra(EXTRA_WIDGET_TASK_ID)
     }
 
-    /** 当前启动器是否支持「一键把小组件钉到桌面」（Android 8.0+）。 */
-    private fun canPinWidget(): Boolean {
+    /**
+     * 用系统浏览器打开一个链接（更新下载页）。
+     *
+     * 只接受 http/https：Dart 侧已经校验过一次，这里再挡一道，避免通道被
+     * 别的调用方塞进 `file://` 之类的东西唤起奇怪的应用。
+     *
+     * 返回 false 表示没打开（没有浏览器 / 系统拦了），Dart 会提示用户手动复制。
+     */
+    private fun openUrl(raw: String?): Boolean {
+        val text = raw?.trim().orEmpty()
+        if (!text.startsWith("https://") && !text.startsWith("http://")) return false
+        return try {
+            startActivity(
+                Intent(Intent.ACTION_VIEW, Uri.parse(text)).apply {
+                    addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                },
+            )
+            true
+        } catch (e: Exception) {
+            false
+        }
+    }
+
+    /**
+     * 拉起微信的「扫一扫」。
+     *
+     * 微信没有向第三方开放「识别这张图里的二维码」，所以做不到长按即付款；
+     * 能做的是把中间的「找微信 → 找扫一扫」省掉，用户只需在扫码页右上角
+     * 点「相册」选刚存下的那张图。
+     *
+     * 两级兜底：先试 `weixin://dl/scan`（多数版本直接落到扫码页）；不行就
+     * 只把微信拉到前台，至少不用用户自己在桌面里翻图标。
+     *
+     * 返回 false 表示没装微信（或系统拦了），Dart 侧会换成纯文字提示。
+     */
+    private fun openWechatScanner(): Boolean {
+        val candidates = listOf(
+            Intent(Intent.ACTION_VIEW, Uri.parse("weixin://dl/scan")),
+            packageManager.getLaunchIntentForPackage(WECHAT_PACKAGE),
+        )
+        for (candidate in candidates) {
+            val intent = candidate ?: continue
+            intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            if (intent.resolveActivity(packageManager) == null) continue
+            if (runCatching { startActivity(intent) }.isSuccess) return true
+        }
+        return false
+    }
+
+    /** 当前启动器是否支持「一键把小组件钉到桌面」（Android 8.0+）。 */    private fun canPinWidget(): Boolean {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return false
         return AppWidgetManager.getInstance(this).isRequestPinAppWidgetSupported
     }
@@ -453,6 +524,134 @@ class MainActivity : FlutterActivity() {
             "location" to dir.absolutePath,
             "files" to written,
         )
+    }
+
+    // -------------------------------------------------------- 收款码存相册
+
+    /**
+     * 把一张图片存进系统相册的「Pictures/朝暮Todo」。
+     *
+     * 为什么走原生而不是加一个相册插件：需求只有「存一张图」，而 Android 10+
+     * 用 `MediaStore.Images` 存相册**不需要任何权限**（和上面 `MediaStore.Files`
+     * 写文档目录是同一套机制），插件反而要多背一份依赖和一堆权限文案。
+     *
+     * 同名文件直接覆盖：长按存一次就该是一张，相册里不该堆出
+     * 「朝暮Todo收款码(1)」「(2)」一串，用户还得猜哪张是最新的。
+     */
+    private fun saveImageToPictures(
+        bytes: ByteArray?,
+        rawName: String?,
+        result: MethodChannel.Result,
+    ) {
+        if (bytes == null || bytes.isEmpty()) {
+            result.error("empty", "没有要保存的图片", null)
+            return
+        }
+        val name = sanitizeImageName(rawName)
+        try {
+            val location = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+                saveImageViaMediaStore(bytes, name)
+            } else {
+                saveImageLegacy(bytes, name)
+            }
+            result.success(mapOf("location" to location, "name" to name))
+        } catch (e: Exception) {
+            result.error("save_failed", e.message ?: "保存到相册失败", null)
+        }
+    }
+
+    /** 只留一层安全的文件名：调用方塞进来的 `/`、`\` 一律压平。 */
+    private fun sanitizeImageName(raw: String?): String {
+        val trimmed = raw?.trim().orEmpty().ifEmpty { "朝暮Todo收款码.png" }
+        return trimmed.replace(Regex("[/\\\\]"), "_")
+    }
+
+    private fun picturesRelativeDir(): String =
+        "${Environment.DIRECTORY_PICTURES}/$FOLDER"
+
+    private fun mimeTypeForImage(name: String): String =
+        if (name.endsWith(".jpg", ignoreCase = true) ||
+            name.endsWith(".jpeg", ignoreCase = true)
+        ) {
+            "image/jpeg"
+        } else {
+            "image/png"
+        }
+
+    /**
+     * Android 10+：用 `MediaStore.Images` 写相册，不需要权限。
+     *
+     * `IS_PENDING` 保证微信/相册不会读到写了一半的图；置 0 之后系统才把它
+     * 当成一张可用的照片，这时用户的「扫一扫 → 相册」里才看得到。
+     */
+    @TargetApi(Build.VERSION_CODES.Q)
+    private fun saveImageViaMediaStore(bytes: ByteArray, name: String): String {
+        val relativeDir = picturesRelativeDir()
+        val resolver = contentResolver
+        val collection =
+            MediaStore.Images.Media.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
+
+        val existing = findExistingUri(resolver, collection, relativeDir, name)
+        if (existing != null) {
+            if (overwriteExisting(resolver, existing, bytes)) {
+                return "相册/$FOLDER"
+            }
+            // 个别 ROM 不允许 truncate：删掉旧条目再写，否则系统会改名成「(1)」。
+            runCatching { resolver.delete(existing, null, null) }
+        }
+
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, name)
+            put(MediaStore.MediaColumns.MIME_TYPE, mimeTypeForImage(name))
+            put(MediaStore.MediaColumns.RELATIVE_PATH, relativeDir)
+            put(MediaStore.MediaColumns.IS_PENDING, 1)
+        }
+        val uri = try {
+            resolver.insert(collection, values)
+        } catch (e: Exception) {
+            null
+        } ?: throw IOException("系统拒绝在「$relativeDir」创建 $name")
+
+        try {
+            resolver.openOutputStream(uri)?.use { output ->
+                output.write(bytes)
+                output.flush()
+            } ?: throw IOException("无法写入 $name")
+
+            val done = ContentValues().apply {
+                put(MediaStore.MediaColumns.IS_PENDING, 0)
+            }
+            resolver.update(uri, done, null, null)
+        } catch (e: Exception) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw e
+        }
+        return "相册/$FOLDER"
+    }
+
+    /**
+     * Android 9 及以下：直接写外部存储的 Pictures 目录，再让媒体扫描器登记一下，
+     * 否则相册/微信「从相册选取」里翻不到这张新图。
+     * 需要 WRITE_EXTERNAL_STORAGE（Manifest 里限定了 maxSdkVersion=28）。
+     */
+    @Suppress("DEPRECATION")
+    private fun saveImageLegacy(bytes: ByteArray, name: String): String {
+        val root = Environment.getExternalStoragePublicDirectory(
+            Environment.DIRECTORY_PICTURES,
+        )
+        val dir = File(root, FOLDER)
+        if (!dir.exists() && !dir.mkdirs()) {
+            throw IOException("无法创建目录 ${dir.absolutePath}")
+        }
+        val file = File(dir, name)
+        file.writeBytes(bytes)
+        MediaScannerConnection.scanFile(
+            this,
+            arrayOf(file.absolutePath),
+            arrayOf(mimeTypeForImage(name)),
+            null,
+        )
+        return "相册/$FOLDER"
     }
 
     // ------------------------------------------------------------ 目录授权
@@ -1083,6 +1282,13 @@ class MainActivity : FlutterActivity() {
         private const val WIDGET_CHANNEL = "cn.lighttodo.todo/widget"
 
         /**
+         * App 级操作通道（目前只有 openUrl）。
+         *
+         * Dart 侧在 lib/core/version_check.dart 的 `openDownloadPage`。
+         */
+        private const val APP_CHANNEL = "cn.lighttodo.todo/app"
+
+        /**
          * 小组件点某条待办时，通过 Intent extra 带过来的任务 id。
          *
          * 必须是公开常量：TodoWidgetRenderer 拼 Intent 时要用同一个 key。
@@ -1090,6 +1296,9 @@ class MainActivity : FlutterActivity() {
         const val EXTRA_WIDGET_TASK_ID = "cn.lighttodo.todo.widget.TASK_ID"
 
         private const val FOLDER = "朝暮Todo"
+
+        /** 微信包名：长按收款码后要把它的扫一扫拉起来。 */
+        private const val WECHAT_PACKAGE = "com.tencent.mm"
 
         /** 笔记图片在「朝暮Todo」下的子目录名。 */
         private const val ATTACHMENT_DIR = "attachments"

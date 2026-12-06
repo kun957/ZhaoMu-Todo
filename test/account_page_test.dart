@@ -17,6 +17,7 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:todo/core/official_server.dart';
 import 'package:todo/core/theme_controller.dart';
 import 'package:todo/data/database.dart';
 import 'package:todo/data/sync_client.dart';
@@ -57,6 +58,7 @@ void main() {
     WidgetTester tester, {
     required MockClient mock,
     AccountMode mode = AccountMode.register,
+    String baseUrl = 'https://sync.test',
   }) async {
     // 账号页表单比默认的 800x600 测试视口高，给一块竖屏尺寸再点按钮。
     tester.view.physicalSize = const Size(800, 1600);
@@ -75,7 +77,7 @@ void main() {
           home: _Launcher(
             builder: (_) => AccountPage(
               mode: mode,
-              baseUrl: 'https://sync.test',
+              baseUrl: baseUrl,
               clientFactory: (baseUrl, token) => SyncClient(
                 baseUrl: baseUrl,
                 token: token,
@@ -234,6 +236,58 @@ void main() {
     await tester.pump(const Duration(milliseconds: 200));
 
     expect(find.text('绑定账号也要填邮箱：以后忘记密码靠它找回'), findsOneWidget);
+  });
+
+  testWidgets('没连过服务器时注册默认打官方地址', (tester) async {
+    // 全新设备：本地既没有地址也没有 token。
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'sync_device_id': 'device-1234',
+    });
+
+    Uri? called;
+    final mock = MockClient((request) async {
+      called = request.url;
+      return _json(<String, dynamic>{'version': 1, 'ok': true});
+    });
+
+    await pumpAccountPage(tester, mock: mock, baseUrl: '');
+
+    // 服务地址不用填，「发送验证码」直接可用。
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'erin');
+    await tester.enterText(fields.at(1), 'password123');
+    await tester.enterText(fields.at(2), 'password123');
+    await tester.enterText(fields.at(3), 'erin@example.com');
+
+    await tester.ensureVisible(find.text('发送验证码'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('发送验证码'));
+    await _pumpUntil(tester, find.textContaining('验证码已发到'));
+
+    expect(called, isNotNull);
+    expect(
+      called!.origin,
+      Uri.parse(kOfficialServerUrl).origin,
+      reason: '没填地址就该落到官方服务器，而不是报「请先填写服务地址」',
+    );
+  });
+
+  testWidgets('官方地址不摆在界面上', (tester) async {
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'sync_device_id': 'device-1234',
+    });
+    final mock = MockClient((request) async => http.Response('x', 500));
+
+    await pumpAccountPage(tester, mock: mock, baseUrl: '');
+
+    // 收起状态：只写「官方服务器」，没有 URL。
+    expect(find.text('官方服务器 · 不用改'), findsOneWidget);
+    expect(find.textContaining('sync.ykp957.xyz'), findsNothing);
+
+    // 展开也一样：输入框留空，URL 不出现在任何地方。
+    await tester.tap(find.text('服务器'));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('sync.ykp957.xyz'), findsNothing);
   });
 }
 

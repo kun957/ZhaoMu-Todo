@@ -227,6 +227,29 @@ curl -H "Authorization: Bearer <token>" https://sync.example.com/sync/status
 
 ## 接口
 
+### 公开接口（不用 token）
+
+| 方法 | 路径 | 说明 |
+|---|---|---|
+| GET | `/app/latest?platform=android\|windows` | App 更新检查：最新版本号、安装包直链、整篇说明（按段切好）、是否强制更新 |
+
+`/app/latest` 不鉴权、不碰数据库，读的是 GitHub 的最新 Release（仓库可用
+`RELEASE_REPO` 改，默认 `kun957/ZhaoMu-Todo`）。**发版流程不用为它做任何事**：
+Release 一发布就自动生效。
+
+取数分三层，从信息最全到最轻：
+
+1. `api.github.com/.../releases/latest`：有附件大小和完整正文。未认证只有 60 次/小时，
+   且共享出口 IP，实测会被别人吃光直接 403；按需配 `GITHUB_TOKEN`（只读即可）提到 5000 次/小时；
+2. `github.com/<repo>/releases.atom`：不吃 API 配额，给出版本号和正文条目；
+3. `github.com/<repo>/releases/latest` 的 302：只给版本号，安装地址按发版命名规则拼。
+
+三层都失败才返回 503。**永远不编造版本号** —— 客户端会拿它和本地版本比，编错就是误报。
+
+> 兜底分支依赖 `dist/` 的文件命名（`zhaomu-todo-<版本>.apk`、
+> `zhaomu-todo-<版本>-windows-setup.exe`）。改名要同步改 `guessAssetUrl`
+> 和项目根目录的 AGENTS.md。
+
 ### 账号（不需要先有同步码）
 
 | 方法 | 路径 | 说明 |

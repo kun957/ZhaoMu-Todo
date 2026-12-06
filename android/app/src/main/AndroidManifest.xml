@@ -114,5 +114,11 @@
             <action android:name="android.intent.action.PROCESS_TEXT"/>
             <data android:mimeType="text/plain"/>
         </intent>
+        <!--
+          长按收款码 → 直接拉起微信扫一扫。
+          Android 11+ 的包可见性限制：不在这里声明，resolveActivity 会一律返回 null，
+          表现就是「点了没反应」，而且没有任何报错。
+        -->
+        <package android:name="com.tencent.mm"/>
     </queries>
 </manifest>
