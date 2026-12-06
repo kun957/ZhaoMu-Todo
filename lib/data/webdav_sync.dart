@@ -213,6 +213,7 @@ class WebDavSyncService implements SyncBackend {
     if (endpoint == null) {
       throw const SyncApiException('还没有填写网盘地址、账号和密码');
     }
+    _applier.cipher = _store.cipher;
 
     // 让版本戳接着上次继续，重启后也不会比库里已有的旧。
     Hlc.instance.configure(node: config.node, lastSeen: _store.readLastRev());
@@ -322,6 +323,7 @@ class WebDavSyncService implements SyncBackend {
     if (endpoint == null) {
       throw const SyncApiException('还没有填写网盘地址、账号和密码');
     }
+    _applier.cipher = _store.cipher;
     Hlc.instance.configure(node: config.node, lastSeen: _store.readLastRev());
 
     final client = _clientFor(config);
@@ -432,7 +434,7 @@ class WebDavSyncService implements SyncBackend {
         id: task.id,
         rev: rev,
         deleted: task.deleted,
-        payload: SyncCodec.taskToJson(task, rev: rev),
+        payload: await _sealPayload(SyncCodec.taskToJson(task, rev: rev)),
       );
       rows.add(row);
       if (rev != stored) changed.add(row);
@@ -451,7 +453,7 @@ class WebDavSyncService implements SyncBackend {
         id: session.id,
         rev: rev,
         deleted: session.deleted,
-        payload: SyncCodec.sessionToJson(session, rev: rev),
+        payload: await _sealPayload(SyncCodec.sessionToJson(session, rev: rev)),
       );
       rows.add(row);
       if (rev != stored) changed.add(row);
@@ -473,17 +475,26 @@ class WebDavSyncService implements SyncBackend {
         id: revRow.rowId,
         rev: rev,
         deleted: true,
-        payload: <String, dynamic>{
+        payload: await _sealPayload(<String, dynamic>{
           'id': revRow.rowId,
           'deleted': true,
           'rev': rev,
-        },
+        }),
       );
       rows.add(row);
       if (rev != revRow.rev) changed.add(row);
     }
 
     return (rows: rows, changed: changed);
+  }
+
+  /// 推送前加密载荷；没开加密时原样返回。
+  Future<Map<String, dynamic>> _sealPayload(
+    Map<String, dynamic> payload,
+  ) async {
+    final cipher = _applier.cipher;
+    if (cipher == null) return payload;
+    return cipher.sealPayload(payload);
   }
 
   /// 内容指纹：行数 + 所有 `kind:id:rev` 的 32 位 FNV。

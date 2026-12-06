@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:todo/core/theme_controller.dart';
 import 'package:todo/data/database.dart';
 import 'package:todo/data/device_calendar_service.dart';
 import 'package:todo/features/calendar/calendar_page.dart';
@@ -22,12 +24,26 @@ Task makeTask(String id, String title) => Task(
     );
 
 void main() {
+  late SharedPreferences prefs;
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
+  });
+
+  void usePhoneSize(WidgetTester tester) {
+    tester.view.physicalSize = const Size(390 * 3, 844 * 3);
+    tester.view.devicePixelRatio = 3;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+  }
+
   Widget wrap({
     required List<DeviceEvent> events,
     List<Task> tasks = const <Task>[],
   }) {
     return ProviderScope(
       overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
         todayProvider.overrideWith((ref) => DateTime(2026, 11, 17)),
         monthTasksProvider.overrideWith((ref, month) => Stream.value(tasks)),
         monthDeviceEventsProvider.overrideWith(
@@ -58,37 +74,42 @@ void main() {
   );
 
   testWidgets('跨夜日程在开始日和次日都显示', (tester) async {
+    usePhoneSize(tester);
     await tester.pumpWidget(wrap(events: [overnight]));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // 开始日显示标题，次日标「续」（时间不进格子，靠 tooltip / 详情查看）
-    expect(find.text('通宵上线'), findsOneWidget);
+    // 开始日显示标题，次日标「续」（时间不进格子，靠 tooltip / 详情查看）；
+    // 17 号的议程面板里也会出现这条，所以标题一共两处
+    expect(find.text('通宵上线'), findsNWidgets(2));
     expect(find.text('续 通宵上线'), findsOneWidget);
   });
 
   testWidgets('点日程条弹出详情，不会把用户甩去首页', (tester) async {
+    usePhoneSize(tester);
     await tester.pumpWidget(wrap(events: [overnight]));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    final line = find.text('通宵上线');
+    // 格子里那条（议程面板里也有一条同名，取树里靠前的那个）
+    final line = find.text('通宵上线').first;
     await tester.ensureVisible(line);
     await tester.tap(line);
     await tester.pumpAndSettle();
 
-    // 标题：格子里一处 + 弹层里一处
-    expect(find.text('通宵上线'), findsNWidgets(2));
+    // 标题：格子一处 + 议程一处 + 弹层一处
+    expect(find.text('通宵上线'), findsNWidgets(3));
     // 跨天的时间范围
     expect(find.textContaining('22:00 →'), findsOneWidget);
-    // 日历名与地点都在详情里
-    expect(find.textContaining('工作日历'), findsOneWidget);
-    expect(find.textContaining('机房'), findsOneWidget);
+    // 日历名与地点都在详情里（议程卡片上也有一份，这里认详情里的那两行）
+    expect(find.textContaining('日历 · 工作日历'), findsOneWidget);
+    expect(find.textContaining('地点 · 机房'), findsOneWidget);
     // 数据来源说明
     expect(find.textContaining('来自系统日历'), findsOneWidget);
   });
 
-  testWidgets('点「+N」弹出当天完整安排', (tester) async {
+  testWidgets('点「+N」把议程切到那天并列出全部', (tester) async {
+    usePhoneSize(tester);
     await tester.pumpWidget(wrap(
       events: [overnight],
       tasks: [
@@ -102,15 +123,20 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // 5 条待办只放得下 3 条，加上 1 条日程，剩下全折成「+3」
-    final more = find.text('+3');
+    // 一格放得下 1 条，其余 5 条（4 条待办 + 1 条日程）折成「+5」
+    final more = find.text('+5');
     expect(more, findsOneWidget);
     await tester.ensureVisible(more);
     await tester.tap(more);
     await tester.pumpAndSettle();
 
-    expect(find.text('共 6 条'), findsOneWidget);
-    expect(find.textContaining('系统日历 · 1 条'), findsOneWidget);
+    // 不再弹 sheet：议程面板本来就在下面，点「+N」只是把那天选中。
+    // 待办排在日程前面，5 条待办会把日程那一段挤到屏幕外，得先往下滚。
+    expect(find.textContaining('共 6 条'), findsOneWidget);
     expect(find.textContaining('待办 · 5 条'), findsOneWidget);
+
+    await tester.drag(find.textContaining('待办 · 5 条'), const Offset(0, -400));
+    await tester.pumpAndSettle();
+    expect(find.textContaining('系统日历 · 1 条'), findsOneWidget);
   });
 }

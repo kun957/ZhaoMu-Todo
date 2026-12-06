@@ -119,6 +119,27 @@ class AttachmentSync {
         );
   }
 
+  /// 把本地已有的图全部重新排进上传队列。
+  ///
+  /// 用在「刚开启加密」时：云端那些图还是明文，必须重传一遍换成密文。
+  /// 图片文件名是 uuid、内容不可变，重传是幂等的。
+  Future<int> requeueAll() async {
+    final dir = await _attachmentsDir();
+    if (!await dir.exists()) return 0;
+    var count = 0;
+    await for (final entity in dir.list()) {
+      if (entity is! File) continue;
+      final name = entity.path.split(Platform.pathSeparator).last;
+      final id = _idOf(name);
+      if (id == null) continue;
+      final size = await entity.length();
+      if (size <= 0) continue;
+      await enqueue(id: id, fileName: name, byteSize: size);
+      count++;
+    }
+    return count;
+  }
+
   /// 消费上传队列。
   ///
   /// [force] 为 true 时忽略退避（用户点「立即上传」）。网络类型不做判断：
@@ -157,7 +178,11 @@ class AttachmentSync {
           await _recordFailure(row, '图片超过 ${maxBytes ~/ 1024 ~/ 1024}MB');
           continue;
         }
-        await transport.upload(row.id, bytes);
+        await transport.upload(
+          row.id,
+          await _sealAttachment(row.id, bytes),
+          encrypted: _store.e2eeEnabled,
+        );
         await _dequeue(row.id);
         uploaded++;
       } on BlobException catch (error) {
@@ -263,7 +288,10 @@ class AttachmentSync {
         _missing.add(id);
         return false;
       }
-      await file.writeAsBytes(bytes, flush: true);
+      // 加密空间的图是密文；没有魔数的是加密开启前上传的老明文图，
+      // 原样落盘（迁移期必须能继续看旧图）。
+      final clear = await _openAttachment(id, bytes);
+      await file.writeAsBytes(clear ?? bytes, flush: true);
       return true;
     } on BlobException catch (error) {
       if (error.statusCode == 401 || error.statusCode == 403) rethrow;
@@ -324,6 +352,21 @@ class AttachmentSync {
     if (!fileName.toLowerCase().endsWith('.jpg')) return null;
     final id = fileName.substring(0, fileName.length - 4);
     return id.isEmpty ? null : id;
+  }
+
+  /// 上传前加密；没开加密时原样返回。图片本体在本地始终是明文，
+  /// 只有过网那一刻是密文。
+  Future<Uint8List> _sealAttachment(String id, Uint8List bytes) async {
+    final cipher = _store.cipher;
+    if (cipher == null) return bytes;
+    return cipher.sealAttachment(id, bytes);
+  }
+
+  /// 下载后解密；返回 null 表示这是加密开启前的老明文图。
+  Future<Uint8List?> _openAttachment(String id, Uint8List bytes) async {
+    final cipher = _store.cipher;
+    if (cipher == null) return null;
+    return cipher.openAttachment(id, bytes);
   }
 
   // ---------------------------------------------------------------- 状态

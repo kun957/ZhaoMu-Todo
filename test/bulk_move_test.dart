@@ -8,8 +8,10 @@ import 'package:drift/native.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:todo/core/bulk_move.dart';
 import 'package:todo/core/theme.dart';
+import 'package:todo/core/theme_controller.dart';
 import 'package:todo/data/database.dart';
 import 'package:todo/data/device_calendar_service.dart';
 import 'package:todo/data/task_repository.dart';
@@ -439,8 +441,12 @@ void main() {
     });
 
     testWidgets('日历页顶栏的入口能打开批量移动页', (tester) async {
+      // 月历的收起状态读本地偏好，测试里给一份内存实现
+      SharedPreferences.setMockInitialValues({});
+      final prefs = await SharedPreferences.getInstance();
       final container = ProviderContainer(
         overrides: [
+          sharedPreferencesProvider.overrideWithValue(prefs),
           databaseProvider.overrideWith((ref) => db),
           todayProvider.overrideWith((ref) => _today),
           selectedDateProvider.overrideWith((ref) => _today),

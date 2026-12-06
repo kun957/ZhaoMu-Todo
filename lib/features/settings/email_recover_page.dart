@@ -185,10 +185,23 @@ class _EmailRecoverPageState extends ConsumerState<EmailRecoverPage> {
         newPassword: password,
         deviceId: config.deviceId,
         deviceName: deviceName,
+        dekBase64: store.readDekBase64(),
       );
       await store.saveEndpoint(baseUrl: baseUrl, token: session.token);
       await store.saveDeviceName(deviceName);
       await store.saveAccountName(session.username);
+      if (session.dekBase64.isNotEmpty) {
+        await store.saveCipher(
+          dekBase64: session.dekBase64,
+          kdfSalt: session.kdfSalt,
+          kdfIterations: session.kdfIterations,
+        );
+        await store.saveRemoteE2ee(true);
+      } else if (session.e2ee) {
+        // 云端还是密文，但这台设备没有钥匙：登录照常，同步时会提示
+        // 「需要另一台已登录的设备」。
+        await store.saveRemoteE2ee(true);
+      }
       await ref.read(syncControllerProvider.notifier).refresh();
       if (!mounted) return;
       Navigator.of(context).pop(true);
@@ -218,6 +231,18 @@ class _EmailRecoverPageState extends ConsumerState<EmailRecoverPage> {
               height: 1.6,
             ),
           ),
+          if (ref.read(syncStoreProvider).e2eeEnabled) ...[
+            const SizedBox(height: 12),
+            Text(
+              '这个账号开了数据加密：这台设备还留着密钥，重设后会自动用新密码'
+              '重新锁好，数据不受影响。换一台没有密钥的设备重设，就只能找回'
+              '账号，旧数据仍要另一台已登录的设备打开。',
+              style: theme.textTheme.bodySmall?.copyWith(
+                color: theme.colorScheme.error,
+                height: 1.6,
+              ),
+            ),
+          ],
           const SizedBox(height: 20),
           Card(
             child: Padding(

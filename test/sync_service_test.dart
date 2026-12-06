@@ -22,6 +22,7 @@ import 'package:http/testing.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:todo/data/database.dart';
 import 'package:todo/data/sync_client.dart';
+import 'package:todo/data/sync_crypto.dart';
 import 'package:todo/data/sync_service.dart';
 import 'package:todo/data/sync_store.dart';
 
@@ -325,5 +326,132 @@ void main() {
         .getSingle();
     expect(row.title, '云端的新标题', reason: '云端版本更新时 LWW 照常生效');
     expect(outcome.pulled, 1);
+  });
+
+  group('端到端加密', () {
+    test('云端密文能解开并落库', () async {
+      final dek = SyncCrypto.generateDek();
+      final crypto = SyncCrypto(dek);
+      final sealed = await crypto.sealPayload(
+        _remotePayload('task-e2ee', '加密的云端标题'),
+      );
+
+      final client = serverWith(<Map<String, dynamic>>[
+        <String, dynamic>{
+          'seq': 9,
+          'kind': 'task',
+          'id': 'task-e2ee',
+          'rev': '20261203000000000-00000-remote',
+          'deleted': false,
+          'payload': sealed,
+        },
+      ]);
+
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'sync_base_url': 'https://sync.test',
+        'sync_token': 'token-1',
+        'sync_device_id': 'device-1234',
+        'sync_last_seq': 0,
+        'sync_e2ee_dek': base64Encode(dek),
+      });
+
+      final (db, service) = await buildService(client);
+      addTearDown(db.close);
+      addTearDown(service.dispose);
+
+      await service.sync();
+
+      final row = await (db.select(db.tasks)
+            ..where((t) => t.id.equals('task-e2ee')))
+          .getSingle();
+      expect(row.title, '加密的云端标题');
+    });
+
+    test('推送的是密文封套，请求体里看不到标题', () async {
+      final dek = SyncCrypto.generateDek();
+      String? pushedBody;
+
+      final client = MockClient((request) async {
+        if (request.url.path == '/sync/pull') {
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'changes': <dynamic>[],
+              'nextSeq': 0,
+              'hasMore': false,
+            }),
+            200,
+          );
+        }
+        if (request.url.path == '/sync/push') {
+          pushedBody = utf8.decode(request.bodyBytes);
+          return http.Response(
+            jsonEncode(<String, dynamic>{
+              'accepted': <String>['task-secret'],
+              'conflicts': <dynamic>[],
+              'lastSeq': 10,
+            }),
+            200,
+          );
+        }
+        return http.Response('not found', 404);
+      });
+
+      SharedPreferences.setMockInitialValues(<String, Object>{
+        'sync_base_url': 'https://sync.test',
+        'sync_token': 'token-1',
+        'sync_device_id': 'device-1234',
+        'sync_last_seq': 0,
+        'sync_e2ee_dek': base64Encode(dek),
+      });
+
+      final (db, service) = await buildService(client);
+      addTearDown(db.close);
+      addTearDown(service.dispose);
+
+      await db
+          .into(db.tasks)
+          .insert(_localTask('task-secret', '这是不能给服务器看的标题'));
+
+      await service.pushPending();
+
+      expect(pushedBody, isNotNull);
+      expect(pushedBody, isNot(contains('不能给服务器看的标题')));
+      final decoded = jsonDecode(pushedBody!) as Map<String, dynamic>;
+      final change = (decoded['changes'] as List).first as Map<String, dynamic>;
+      expect((change['payload'] as Map)['v'], SyncCrypto.envelopeVersion);
+    });
+
+    test('云端是密文但本机没钥匙：明确报错，不静默丢数据', () async {
+      final crypto = SyncCrypto(SyncCrypto.generateDek());
+      final sealed = await crypto.sealPayload(
+        _remotePayload('task-locked', '另一台设备的加密标题'),
+      );
+
+      final client = serverWith(<Map<String, dynamic>>[
+        <String, dynamic>{
+          'seq': 10,
+          'kind': 'task',
+          'id': 'task-locked',
+          'rev': '20261203000000000-00000-remote',
+          'deleted': false,
+          'payload': sealed,
+        },
+      ]);
+
+      // 不写 sync_e2ee_dek：模拟「新设备还没解锁」。
+      final (db, service) = await buildService(client);
+      addTearDown(db.close);
+      addTearDown(service.dispose);
+
+      await expectLater(
+        service.sync(),
+        throwsA(isA<SyncLockedException>()),
+      );
+      expect(
+        await db.select(db.tasks).get(),
+        isEmpty,
+        reason: '解不开的行不能被当成空数据插进来',
+      );
+    });
   });
 }

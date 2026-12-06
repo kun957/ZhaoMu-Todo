@@ -4,6 +4,7 @@ import 'dart:io';
 
 import 'package:http/http.dart' as http;
 
+import 'sync_crypto.dart';
 import 'sync_exception.dart';
 
 // 异常定义搬到 `sync_exception.dart` 了：网盘同步也要抛同一种异常。
@@ -391,11 +392,46 @@ class AccountSession {
     required this.username,
     required this.spaceId,
     required this.token,
+    this.e2ee = false,
+    this.dekWrapped = '',
+    this.kdfSalt = '',
+    this.kdfIterations = 0,
+    this.dekBase64 = '',
   });
 
   final String username;
   final String spaceId;
   final String token;
+
+  /// 这个账号的空间是否已开启端到端加密。
+  final bool e2ee;
+
+  /// 服务端存的「被口令包裹的 DEK」。解包需要用户口令，服务端解不开。
+  final String dekWrapped;
+
+  /// 包裹 DEK 用的 PBKDF2 盐与迭代次数。
+  final String kdfSalt;
+  final int kdfIterations;
+
+  /// 本次调用顺带解出来的 DEK（base64）。空串表示「没拿到」——
+  /// 例如加密空间但这台设备没有旧密钥（邮箱重置后的新设备）。
+  final String dekBase64;
+
+  AccountSession copyWith({
+    String? dekBase64,
+    bool? e2ee,
+  }) {
+    return AccountSession(
+      username: username,
+      spaceId: spaceId,
+      token: token,
+      e2ee: e2ee ?? this.e2ee,
+      dekWrapped: dekWrapped,
+      kdfSalt: kdfSalt,
+      kdfIterations: kdfIterations,
+      dekBase64: dekBase64 ?? this.dekBase64,
+    );
+  }
 
   static AccountSession fromJson(Map<String, dynamic> data) {
     final username = '${data['username'] ?? ''}'.trim();
@@ -403,12 +439,61 @@ class AccountSession {
     if (username.isEmpty || token.isEmpty) {
       throw const SyncApiException('服务端没有返回账号信息，确认地址指向的是同步服务');
     }
+    final rawIterations = data['kdfIterations'];
+    final kdfIterations = rawIterations is int
+        ? rawIterations
+        : rawIterations is num
+            ? rawIterations.toInt()
+            : int.tryParse('${rawIterations ?? ''}') ?? 0;
     return AccountSession(
       username: username,
       spaceId: '${data['spaceId'] ?? ''}',
       token: token,
+      e2ee: data['e2ee'] == true || data['e2ee'] == 1,
+      dekWrapped: '${data['dekWrapped'] ?? ''}',
+      kdfSalt: '${data['kdfSalt'] ?? ''}',
+      kdfIterations: kdfIterations,
     );
   }
+}
+
+/// 账号的 PBKDF2 参数（公开值，泄漏无害）。
+///
+/// 老服务端没有 `/account/kdf`，[SyncClient.fetchKdf] 会返回 null，客户端
+/// 退回「明文口令登录」—— 老部署本来也没有加密能力，只能这样。
+class KdfParams {
+  const KdfParams({
+    required this.salt,
+    required this.iterations,
+    this.e2ee = false,
+    this.dekWrapped = '',
+    this.kdfSalt = '',
+    this.kdfIterations = 0,
+  });
+
+  final String salt;
+  final int iterations;
+
+  /// 这个账号的空间是否已开启加密。
+  final bool e2ee;
+
+  /// 下面三个只在「拿着 token 查自己」时才有值；按用户名公开查时是空的。
+  final String dekWrapped;
+  final String kdfSalt;
+  final int kdfIterations;
+}
+
+/// 开启加密后拿到的新密钥材料，交给 [SyncStore] 保管。
+class E2eeMaterial {
+  const E2eeMaterial({
+    required this.dekBase64,
+    required this.kdfSalt,
+    required this.kdfIterations,
+  });
+
+  final String dekBase64;
+  final String kdfSalt;
+  final int kdfIterations;
 }
 
 /// 账号下的一台设备。
@@ -624,10 +709,106 @@ class SyncClient {
 
   // ---------------------------------------------------------------- 账号
 
+  /// 服务端是否支持 verifier 登录（`/account/kdf`）。
+  /// null = 还没探测过。老服务端探测一次之后就不再试。
+  bool? _kdfSupported;
+
+  /// 账密的 PBKDF2 参数。老服务端（没有这个接口）返回 null。
+  ///
+  /// 传 [username] 查指定账号；不传则查「当前 token 对应的账号」。
+  Future<KdfParams?> fetchKdf({String username = ''}) async {
+    if (username.trim().isEmpty && _token.trim().isEmpty) return null;
+    try {
+      final query = <String, String>{
+        if (username.trim().isNotEmpty) 'username': username.trim(),
+      };
+      // 登录前这台客户端还没有 token：别发 `Authorization: Bearer `（空值），
+      // 有的服务端会把它当成一次失败的鉴权，直接回 401。
+      final data = _token.trim().isEmpty
+          ? await _send(
+              () => _client.get(
+                _uri('/account/kdf', query),
+                headers: const <String, String>{'Accept': 'application/json'},
+              ),
+            )
+          : await _get('/account/kdf', query);
+      _kdfSupported = true;
+      final salt = '${data['salt'] ?? ''}'.trim();
+      final iterations = _asInt(data['iterations'], fallback: 0);
+      if (salt.isEmpty || iterations <= 0) return null;
+      final kdfIterations = _asInt(data['kdfIterations'], fallback: 0);
+      return KdfParams(
+        salt: salt,
+        iterations: iterations,
+        e2ee: data['e2ee'] == true || data['e2ee'] == 1,
+        dekWrapped: '${data['dekWrapped'] ?? ''}',
+        kdfSalt: '${data['kdfSalt'] ?? ''}',
+        kdfIterations: kdfIterations,
+      );
+    } on SyncApiException catch (error) {
+      if (error.statusCode == 404) {
+        _kdfSupported = false;
+        return null;
+      }
+      rethrow;
+    }
+  }
+
+  /// 用口令解出这次登录拿到的 DEK。没开加密就原样返回。
+  Future<AccountSession> _unlock(AccountSession session, String password) async {
+    if (!session.e2ee) return session;
+    if (session.dekWrapped.isEmpty ||
+        session.kdfSalt.isEmpty ||
+        session.kdfIterations <= 0) {
+      // 服务端说加密了但没给密钥材料（老服务端 / 邮箱重置后的新设备）：
+      // 让用户先登进去，同步时会提示「需要另一台设备解锁」，不要把登录堵死。
+      return session;
+    }
+    final dek = await SyncCrypto.unwrapDek(
+      wrapped: session.dekWrapped,
+      password: password,
+      kdfSalt: session.kdfSalt,
+      kdfIterations: session.kdfIterations,
+    );
+    if (dek == null) {
+      throw const SyncApiException('密码验证通过，但解不开加密数据：请用另一台已登录的设备恢复');
+    }
+    return session.copyWith(dekBase64: base64Encode(dek));
+  }
+
+  /// 已登录状态下「解锁」这台设备：用口令解开服务端存的 wrappedDEK。
+  ///
+  /// 用在「换了设备 / 重装 App，登录时没拿到钥匙」的场景。
+  Future<E2eeMaterial> unlockWithPassword(String password) async {
+    final kdf = await fetchKdf();
+    if (kdf == null) {
+      throw const SyncApiException('服务端还不支持数据加密，先升级服务端再试');
+    }
+    if (!kdf.e2ee || kdf.dekWrapped.isEmpty) {
+      throw const SyncApiException('这个账号还没有开启数据加密');
+    }
+    final dek = await SyncCrypto.unwrapDek(
+      wrapped: kdf.dekWrapped,
+      password: password,
+      kdfSalt: kdf.kdfSalt,
+      kdfIterations: kdf.kdfIterations,
+    );
+    if (dek == null) {
+      throw const SyncApiException('密码不正确，解不开加密数据');
+    }
+    return E2eeMaterial(
+      dekBase64: base64Encode(dek),
+      kdfSalt: kdf.kdfSalt,
+      kdfIterations: kdf.kdfIterations,
+    );
+  }
+
   /// 注册新账号。服务端会把「建空间 + 建账号 + 发第一枚 token」一次做完。
   ///
-  /// 注册**不需要邀请码，也不送任何天数**：新账号默认未开通，之后用兑换码
-  /// 或付费订单才会写入订阅。注册只要求邮箱验证码。
+  /// 新账号**默认开启端到端加密**：客户端生成 DEK、用口令包一份给服务端，
+  /// 口令本身（以及它的等价物以外的任何东西）都不上行。老服务端没有
+  /// verifier 接口时退回明文口令注册（它会看到密码，但老部署也没有
+  /// 加密能力，只能这样；界面随后不会显示「已加密」）。
   ///
   /// [email] / [emailCode] 是注册前通过 [sendSignupCode] 发到邮箱的验证码：
   /// 服务端核过才建号，并把邮箱一起绑上；核不过就什么都不留。绑上的邮箱
@@ -640,24 +821,55 @@ class SyncClient {
     String email = '',
     String emailCode = '',
   }) async {
-    final data = await _send(
-      () => _client.post(
-        _uri('/account/register'),
-        headers: const <String, String>{
-          'Content-Type': 'application/json; charset=utf-8',
-          'Accept': 'application/json',
-        },
-        body: utf8.encode(jsonEncode(<String, String>{
-          'username': username,
-          'password': password,
-          'deviceId': deviceId,
-          'deviceName': deviceName,
-          if (email.trim().isNotEmpty) 'email': email.trim(),
-          if (emailCode.trim().isNotEmpty) 'emailCode': emailCode.trim(),
-        })),
-      ),
+    final supported = _kdfSupported ??
+        (await fetchKdf(username: '__probe__') != null);
+    if (!supported) {
+      final data = await _post('/account/register', <String, dynamic>{
+        'username': username,
+        'password': password,
+        'deviceId': deviceId,
+        'deviceName': deviceName,
+        if (email.trim().isNotEmpty) 'email': email.trim(),
+        if (emailCode.trim().isNotEmpty) 'emailCode': emailCode.trim(),
+      });
+      return AccountSession.fromJson(data);
+    }
+
+    final verifierSalt = SyncCrypto.randomSalt();
+    final iterations = SyncCrypto.defaultIterations;
+    final verifier = await SyncCrypto.verifier(
+      password: password,
+      salt: verifierSalt,
+      iterations: iterations,
     );
-    return AccountSession.fromJson(data);
+    final dek = SyncCrypto.generateDek();
+    final kdfSalt = SyncCrypto.randomSalt();
+    final wrapped = await SyncCrypto.wrapDek(
+      dek: dek,
+      password: password,
+      kdfSalt: kdfSalt,
+      kdfIterations: iterations,
+    );
+    final data = await _post('/account/register', <String, dynamic>{
+      'username': username,
+      'verifier': verifier,
+      'salt': verifierSalt,
+      'iterations': iterations,
+      'deviceId': deviceId,
+      'deviceName': deviceName,
+      'dekWrapped': wrapped,
+      'kdfSalt': kdfSalt,
+      'kdfIterations': iterations,
+      if (email.trim().isNotEmpty) 'email': email.trim(),
+      if (emailCode.trim().isNotEmpty) 'emailCode': emailCode.trim(),
+    });
+    final session = AccountSession.fromJson(data);
+    if (!session.e2ee) {
+      // 服务端没接受加密参数（极少见：版本不匹配或写入失败）。带着一把
+      // 服务端不认识的密钥继续同步，只会让两台设备各读各的，不如当场报错。
+      throw const SyncApiException('服务端没有保存加密参数，请先升级服务端再注册');
+    }
+    return session.copyWith(dekBase64: base64Encode(dek));
   }
 
   /// 注册前给邮箱发 6 位验证码。
@@ -669,28 +881,42 @@ class SyncClient {
   }
 
   /// 登录：换一枚本设备的 token，同一设备之前那枚会被服务端作废。
+  ///
+  /// **口令不出设备**：先向服务端要这个账号的 PBKDF2 盐（公开值），在本地
+  /// 算出 verifier 再上行。服务端能验证「是不是本人」，但拿不到口令，
+  /// 也就推导不出解数据的密钥。老服务端没有 `/account/kdf` 时退回明文
+  /// 口令登录 —— 那种部署本来也没有加密能力。
   Future<AccountSession> login({
     required String username,
     required String password,
     required String deviceId,
     required String deviceName,
   }) async {
-    final data = await _send(
-      () => _client.post(
-        _uri('/account/login'),
-        headers: <String, String>{
-          'Content-Type': 'application/json; charset=utf-8',
-          'Accept': 'application/json',
-        },
-        body: utf8.encode(jsonEncode(<String, String>{
-          'username': username,
-          'password': password,
-          'deviceId': deviceId,
-          'deviceName': deviceName,
-        })),
-      ),
-    );
-    return AccountSession.fromJson(data);
+    final kdf = await fetchKdf(username: username);
+    final AccountSession session;
+    if (kdf == null) {
+      final data = await _post('/account/login', <String, dynamic>{
+        'username': username,
+        'password': password,
+        'deviceId': deviceId,
+        'deviceName': deviceName,
+      });
+      session = AccountSession.fromJson(data);
+    } else {
+      final verifier = await SyncCrypto.verifier(
+        password: password,
+        salt: kdf.salt,
+        iterations: kdf.iterations,
+      );
+      final data = await _post('/account/login', <String, dynamic>{
+        'username': username,
+        'verifier': verifier,
+        'deviceId': deviceId,
+        'deviceName': deviceName,
+      });
+      session = AccountSession.fromJson(data);
+    }
+    return _unlock(session, password);
   }
 
   /// 把当前这台设备连着的空间绑定到账号（老用户迁移）。
@@ -722,8 +948,21 @@ class SyncClient {
   ///
   /// 这是唯一能销毁云端空间的入口，所以要求再输一次密码。成功后服务端
   /// 立刻释放用户名，本地登录状态由调用方清（见账号安全页）。
+  ///
+  /// 支持 verifier 的服务端上只上行验证子，口令不出设备。
   Future<void> deleteAccount({required String password}) async {
-    await _post('/account/delete', <String, dynamic>{'password': password});
+    final kdf = await fetchKdf();
+    if (kdf == null) {
+      await _post('/account/delete', <String, dynamic>{'password': password});
+      return;
+    }
+    await _post('/account/delete', <String, dynamic>{
+      'verifier': await SyncCrypto.verifier(
+        password: password,
+        salt: kdf.salt,
+        iterations: kdf.iterations,
+      ),
+    });
   }
 
   /// 账号信息和设备列表。
@@ -797,14 +1036,53 @@ class SyncClient {
   ///
   /// 已登录设备**不需要**旧密码：手上这枚 token 已经是全权凭据。传了
   /// [oldPassword] 就会顺手校验一次，填错直接报「旧密码不正确」。
+  ///
+  /// 开了加密的空间还要把 DEK 用新口令重包一遍（[dekBase64] 传本机的
+  /// DEK）。不重包的话，下次登录用新口令就打不开旧密钥了。
   Future<void> changePassword({
     required String newPassword,
     String oldPassword = '',
+    String dekBase64 = '',
   }) async {
-    await _post('/account/password', <String, dynamic>{
-      'newPassword': newPassword,
-      if (oldPassword.trim().isNotEmpty) 'oldPassword': oldPassword,
-    });
+    final kdf = await fetchKdf();
+    if (kdf == null) {
+      await _post('/account/password', <String, dynamic>{
+        'newPassword': newPassword,
+        if (oldPassword.trim().isNotEmpty) 'oldPassword': oldPassword,
+      });
+      return;
+    }
+
+    final salt = SyncCrypto.randomSalt();
+    final iterations = SyncCrypto.defaultIterations;
+    final body = <String, dynamic>{
+      'newVerifier': await SyncCrypto.verifier(
+        password: newPassword,
+        salt: salt,
+        iterations: iterations,
+      ),
+      'newSalt': salt,
+      'newIterations': iterations,
+    };
+    if (oldPassword.trim().isNotEmpty) {
+      body['oldVerifier'] = await SyncCrypto.verifier(
+        password: oldPassword,
+        salt: kdf.salt,
+        iterations: kdf.iterations,
+      );
+    }
+    if (dekBase64.trim().isNotEmpty) {
+      final kdfSalt = SyncCrypto.randomSalt();
+      body['dekWrapped'] = await SyncCrypto.wrapDek(
+        dek: base64Decode(dekBase64),
+        password: newPassword,
+        kdfSalt: kdfSalt,
+        kdfIterations: iterations,
+      );
+      body['kdfSalt'] = kdfSalt;
+      body['kdfIterations'] = iterations;
+    }
+    await _post('/account/password', body);
   }
 
   /// 设置 / 更换邮箱。服务端会往这个邮箱发一封 6 位验证码。
@@ -830,30 +1108,107 @@ class SyncClient {
   }
 
   /// 邮箱 + 验证码 + 新密码 → 重设密码，并给这台设备发一枚新 token。
+  ///
+  /// [dekBase64] 传本机的 DEK 时，会顺手用新口令把它重包一份上行 —— 这是
+  /// 「忘了密码，但这台设备还登录着」时保住数据的唯一途径。传空串就只
+  /// 重置登录口令：账号能进去，旧密文仍要另一台已登录的设备才能解开。
   Future<AccountSession> resetPassword({
     required String email,
     required String code,
     required String newPassword,
     required String deviceId,
     required String deviceName,
+    String dekBase64 = '',
   }) async {
-    final data = await _send(
-      () => _client.post(
-        _uri('/account/password/reset'),
-        headers: <String, String>{
-          'Content-Type': 'application/json; charset=utf-8',
-          'Accept': 'application/json',
-        },
-        body: utf8.encode(jsonEncode(<String, String>{
-          'email': email,
-          'code': code,
-          'newPassword': newPassword,
-          'deviceId': deviceId,
-          'deviceName': deviceName,
-        })),
-      ),
+    final supported = _kdfSupported ??
+        (await fetchKdf(username: '__probe__') != null);
+    late final Map<String, dynamic> data;
+    if (!supported) {
+      data = await _post('/account/password/reset', <String, dynamic>{
+        'email': email,
+        'code': code,
+        'newPassword': newPassword,
+        'deviceId': deviceId,
+        'deviceName': deviceName,
+      });
+    } else {
+      final salt = SyncCrypto.randomSalt();
+      final iterations = SyncCrypto.defaultIterations;
+      final body = <String, dynamic>{
+        'email': email,
+        'code': code,
+        'newVerifier': await SyncCrypto.verifier(
+          password: newPassword,
+          salt: salt,
+          iterations: iterations,
+        ),
+        'newSalt': salt,
+        'newIterations': iterations,
+        'deviceId': deviceId,
+        'deviceName': deviceName,
+      };
+      if (dekBase64.trim().isNotEmpty) {
+        final kdfSalt = SyncCrypto.randomSalt();
+        body['dekWrapped'] = await SyncCrypto.wrapDek(
+          dek: base64Decode(dekBase64),
+          password: newPassword,
+          kdfSalt: kdfSalt,
+          kdfIterations: iterations,
+        );
+        body['kdfSalt'] = kdfSalt;
+        body['kdfIterations'] = iterations;
+      }
+      data = await _post('/account/password/reset', body);
+    }
+
+    final session = AccountSession.fromJson(data);
+    if (dekBase64.trim().isNotEmpty) {
+      return session.copyWith(dekBase64: dekBase64);
+    }
+    try {
+      return await _unlock(session, newPassword);
+    } on SyncApiException {
+      // 新设备 + 新口令解不开旧密钥是预期行为：让用户登录进去，同步时
+      // 会给出「需要另一台设备」的明确提示，而不是把登录也堵死。
+      return session;
+    }
+  }
+
+  /// 开启端到端加密（存量账号迁移用）。
+  ///
+  /// 会先拿 [password] 现算一个 verifier 让服务端核对 —— 密码不对就拒绝，
+  /// 否则用错误的密码包出来的 DEK 谁也打不开。成功后返回本机的 DEK 和
+  /// KDF 参数，调用方存进 [SyncStore] 并把本地数据全量重推一遍。
+  Future<E2eeMaterial> enableEncryption({required String password}) async {
+    final kdf = await fetchKdf();
+    if (kdf == null) {
+      throw const SyncApiException('服务端还不支持数据加密，先升级服务端再试');
+    }
+    final verifier = await SyncCrypto.verifier(
+      password: password,
+      salt: kdf.salt,
+      iterations: kdf.iterations,
     );
-    return AccountSession.fromJson(data);
+    final dek = SyncCrypto.generateDek();
+    final kdfSalt = SyncCrypto.randomSalt();
+    final iterations = SyncCrypto.defaultIterations;
+    final wrapped = await SyncCrypto.wrapDek(
+      dek: dek,
+      password: password,
+      kdfSalt: kdfSalt,
+      kdfIterations: iterations,
+    );
+    await _post('/account/e2ee/enable', <String, dynamic>{
+      'verifier': verifier,
+      'dekWrapped': wrapped,
+      'kdfSalt': kdfSalt,
+      'kdfIterations': iterations,
+    });
+    return E2eeMaterial(
+      dekBase64: base64Encode(dek),
+      kdfSalt: kdfSalt,
+      kdfIterations: iterations,
+    );
   }
 
   /// 拉增量。

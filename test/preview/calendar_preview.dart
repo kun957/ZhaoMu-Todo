@@ -10,7 +10,9 @@ import 'package:flutter/services.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:todo/core/theme.dart';
+import 'package:todo/core/theme_controller.dart';
 import 'package:todo/data/database.dart';
 import 'package:todo/data/device_calendar_service.dart';
 import 'package:todo/features/calendar/calendar_page.dart';
@@ -122,8 +124,13 @@ List<DeviceEvent> _seedEvents() => [
     ];
 
 void main() {
+  // 月历的收起状态读本地偏好，出图前先准备一份内存实现
+  late SharedPreferences prefs;
+
   setUpAll(() async {
     await _loadAppFont();
+    SharedPreferences.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
   });
 
   Widget wrap(ProviderContainer container, {required bool dark}) {
@@ -142,11 +149,14 @@ void main() {
     );
   }
 
-  ProviderContainer makeContainer() {
+  ProviderContainer makeContainer({bool collapsed = false}) {
     final tasks = _seedTasks();
     final events = _seedEvents();
+    // 想拍哪种形态就先写好对应的偏好（setBool 会同步更新内存缓存）
+    prefs.setBool('calendar_month_collapsed', collapsed);
     return ProviderContainer(
       overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
         todayProvider.overrideWith((ref) => _today),
         monthTasksProvider.overrideWith((ref, month) => Stream.value(tasks)),
         monthDeviceEventsProvider.overrideWith(
@@ -188,20 +198,37 @@ void main() {
     addTearDown(container.dispose);
     await pumpPreview(tester, container, dark: false);
 
-    await tester.tap(find.text('产品评审'));
+    // 格子里那条（议程面板里也有一条同名）
+    await tester.tap(find.text('产品评审').first);
     await tester.pumpAndSettle();
     await captureGolden(tester, 'calendar_event_detail');
   });
 
-  testWidgets('preview: 当天安排', (tester) async {
+  testWidgets('preview: 收起成一周', (tester) async {
+    final container = makeContainer(collapsed: true);
+    addTearDown(container.dispose);
+    await pumpPreview(tester, container, dark: false);
+    await captureGolden(tester, 'calendar_week_strip');
+
+    await tester.tap(find.byTooltip('展开整月'));
+    await tester.pumpAndSettle();
+    await captureGolden(tester, 'calendar_month_expanded');
+  });
+
+  testWidgets('preview: 年月选择', (tester) async {
     final container = makeContainer();
     addTearDown(container.dispose);
     await pumpPreview(tester, container, dark: false);
 
-    // 11/17 有 2 条待办 + 3 条日程，格子里只放得下「待办 + 最早一条日程」，
-    // 剩下 2 条折成「+2」
-    await tester.tap(find.text('+2'));
+    await tester.tap(find.text('2026年11月'));
     await tester.pumpAndSettle();
-    await captureGolden(tester, 'calendar_day_agenda');
+    await captureGolden(tester, 'calendar_month_picker');
+  });
+
+  testWidgets('preview: 月视图（深色）', (tester) async {
+    final container = makeContainer();
+    addTearDown(container.dispose);
+    await pumpPreview(tester, container, dark: true);
+    await captureGolden(tester, 'calendar_events_month_dark');
   });
 }

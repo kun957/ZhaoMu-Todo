@@ -1,6 +1,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:todo/core/theme_controller.dart';
 import 'package:todo/data/database.dart';
 import 'package:todo/data/device_calendar_service.dart';
 import 'package:todo/features/calendar/calendar_page.dart';
@@ -26,9 +28,16 @@ Task makeTask(String id, String title) => Task(
     );
 
 void main() {
+  late SharedPreferences prefs;
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
+  });
+
   Widget wrap({required List<Task> tasks, required List<DeviceEvent> events}) {
     return ProviderScope(
       overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
         todayProvider.overrideWith((ref) => DateTime(2026, 11, 17)),
         monthTasksProvider.overrideWith((ref, month) => Stream.value(tasks)),
         monthDeviceEventsProvider.overrideWith(

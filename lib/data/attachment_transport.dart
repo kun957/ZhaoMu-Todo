@@ -24,7 +24,10 @@ abstract class AttachmentTransport {
   Future<Uint8List?> download(String id);
 
   /// 上传一张图。覆盖写，幂等。
-  Future<void> upload(String id, Uint8List bytes);
+  ///
+  /// [encrypted] 表示字节是客户端加密后的密文：服务端在加密空间上会据此
+  /// 拒绝明文上传（老版本 App 的图会被挡下，而不是混进加密空间）。
+  Future<void> upload(String id, Uint8List bytes, {bool encrypted = false});
 
   /// 登记「这几张图不要了」。
   Future<void> scheduleDelete(Iterable<String> ids);
@@ -48,7 +51,8 @@ class BlobAttachmentTransport implements AttachmentTransport {
   Future<Uint8List?> download(String id) => _client.download(id);
 
   @override
-  Future<void> upload(String id, Uint8List bytes) => _client.upload(id, bytes);
+  Future<void> upload(String id, Uint8List bytes, {bool encrypted = false}) =>
+      _client.upload(id, bytes, encrypted: encrypted);
 
   @override
   Future<void> scheduleDelete(Iterable<String> ids) =>
@@ -103,7 +107,7 @@ class WebDavAttachmentTransport implements AttachmentTransport {
   }
 
   @override
-  Future<void> upload(String id, Uint8List bytes) async {
+  Future<void> upload(String id, Uint8List bytes, {bool encrypted = false}) async {
     await _client.putBytes(_path(id), bytes, contentType: 'image/jpeg');
   }
 

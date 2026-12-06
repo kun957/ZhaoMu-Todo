@@ -1,6 +1,7 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
+import '../../data/attachment_sync.dart';
 import '../../data/sync_client.dart';
 import '../../data/sync_controller.dart';
 import '../../data/sync_store.dart';
@@ -30,6 +31,8 @@ class _AccountSecurityPageState extends ConsumerState<AccountSecurityPage> {
   AccountInfo? _info;
   bool _loading = true;
   bool _busy = false;
+  bool _e2ee = false;
+  bool _remoteE2ee = false;
   String? _error;
 
   @override
@@ -53,6 +56,8 @@ class _AccountSecurityPageState extends ConsumerState<AccountSecurityPage> {
       setState(() {
         _config = config;
         _info = info;
+        _e2ee = ref.read(syncStoreProvider).e2eeEnabled;
+        _remoteE2ee = ref.read(syncStoreProvider).remoteE2ee;
         _error = null;
         _loading = false;
       });
@@ -248,12 +253,164 @@ class _AccountSecurityPageState extends ConsumerState<AccountSecurityPage> {
     setState(() => _busy = true);
     final client = _client();
     try {
-      await client.changePassword(newPassword: newPassword);
+      await client.changePassword(
+        newPassword: newPassword,
+        dekBase64: ref.read(syncStoreProvider).readDekBase64(),
+      );
       if (mounted) _toast('密码已更新');
     } on SyncApiException catch (error) {
       if (mounted) _toast(error.message);
     } catch (error) {
       if (mounted) _toast('修改失败：$error');
+    } finally {
+      client.close();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 开启数据加密：现算一把 DEK，用口令包一份给服务端，然后把本地数据
+  /// 全量重推一遍换成密文。
+  ///
+  /// 先让用户输一次密码不只是「确认身份」：包 DEK 用的 KEK 就是从它派生的，
+  /// 密码错就等于包了一把谁也打不开的钥匙。服务端会用 verifier 核对，
+  /// 对不上直接拒绝。
+  /// 弹一个只输密码的小窗。返回 null 表示取消。
+  Future<String?> _askPassword({
+    required String title,
+    required String helper,
+    String label = '当前密码',
+    String action = '确定',
+  }) async {
+    final controller = TextEditingController();
+    final theme = Theme.of(context);
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (context) => AlertDialog(
+        title: Text(title),
+        content: SingleChildScrollView(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                helper,
+                style: theme.textTheme.bodySmall?.copyWith(height: 1.6),
+              ),
+              const SizedBox(height: 16),
+              TextField(
+                controller: controller,
+                obscureText: true,
+                autocorrect: false,
+                enableSuggestions: false,
+                decoration: InputDecoration(
+                  labelText: label,
+                  hintText: '不会上传到服务器',
+                  border: const OutlineInputBorder(),
+                ),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(context).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(context).pop(true),
+            child: Text(action),
+          ),
+        ],
+      ),
+    );
+    if (ok != true) return null;
+    return controller.text;
+  }
+
+  Future<void> _enableEncryption() async {
+    if (_busy) return;
+    final store = ref.read(syncStoreProvider);
+    if (store.e2eeEnabled) {
+      _toast('这台设备已经开启加密了');
+      return;
+    }
+
+    final secret = await _askPassword(
+      title: '开启数据加密',
+      action: '开启',
+      helper: '开启后，待办内容和笔记图片会在这台设备上加密，服务器只存密文 ——'
+          '服务端管理员也看不到里面写了什么。\n\n'
+          '代价只有一条：忘记密码、设备又全丢了，数据就找不回来。'
+          '还登录着的设备能帮你保住数据，所以别把所有设备同时退出。',
+    );
+    if (secret == null) return;
+    if (secret.length < 8) {
+      if (mounted) _toast('密码至少 8 位');
+      return;
+    }
+
+    setState(() => _busy = true);
+    final client = _client();
+    try {
+      final material = await client.enableEncryption(password: secret);
+      await store.saveCipher(
+        dekBase64: material.dekBase64,
+        kdfSalt: material.kdfSalt,
+        kdfIterations: material.kdfIterations,
+      );
+      await store.saveRemoteE2ee(true);
+      final rows = await ref.read(syncServiceProvider).requeueAllRows();
+      final images = await ref.read(attachmentSyncProvider).requeueAll();
+      await ref.read(syncControllerProvider.notifier).syncNow();
+      if (!mounted) return;
+      setState(() {
+        _e2ee = true;
+        _remoteE2ee = true;
+      });
+      _toast('已开启加密：$rows 条数据、$images 张图片将以密文重新上传');
+    } on SyncApiException catch (error) {
+      if (mounted) _toast(error.message);
+    } catch (error) {
+      if (mounted) _toast('开启失败：$error');
+    } finally {
+      client.close();
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 已加密、但这台设备没钥匙：输入一次密码解开服务端存的 wrappedDEK。
+  Future<void> _unlockEncryption() async {
+    if (_busy) return;
+    final store = ref.read(syncStoreProvider);
+    final secret = await _askPassword(
+      title: '解锁加密数据',
+      action: '解锁',
+      helper: '这个账号的云端数据是加密的，但这台设备还没拿到密钥。\n'
+          '输入账号密码就能在本机解开；密码只在本地参与运算，不会上传。',
+    );
+    if (secret == null || secret.isEmpty) return;
+
+    setState(() => _busy = true);
+    final client = _client();
+    try {
+      final material = await client.unlockWithPassword(secret);
+      await store.saveCipher(
+        dekBase64: material.dekBase64,
+        kdfSalt: material.kdfSalt,
+        kdfIterations: material.kdfIterations,
+      );
+      await store.saveRemoteE2ee(true);
+      await ref.read(syncControllerProvider.notifier).syncNow();
+      if (!mounted) return;
+      setState(() {
+        _e2ee = true;
+        _remoteE2ee = true;
+      });
+      _toast('已解锁，加密数据可以同步了');
+    } on SyncApiException catch (error) {
+      if (mounted) _toast(error.message);
+    } catch (error) {
+      if (mounted) _toast('解锁失败：$error');
     } finally {
       client.close();
       if (mounted) setState(() => _busy = false);
@@ -394,6 +551,35 @@ class _AccountSecurityPageState extends ConsumerState<AccountSecurityPage> {
                             !verified ? '绑定' : '更换',
                           ),
                         ),
+                      ),
+                      const Divider(height: 1),
+                      ListTile(
+                        leading: Icon(
+                          _e2ee
+                              ? Icons.enhanced_encryption
+                              : Icons.enhanced_encryption_outlined,
+                        ),
+                        title: const Text('数据加密'),
+                        subtitle: Text(
+                          _e2ee
+                              ? '已开启：内容和图片加密后才上传，服务器看不到待办内容'
+                              : _remoteE2ee
+                                  ? '已加密，但这台设备还没解锁：输入一次密码即可解开'
+                                  : '未开启：待办以明文存在服务器上，服务端管理员能直接看到',
+                        ),
+                        trailing: _e2ee
+                            ? Icon(
+                                Icons.check_circle_outline,
+                                color: theme.colorScheme.primary,
+                              )
+                            : TextButton(
+                                onPressed: _busy
+                                    ? null
+                                    : (_remoteE2ee
+                                        ? _unlockEncryption
+                                        : _enableEncryption),
+                                child: Text(_remoteE2ee ? '解锁' : '开启'),
+                              ),
                       ),
                       const Divider(height: 1),
                       ListTile(

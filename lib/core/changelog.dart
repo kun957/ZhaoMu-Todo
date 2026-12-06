@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.21';
+const String kAppVersion = '0.19.24';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 97;
+const int kAppBuild = 100;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,114 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.24',
+    date: '2026-12-06',
+    title: '日历页补上选年月和筛选，翻月不再白一下',
+    summary: '点一下月份就能跳到任意年月；上面多了一排筛选，'
+        '只想看某类安排时不必在满格子里找。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '点月份标题（现在是「2026年11月 ⌄」）会弹出年月面板，'
+        '选哪个月直接跳过去，翻一年不用再滑十二次；面板里还有「今年」一键回来。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '日历页上方新增筛选：全部 / 待办 / 日程 / 高优先级，'
+        '名字后面的数字就是这个月有多少条。格子、议程、本月小结会一起跟着筛。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '翻月不再先白一下：前后一个月会提前读好，滑过去当场就有内容。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '议程里待办排到系统日程前面 —— 以前会议多的一天，'
+        '任务全被挤到屏幕外，得先滚下去才看得见。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '收起 / 展开的按钮换成「月」「周」两个小日历图标，'
+        '一眼能看出点它是换形态，而不是翻页。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.23',
+    date: '2026-12-06',
+    title: '日历页焕新：月历能收起来，当天的安排留在原地',
+    summary: '点某一天不再被弹回首页——下面的议程直接换成那一天的安排，'
+        '勾完成、改内容、加新待办都在这页做完。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '点日期不再跳回首页，下面的议程当场换成那一天的安排；想去当天页，'
+        '点议程右上角的「进入这一天」。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '议程里能直接勾完成、点开修改，不用再绕回列表；日历页上长按某一天'
+        '的空白处，就能在那天新建待办。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '月历可以收起成一行周条：上下拖月历，或点页头最左边的收起按钮；'
+        '收起后的样子会记住，窗口太矮时自动收起。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '格子里的内容按高度自动取舍：忙的那天显示标题加「+N」，'
+        '不再是一排谁也读不清的小字；点「+N」直接在下方展开全部。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '「本月概览」从占一大块的长卡片收成底部一行小结，点开还是完整数据；'
+        '「最忙的一天」「下一个有安排」现在可以直接点过去。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '页头三个按钮挪到月份同一行，窄屏上不再折成两排，月份也不会被截成'
+        '「2026年…」。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.22',
+    date: '2026-12-06',
+    title: '云端数据端到端加密：服务器也看不到你的待办',
+    summary: '待办和笔记图片现在先在设备上加密再上传，服务器只存一堆看不懂的'
+        '密文 —— 服务端管理员、数据库备份都看不到里面写了什么。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '新增数据加密：账号空间里的待办标题、备注、笔记正文和图片会先在这台'
+        '设备上加密，服务器只存密文，连管理员也看不到内容。'
+        '入口在「设置 → 账号安全 → 数据加密」。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '新注册的账号自动开启加密；老账号点一下「开启」即可，已有的待办和'
+        '图片会自动以密文重新上传一遍。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '登录改成「密码不出手机」：只上送由密码算出的验证指纹，服务器能确认'
+        '是本人，但拿不到密码，也就解不开云端数据。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '在另一台设备登录同一个账号，输一次密码就能解开加密数据；'
+        '改密码时会把密钥用新密码重新锁好，已登录的设备不受影响。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '开启加密后，旧版本 App 无法再往这个账号上传数据（会提示升级），'
+        '避免明文又混进去。忘记密码且所有设备都丢了时数据无法恢复，'
+        '开启页已写明这一点。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.21',
     date: '2026-12-06',

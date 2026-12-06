@@ -4,6 +4,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:todo/core/theme_controller.dart';
 import 'package:todo/data/database.dart';
 import 'package:todo/data/device_calendar_service.dart';
 import 'package:todo/features/calendar/calendar_page.dart';
@@ -14,9 +16,16 @@ void main() {
   // 2026-11-17 是「今天」，所在月为 2026 年 11 月。
   final today = DateTime(2026, 11, 17);
 
+  late SharedPreferences prefs;
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
+  });
+
   ProviderContainer makeContainer() {
     final container = ProviderContainer(
       overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
         todayProvider.overrideWith((ref) => today),
         monthTasksProvider.overrideWith(
           (ref, month) => Stream<List<Task>>.value(const []),
@@ -61,8 +70,9 @@ void main() {
     expect(find.text('2026年11月'), findsOneWidget);
     expect(find.byTooltip('上个月'), findsNothing);
     expect(find.byTooltip('下个月'), findsNothing);
+    // 翻月只能靠左右滑；chevron_right 现在是议程里「进入这一天」的指示，
+    // 不再代表「下个月」
     expect(find.byIcon(Icons.chevron_left), findsNothing);
-    expect(find.byIcon(Icons.chevron_right), findsNothing);
     expect(tester.takeException(), isNull);
   });
 

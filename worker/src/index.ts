@@ -1093,6 +1093,101 @@ function constantTimeEqual(a: string, b: string): boolean {
   return diff === 0;
 }
 
+// ------------------------------------------------------------ E2EE 参数
+
+/**
+ * 端到端加密（见 docs/e2ee-design.md）。
+ *
+ * 服务端只存两样东西：登录用的 verifier（等价于口令哈希）和「被口令包裹的
+ * DEK」。两者都解不开内容 —— 口令从来不上行，服务端也就派生不出 KEK。
+ */
+
+/** verifier = base64(PBKDF2-SHA256(password, salt, iterations))，32 字节。 */
+function isValidVerifier(value: string): boolean {
+  if (!value) return false;
+  try {
+    return base64ToBytes(value).length === 32;
+  } catch {
+    return false;
+  }
+}
+
+/** 盐固定 16 字节。 */
+function isValidSalt(value: string): boolean {
+  if (!value) return false;
+  try {
+    return base64ToBytes(value).length === 16;
+  } catch {
+    return false;
+  }
+}
+
+/** 迭代次数：太低等于没迭代，太高会把登录拖成分钟级。 */
+function isValidIterations(value: number): boolean {
+  return Number.isFinite(value) && value >= 50000 && value <= 1000000;
+}
+
+/** 包裹文本：`v1.<nonce>.<mac+ciphertext>`，两段都是 base64。 */
+function isValidWrappedDek(value: string): boolean {
+  const parts = value.split('.');
+  if (parts.length !== 3 || parts[0] !== 'v1') return false;
+  if (parts[1].length < 8 || parts[1].length > 64) return false;
+  if (parts[2].length < 40 || parts[2].length > 200) return false;
+  try {
+    base64ToBytes(parts[1]);
+    base64ToBytes(parts[2]);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** 从 body 里读一组「新口令凭据」。缺字段或格式不对返回 null。 */
+function readCredential(
+  body: AccountBody,
+  prefix: '' | 'new' = '',
+): { verifier: string; salt: string; iterations: number } | null {
+  const verifier =
+    prefix === 'new' ? text(body.newVerifier) : text(body.verifier);
+  const salt = prefix === 'new' ? text(body.newSalt) : text(body.salt);
+  const iterations = Number(
+    (prefix === 'new' ? body.newIterations : body.iterations) ?? 0,
+  );
+  if (!isValidVerifier(verifier)) return null;
+  if (!isValidSalt(salt)) return null;
+  if (!isValidIterations(iterations)) return null;
+  return { verifier, salt, iterations };
+}
+
+/** 从 body 里读加密材料。要么全有、要么全无。 */
+function readE2eeMaterial(body: AccountBody): {
+  dekWrapped: string;
+  kdfSalt: string;
+  kdfIterations: number;
+} | null {
+  const dekWrapped = text(body.dekWrapped);
+  const kdfSalt = text(body.kdfSalt);
+  const kdfIterations = Number(body.kdfIterations ?? 0);
+  if (!isValidWrappedDek(dekWrapped)) return null;
+  if (!isValidSalt(kdfSalt)) return null;
+  if (!isValidIterations(kdfIterations)) return null;
+  return { dekWrapped, kdfSalt, kdfIterations };
+}
+
+/** 这个空间有没有开加密。查询失败时按「没开」处理（老库还没跑迁移）。 */
+async function e2eeEnabled(env: Env, spaceId: string): Promise<boolean> {
+  try {
+    const row = await env.DB.prepare(
+      'SELECT e2ee FROM accounts WHERE space_id = ?',
+    )
+      .bind(spaceId)
+      .first<{ e2ee: number }>();
+    return row?.e2ee === 1;
+  } catch {
+    return false;
+  }
+}
+
 // -------------------------------------------------------------- 邮箱验证码
 
 /** 邮件相关的失败。status 直接当 HTTP 状态码用。 */
@@ -1488,6 +1583,30 @@ async function handlePush(req: Request, env: Env, spaceId: string): Promise<Resp
   const incoming = (body.changes ?? [])
     .filter((change) => change && change.kind && change.id)
     .slice(0, MAX_CHANGES_PER_PUSH);
+
+  // 加密空间只收密文行。老版本 App 会把明文行混进来 —— 一旦接受，服务端
+  // 就又多了一份明文底，加密等于白开。宁可让它同步报错提示升级。
+  const encryptedSpace = incoming.length > 0 && (await e2eeEnabled(env, spaceId));
+  if (encryptedSpace) {
+    const plaintext = incoming.some((change) => {
+      const payload = change.payload;
+      return !(
+        payload &&
+        typeof payload === 'object' &&
+        (payload as Record<string, unknown>).v === 2
+      );
+    });
+    if (plaintext) {
+      return json(
+        {
+          error: 'encryption_required',
+          message: '这个账号已开启数据加密，当前 App 版本太旧，升级后再同步',
+        },
+        409,
+      );
+    }
+  }
+
   if (incoming.length === 0) {
     await touchDevice(env, spaceId, deviceId, Number(body.lastSeq ?? 0) || 0);
     return json({
@@ -1562,6 +1681,28 @@ async function handlePush(req: Request, env: Env, spaceId: string): Promise<Resp
   // D1 的 batch 是一个事务：要么全进去，要么全不进。
   if (statements.length > 0) await env.DB.batch(statements);
 
+  // 历史明文清洗：`changes` 是只追加的变更流，光把 records 覆盖成密文
+  // 不够 —— 旧的明文 payload 还躺在历史里，能一直读到。这里把所有非密文
+  // 的历史行替换成「该行当前（已加密）的 records 快照」：
+  //   * 语义不变：同一 id 的最新版本仍然在最后一条 change 里；
+  //   * 拉取方看到的只是「旧版本里就已经是最终内容」，LWW 之后照样收敛；
+  //   * 没被重推到的行，records 还是明文，这条 UPDATE 对它们是 no-op，
+  //     等那一行被重推（开启加密时的全量重推）之后的下一轮再清洗。
+  if (encryptedSpace) {
+    await env.DB.prepare(
+      `UPDATE changes
+          SET payload = COALESCE((
+                SELECT r.payload FROM records r
+                 WHERE r.space_id = changes.space_id
+                   AND r.kind = changes.kind
+                   AND r.id = changes.id
+              ), payload)
+        WHERE space_id = ? AND payload NOT LIKE '%"v":2%'`,
+    )
+      .bind(spaceId)
+      .run();
+  }
+
   await touchDevice(env, spaceId, deviceId, Number(body.lastSeq ?? 0) || 0);
 
   return json({
@@ -1621,6 +1762,21 @@ async function handleBlobPut(
   // 下载（GET/HEAD）不拦，数据和图片都还能拿走。
   const denied = await guardWriteSubscription(env, spaceId);
   if (denied) return denied;
+
+  // 加密空间只收密文图（客户端带 `X-Encrypted: 1`）。老版本直接传的明文
+  // 图片必须挡在门外，否则服务端又多一份能看的底。
+  if (
+    (await e2eeEnabled(env, spaceId)) &&
+    req.headers.get('X-Encrypted') !== '1'
+  ) {
+    return json(
+      {
+        error: 'encryption_required',
+        message: '这个账号已开启数据加密，当前 App 版本太旧，升级后再上传图片',
+      },
+      409,
+    );
+  }
 
   const length = Number(req.headers.get('content-length') ?? '0');
   if (!Number.isFinite(length) || length <= 0) {
@@ -1930,6 +2086,20 @@ interface AccountBody {
   code?: unknown;
   email?: unknown;
   emailCode?: unknown;
+  // ---- 端到端加密（见 docs/e2ee-design.md） ----
+  /** 登录验证子 = base64(PBKDF2(password, salt, iterations))。 */
+  verifier?: unknown;
+  salt?: unknown;
+  iterations?: unknown;
+  /** 被口令包裹的 DEK 与它的 KDF 参数。 */
+  dekWrapped?: unknown;
+  kdfSalt?: unknown;
+  kdfIterations?: unknown;
+  /** 改密码 / 重置密码时的新凭据。 */
+  newVerifier?: unknown;
+  newSalt?: unknown;
+  newIterations?: unknown;
+  oldVerifier?: unknown;
   /** 下单：买多少天（只允许 30 / 365，价格由服务端定）。 */
   days?: unknown;
   /** 核销：订单 id。 */
@@ -1945,6 +2115,67 @@ interface AccountBody {
 
 /** 用户名不存在时也拿它跑一遍 PBKDF2，让响应时间不泄露「这个名字没注册」。 */
 const DUMMY_SALT = 'AAAAAAAAAAAAAAAAAAAAAA==';
+
+/** 用户名不存在时拿来陪跑的 verifier：让响应时间不泄露账号是否存在。 */
+const DUMMY_VERIFIER = bytesToBase64(new Uint8Array(32));
+
+/** 账号上的加密字段。老库跑完 0011 迁移之前是 NULL。 */
+interface E2eeRow {
+  e2ee: number | null;
+  dek_wrapped: string | null;
+  kdf_salt: string | null;
+  kdf_iterations: number | null;
+}
+
+/**
+ * 按用户名 / 空间读账号，连带加密字段。
+ *
+ * 老库还没跑 0011 迁移时，带那几列的 SELECT 会直接报错 —— 退回老查询，
+ * 把「没加密」当成默认值。**登录不能因为迁移没跑就整个挂掉**。
+ */
+async function loadAccountByUsername(
+  env: Env,
+  username: string,
+): Promise<(AccountRow & Partial<E2eeRow>) | null> {
+  try {
+    return await env.DB.prepare(
+      `SELECT id, username, password_hash, salt, iterations, space_id,
+              e2ee, dek_wrapped, kdf_salt, kdf_iterations
+         FROM accounts WHERE username = ?`,
+    )
+      .bind(username)
+      .first<AccountRow & E2eeRow>();
+  } catch {
+    return await env.DB.prepare(
+      `SELECT id, username, password_hash, salt, iterations, space_id
+         FROM accounts WHERE username = ?`,
+    )
+      .bind(username)
+      .first<AccountRow>();
+  }
+}
+
+async function loadAccountBySpace(
+  env: Env,
+  spaceId: string,
+): Promise<(AccountRow & Partial<E2eeRow>) | null> {
+  try {
+    return await env.DB.prepare(
+      `SELECT id, username, password_hash, salt, iterations, space_id,
+              e2ee, dek_wrapped, kdf_salt, kdf_iterations
+         FROM accounts WHERE space_id = ?`,
+    )
+      .bind(spaceId)
+      .first<AccountRow & E2eeRow>();
+  } catch {
+    return await env.DB.prepare(
+      `SELECT id, username, password_hash, salt, iterations, space_id
+         FROM accounts WHERE space_id = ?`,
+    )
+      .bind(spaceId)
+      .first<AccountRow>();
+  }
+}
 
 async function readBody(req: Request): Promise<AccountBody> {
   try {
@@ -1990,18 +2221,149 @@ function registrationOpen(env: Env): boolean {
   return !['0', 'false', 'off', 'no', 'closed'].includes(raw);
 }
 
-/** 建空间 + 建账号 + 发第一枚 token。三步同一个 batch，不会建出半个账号。 */async function createAccount(
+/**
+ * GET /account/kdf —— 下发 PBKDF2 盐和迭代次数（公开值，泄漏无害）。
+ *
+ * 客户端拿它在本地算 verifier，再上行登录 —— 口令因此不必离开设备。
+ * 用户名不存在时返回一个由用户名决定的**稳定假盐**：形状和真盐一样，
+ * 攻击者没法靠这个接口枚举账号。
+ */
+async function handleKdf(
+  url: URL,
+  env: Env,
+  auth: Auth | null,
+): Promise<Response> {
+  const username = normalizeUsername(url.searchParams.get('username') ?? '');
+  if (!username && !auth) return json({ error: 'unauthorized' }, 401);
+
+  let row: {
+    salt: string;
+    iterations: number;
+    e2ee?: number | null;
+    dek_wrapped?: string | null;
+    kdf_salt?: string | null;
+    kdf_iterations?: number | null;
+  } | null = null;
+  if (username) {
+    row = await loadAccountByUsername(env, username);
+  } else if (auth) {
+    row = await loadAccountBySpace(env, auth.spaceId);
+  }
+
+  if (!row) {
+    const fake = await sha256Hex(`zhaomu-kdf:${username || 'anon'}`);
+    const bytes = new Uint8Array(16);
+    for (let i = 0; i < 16; i++) {
+      bytes[i] = Number.parseInt(fake.slice(i * 2, i * 2 + 2), 16);
+    }
+    return json({
+      version: 1,
+      salt: bytesToBase64(bytes),
+      iterations: DEFAULT_ITERATIONS,
+      e2ee: false,
+    });
+  }
+
+  return json({
+    version: 1,
+    salt: row.salt,
+    iterations: row.iterations,
+    e2ee: (row.e2ee ?? 0) === 1,
+    // 只有「拿着 token 查自己」才回密钥材料。按用户名公开查时**不给**：
+    // wrappedDEK + 公开盐能让攻击者离线爆破口令，等于绕开登录限流。
+    ...(auth && !username
+      ? {
+          dekWrapped: row.dek_wrapped ?? '',
+          kdfSalt: row.kdf_salt ?? '',
+          kdfIterations: row.kdf_iterations ?? 0,
+        }
+      : {}),
+  });
+}
+
+/**
+ * POST /account/e2ee/enable —— 存量账号开启端到端加密。
+ *
+ * 要求上行 verifier（现算）并比对：包 DEK 的 KEK 是从口令派生的，密码错
+ * 就等于包了一把谁也打不开的钥匙，必须在服务端拦下来。
+ *
+ * **已经开启的空间直接拒绝**：再开一次会换掉 DEK，等于把旧密文全部作废。
+ */
+async function handleEnableE2ee(
+  req: Request,
+  env: Env,
+  auth: Auth,
+): Promise<Response> {
+  const account = await loadAccountBySpace(env, auth.spaceId);
+  if (!account) {
+    return json(
+      {
+        error: 'not_an_account',
+        message: '这个空间还没绑定账号，账号空间才支持数据加密',
+      },
+      400,
+    );
+  }
+  if ((account.e2ee ?? 0) === 1) {
+    return json(
+      { error: 'already_enabled', message: '这个账号已经开启加密了' },
+      409,
+    );
+  }
+
+  const body = await readBody(req);
+  const verifier = text(body.verifier);
+  if (!isValidVerifier(verifier)) {
+    return json(
+      { error: 'invalid_input', message: '加密参数不完整' },
+      400,
+    );
+  }
+  if (!constantTimeEqual(verifier, account.password_hash)) {
+    return json(
+      { error: 'invalid_credentials', message: '密码不正确，加密没有开启' },
+      401,
+    );
+  }
+  const material = readE2eeMaterial(body);
+  if (!material) {
+    return json(
+      { error: 'invalid_input', message: '加密参数不完整' },
+      400,
+    );
+  }
+
+  await env.DB.prepare(
+    `UPDATE accounts
+        SET e2ee = 1, dek_wrapped = ?, kdf_salt = ?, kdf_iterations = ?
+      WHERE id = ?`,
+  )
+    .bind(
+      material.dekWrapped,
+      material.kdfSalt,
+      material.kdfIterations,
+      account.id,
+    )
+    .run();
+
+  return json({ version: 1, e2ee: true });
+}
+
+/**
+ * 建空间 + 建账号 + 发第一枚 token。三步同一个 batch，不会建出半个账号。
+ */async function createAccount(
   env: Env,
   username: string,
-  password: string,
+  credential: { verifier: string; salt: string; iterations: number },
   deviceId: string,
   deviceName: string,
   email: string | null = null,
+  e2ee: {
+    dekWrapped: string;
+    kdfSalt: string;
+    kdfIterations: number;
+  } | null = null,
 ): Promise<{ token: string; spaceId: string }> {
-  const iterations = await passwordIterations(env);
-  const salt = randomSalt();
-  const passwordHash = await derivePassword(password, salt, iterations);
-
   const spaceId = crypto.randomUUID();
   const accountId = crypto.randomUUID();
   const token = randomToken();
@@ -2017,19 +2379,25 @@ function registrationOpen(env: Env): boolean {
     ).bind(spaceId, username.slice(0, 40), `acct:${spaceId}`, now),
     // recovery_hash 是恢复码时代留下的列：机制已经下架，但老库还需要这一列，
     // 所以统一写空串占位（它永远不会再被读到）。
+    //
+    // e2ee 三个列：老库第一次注册会带上默认值；新库由 0011 迁移加。
     env.DB.prepare(
-      `INSERT INTO accounts (id, username, password_hash, salt, iterations, recovery_hash, space_id, created_at, email, email_verified)
-       VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?)`,
+      `INSERT INTO accounts (id, username, password_hash, salt, iterations, recovery_hash, space_id, created_at, email, email_verified, e2ee, dek_wrapped, kdf_salt, kdf_iterations)
+       VALUES (?, ?, ?, ?, ?, '', ?, ?, ?, ?, ?, ?, ?, ?)`,
     ).bind(
       accountId,
       username,
-      passwordHash,
-      salt,
-      iterations,
+      credential.verifier,
+      credential.salt,
+      credential.iterations,
       spaceId,
       now,
       email,
       email ? 1 : 0,
+      e2ee ? 1 : 0,
+      e2ee?.dekWrapped ?? '',
+      e2ee?.kdfSalt ?? '',
+      e2ee?.kdfIterations ?? 0,
     ),
     env.DB.prepare(
       `INSERT INTO tokens (id, space_id, device_id, device_name, token_hash, revoked, created_at, last_used_at)
@@ -2066,10 +2434,36 @@ async function handleRegister(req: Request, env: Env): Promise<Response> {
   const body = await readBody(req);
   const username = normalizeUsername(text(body.username));
   const password = text(body.password);
-  const formatError = validateCredentials(username, password);
-  if (formatError) {
-    return json({ error: 'invalid_input', message: formatError }, 400);
+
+  if (!USERNAME_RE.test(username)) {
+    return json(
+      { error: 'invalid_input', message: '用户名要 3–32 位，只能用字母、数字和下划线' },
+      400,
+    );
   }
+
+  // 新客户端走 verifier：口令不上行，服务端只存它算出来的验证子。
+  // 老客户端仍传 password，照旧由服务端派生 —— 两种都收，升级期间不互相挡。
+  const provided = readCredential(body);
+  let credential: { verifier: string; salt: string; iterations: number };
+  if (provided) {
+    credential = provided;
+  } else {
+    const passwordError = validatePassword(password);
+    if (passwordError) {
+      return json({ error: 'invalid_input', message: passwordError }, 400);
+    }
+    const iterations = await passwordIterations(env);
+    const salt = randomSalt();
+    credential = {
+      verifier: await derivePassword(password, salt, iterations),
+      salt,
+      iterations,
+    };
+  }
+
+  // 注册时会顺手把「包裹好的 DEK」一起传上来；没传就是老客户端，不加密。
+  const material = readE2eeMaterial(body);
 
   if ((await signupsToday(env)) >= dailySignupLimit(env)) {
     return json(
@@ -2158,10 +2552,11 @@ async function handleRegister(req: Request, env: Env): Promise<Response> {
     const created = await createAccount(
       env,
       username,
-      password,
+      credential,
       text(body.deviceId),
       text(body.deviceName),
       email,
+      material,
     );
     if (signupCodeId) {
       await env.DB.prepare('UPDATE signup_codes SET used = 1 WHERE id = ?')
@@ -2173,6 +2568,10 @@ async function handleRegister(req: Request, env: Env): Promise<Response> {
       username,
       spaceId: created.spaceId,
       token: created.token,
+      e2ee: material !== null,
+      dekWrapped: material?.dekWrapped ?? '',
+      kdfSalt: material?.kdfSalt ?? '',
+      kdfIterations: material?.kdfIterations ?? 0,
     });
   } catch (error) {
     // 并发注册撞上 UNIQUE：别把 500 甩给用户。邮箱唯一索引是新加的，
@@ -2219,18 +2618,25 @@ async function handleLogin(req: Request, env: Env): Promise<Response> {
     );
   }
 
-  const account = await env.DB.prepare(
-    `SELECT id, username, password_hash, salt, iterations, space_id
-       FROM accounts WHERE username = ?`,
-  )
-    .bind(username)
-    .first<AccountRow>();
+  const account = await loadAccountByUsername(env, username);
 
-  // 用户名不存在也照跑一遍 PBKDF2：快速失败等于告诉对方这个名字没注册。
-  const iterations = account?.iterations ?? (await passwordIterations(env));
-  const salt = account?.salt ?? DUMMY_SALT;
-  const computed = await derivePassword(password, salt, iterations);
-  const ok = !!account && constantTimeEqual(computed, account.password_hash);
+  // 两种登录方式都收：新客户端上行 verifier（口令没离开设备），
+  // 老客户端仍上行 password，由服务端派生后比对。
+  const providedVerifier = text(body.verifier);
+  let ok = false;
+  if (providedVerifier) {
+    ok = constantTimeEqual(
+      providedVerifier,
+      account?.password_hash ?? DUMMY_VERIFIER,
+    );
+    ok = ok && !!account;
+  } else {
+    // 用户名不存在也照跑一遍 PBKDF2：快速失败等于告诉对方这个名字没注册。
+    const iterations = account?.iterations ?? (await passwordIterations(env));
+    const salt = account?.salt ?? DUMMY_SALT;
+    const computed = await derivePassword(password, salt, iterations);
+    ok = !!account && constantTimeEqual(computed, account.password_hash);
+  }
 
   if (!ok) {
     await recordLoginFailure(env, username, ip);
@@ -2247,6 +2653,10 @@ async function handleLogin(req: Request, env: Env): Promise<Response> {
     username: account!.username,
     spaceId: account!.space_id,
     token,
+    e2ee: (account!.e2ee ?? 0) === 1,
+    dekWrapped: account!.dek_wrapped ?? '',
+    kdfSalt: account!.kdf_salt ?? '',
+    kdfIterations: account!.kdf_iterations ?? 0,
   });
 }
 
@@ -2385,12 +2795,7 @@ async function handleChangePassword(
   const newPassword = text(body.newPassword);
   const oldPassword = text(body.oldPassword);
 
-  const account = await env.DB.prepare(
-    `SELECT id, username, password_hash, salt, iterations, space_id
-       FROM accounts WHERE space_id = ?`,
-  )
-    .bind(auth.spaceId)
-    .first<AccountRow>();
+  const account = await loadAccountBySpace(env, auth.spaceId);
 
   if (!account) {
     return json(
@@ -2399,17 +2804,31 @@ async function handleChangePassword(
     );
   }
 
-  const passwordError = validatePassword(newPassword);
-  if (passwordError) {
-    return json({ error: 'invalid_input', message: passwordError }, 400);
+  // 新凭据：优先 verifier（口令不上行），老客户端仍传 newPassword。
+  const next = readCredential(body, 'new');
+  let credential: { verifier: string; salt: string; iterations: number };
+  if (next) {
+    credential = next;
+  } else {
+    const passwordError = validatePassword(newPassword);
+    if (passwordError) {
+      return json({ error: 'invalid_input', message: passwordError }, 400);
+    }
+    const iterations = await passwordIterations(env);
+    const salt = randomSalt();
+    credential = {
+      verifier: await derivePassword(newPassword, salt, iterations),
+      salt,
+      iterations,
+    };
   }
 
-  if (oldPassword) {
-    const computed = await derivePassword(
-      oldPassword,
-      account.salt,
-      account.iterations,
-    );
+  // 旧凭据校验（可选）：传了就核，填错直接拒。
+  const oldVerifier = text(body.oldVerifier);
+  if (oldVerifier || oldPassword) {
+    const computed =
+      oldVerifier ||
+      (await derivePassword(oldPassword, account.salt, account.iterations));
     if (!constantTimeEqual(computed, account.password_hash)) {
       return json(
         { error: 'invalid_credentials', message: '旧密码不正确' },
@@ -2418,16 +2837,51 @@ async function handleChangePassword(
     }
   }
 
-  const iterations = await passwordIterations(env);
-  const salt = randomSalt();
-  const passwordHash = await derivePassword(newPassword, salt, iterations);
-  await env.DB.prepare(
-    'UPDATE accounts SET password_hash = ?, salt = ?, iterations = ? WHERE id = ?',
-  )
-    .bind(passwordHash, salt, iterations, account.id)
-    .run();
+  // 开了加密的空间必须同时换「包裹好的 DEK」，否则新口令打不开旧密钥。
+  const material = readE2eeMaterial(body);
+  if (material && (account.e2ee ?? 0) !== 1) {
+    return json(
+      { error: 'not_encrypted', message: '这个空间还没开启加密，不需要更新密钥' },
+      400,
+    );
+  }
 
-  return json({ version: 1, ok: true, username: account.username });
+  if (material) {
+    await env.DB.prepare(
+      `UPDATE accounts
+          SET password_hash = ?, salt = ?, iterations = ?,
+              dek_wrapped = ?, kdf_salt = ?, kdf_iterations = ?
+        WHERE id = ?`,
+    )
+      .bind(
+        credential.verifier,
+        credential.salt,
+        credential.iterations,
+        material.dekWrapped,
+        material.kdfSalt,
+        material.kdfIterations,
+        account.id,
+      )
+      .run();
+  } else {
+    await env.DB.prepare(
+      'UPDATE accounts SET password_hash = ?, salt = ?, iterations = ? WHERE id = ?',
+    )
+      .bind(
+        credential.verifier,
+        credential.salt,
+        credential.iterations,
+        account.id,
+      )
+      .run();
+  }
+
+  return json({
+    version: 1,
+    ok: true,
+    username: account.username,
+    e2ee: (account.e2ee ?? 0) === 1,
+  });
 }
 
 /**
@@ -2750,6 +3204,7 @@ async function handleResetPassword(
   const email = normalizeEmail(text(body.email));
   const code = text(body.code).replace(/\s/g, '');
   const newPassword = text(body.newPassword);
+  const next = readCredential(body, 'new');
 
   if (!EMAIL_RE.test(email)) {
     return json(
@@ -2757,9 +3212,11 @@ async function handleResetPassword(
       401,
     );
   }
-  const passwordError = validatePassword(newPassword);
-  if (passwordError) {
-    return json({ error: 'invalid_input', message: passwordError }, 400);
+  if (!next) {
+    const passwordError = validatePassword(newPassword);
+    if (passwordError) {
+      return json({ error: 'invalid_input', message: passwordError }, 400);
+    }
   }
   if (!/^\d{6}$/.test(code)) {
     return json(
@@ -2818,15 +3275,52 @@ async function handleResetPassword(
     );
   }
 
-  const iterations = await passwordIterations(env);
-  const salt = randomSalt();
-  const passwordHash = await derivePassword(newPassword, salt, iterations);
+  // 新凭据：优先 verifier；老客户端仍传 newPassword，由服务端派生。
+  let credential: { verifier: string; salt: string; iterations: number };
+  if (next) {
+    credential = next;
+  } else {
+    const iterations = await passwordIterations(env);
+    const salt = randomSalt();
+    credential = {
+      verifier: await derivePassword(newPassword, salt, iterations),
+      salt,
+      iterations,
+    };
+  }
+
+  // 这台设备还留着 DEK 时会把「新口令包裹好的一份」一起传上来 ——
+  // 这是「忘了密码但有旧设备」保住数据的唯一路径。没传就只重置登录口令。
+  const material = readE2eeMaterial(body);
+  const wasEncrypted = await e2eeEnabled(env, account.space_id);
+
+  const update = material
+    ? env.DB.prepare(
+        `UPDATE accounts
+            SET password_hash = ?, salt = ?, iterations = ?,
+                dek_wrapped = ?, kdf_salt = ?, kdf_iterations = ?
+          WHERE id = ?`,
+      ).bind(
+        credential.verifier,
+        credential.salt,
+        credential.iterations,
+        material.dekWrapped,
+        material.kdfSalt,
+        material.kdfIterations,
+        account.id,
+      )
+    : env.DB.prepare(
+        'UPDATE accounts SET password_hash = ?, salt = ?, iterations = ? WHERE id = ?',
+      ).bind(
+        credential.verifier,
+        credential.salt,
+        credential.iterations,
+        account.id,
+      );
 
   await env.DB.batch([
     env.DB.prepare('UPDATE email_codes SET used = 1 WHERE id = ?').bind(row.id),
-    env.DB.prepare(
-      'UPDATE accounts SET password_hash = ?, salt = ?, iterations = ? WHERE id = ?',
-    ).bind(passwordHash, salt, iterations, account.id),
+    update,
   ]);
 
   const token = await issueToken(
@@ -2840,6 +3334,10 @@ async function handleResetPassword(
     username: account.username,
     spaceId: account.space_id,
     token,
+    e2ee: material !== null || wasEncrypted,
+    dekWrapped: material?.dekWrapped ?? '',
+    kdfSalt: material?.kdfSalt ?? '',
+    kdfIterations: material?.kdfIterations ?? 0,
   });
 }
 
@@ -2889,7 +3387,8 @@ async function handleDeleteAccount(
 
   const body = await readBody(req);
   const password = text(body.password);
-  if (!password) {
+  const verifier = text(body.verifier);
+  if (!password && !verifier) {
     return json(
       { error: 'needs_password', message: '请输入账号密码确认' },
       400,
@@ -2909,7 +3408,10 @@ async function handleDeleteAccount(
     );
   }
 
-  const hash = await derivePassword(password, account.salt, account.iterations);
+  // verifier 是新客户端上行的（口令不出设备）；老客户端传 password。
+  const hash =
+    verifier ||
+    (await derivePassword(password, account.salt, account.iterations));
   if (!constantTimeEqual(hash, account.password_hash)) {
     // 和登录共用同一套失败计数：注销不能变成绕过限流的撞库入口。
     await recordLoginFailure(env, account.username, ip);
@@ -3825,6 +4327,18 @@ export default {
     if (req.method === 'POST' && url.pathname === '/account/login') {
       return handleLogin(req, env);
     }
+    // 登录前也要能查盐：不传 username 时允许带 token 查自己的参数。
+    if (req.method === 'GET' && url.pathname === '/account/kdf') {
+      const rawToken = (req.headers.get('authorization') ?? '')
+        .replace(/^Bearer\s*/i, '')
+        .trim();
+      let kdfAuth: Auth | null = null;
+      if (rawToken) {
+        kdfAuth = await authenticate(req, env);
+        if (!kdfAuth) return json({ error: 'unauthorized' }, 401);
+      }
+      return handleKdf(url, env, kdfAuth);
+    }
     if (req.method === 'POST' && url.pathname === '/account/recover') {
       return handleRecoverDisabled();
     }
@@ -3914,6 +4428,9 @@ export default {
 
     if (req.method === 'POST' && url.pathname === '/account/bind') {
       return handleBind(req, env, auth);
+    }
+    if (req.method === 'POST' && url.pathname === '/account/e2ee/enable') {
+      return handleEnableE2ee(req, env, auth);
     }
     if (req.method === 'POST' && url.pathname === '/account/password') {
       return handleChangePassword(req, env, auth);

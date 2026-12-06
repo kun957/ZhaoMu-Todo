@@ -4,6 +4,8 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+import 'package:todo/core/theme_controller.dart';
 import 'package:todo/data/device_calendar_service.dart';
 import 'package:todo/features/calendar/calendar_page.dart';
 import 'package:todo/features/calendar/calendar_providers.dart';
@@ -15,9 +17,18 @@ import 'package:todo/features/tasks/task_providers.dart';
 /// 历史问题二：整屏细网格线，空月份看起来像没画完的表。
 /// 现在头部是「月份 + 统计胶囊 + 导航」，网格收进一张白卡片。
 void main() {
+  // 月历收起状态存在本地偏好里，测试必须给一份内存实现，
+  // 否则 sharedPreferencesProvider 会直接抛「必须在 main 里 override」。
+  late SharedPreferences prefs;
+  setUp(() async {
+    SharedPreferences.setMockInitialValues({});
+    prefs = await SharedPreferences.getInstance();
+  });
+
   Widget wrap(DateTime today) {
     return ProviderScope(
       overrides: [
+        sharedPreferencesProvider.overrideWithValue(prefs),
         todayProvider.overrideWith((ref) => today),
         // 布局测试不碰真实数据库 / 平台通道：两个数据源都换成固定空数据
         monthTasksProvider.overrideWith((ref, month) => Stream.value(const [])),
@@ -75,21 +86,22 @@ void main() {
     // 左右箭头已经去掉：翻月改成左右滑动，头部只留「今天」和刷新
     expect(find.byTooltip('上个月'), findsNothing);
     expect(find.byTooltip('下个月'), findsNothing);
+    // 翻月只能靠左右滑；chevron_right 现在是议程里「进入这一天」的指示，
+    // 不再代表「下个月」
     expect(find.byIcon(Icons.chevron_left), findsNothing);
-    expect(find.byIcon(Icons.chevron_right), findsNothing);
     expect(find.text('今天'), findsOneWidget);
     expect(find.byTooltip('重新读取系统日历'), findsOneWidget);
 
     expect(tester.takeException(), isNull, reason: '不应有布局溢出');
   });
 
-  testWidgets('统计胶囊显示待完成/已完成数字', (tester) async {
+  testWidgets('筛选条四档都在，且默认选中「全部」', (tester) async {
     await pumpAt(tester, const Size(390, 844));
 
-    expect(find.text('待完成'), findsOneWidget);
-    expect(find.text('已完成'), findsOneWidget);
-    // 空数据时两个数字都是 0
-    expect(find.text('0'), findsNWidgets(2));
+    // 统计胶囊换成了筛选条：名字后面跟着本月的条数
+    for (final label in ['全部', '待办', '日程', '高优先级']) {
+      expect(find.text(label), findsOneWidget, reason: '缺少筛选 $label');
+    }
   });
 
   testWidgets('今天的日期数字存在且整月网格可渲染', (tester) async {

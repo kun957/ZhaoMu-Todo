@@ -20,3 +20,20 @@ class SyncApiException implements Exception {
   @override
   String toString() => message;
 }
+
+/// 云端是加密数据，但这台设备上没有钥匙（还没解锁）。
+///
+/// 属于「重试也没用」：要让用户在设置里用密码解锁一次，或者从另一台
+/// 已登录的设备同步过来。单独一个类型是为了让界面给出可操作的文案，
+/// 而不是笼统的「同步失败」。
+class SyncLockedException extends SyncApiException {
+  const SyncLockedException([super.message = '云端数据已加密，这台设备还没有解锁']);
+}
+
+/// 有钥匙，但解不开：密钥不匹配或数据损坏。
+///
+/// 多半是「在别的设备上改了密码、这台设备还拿着旧钥匙」。不能静默跳过，
+/// 否则用户看到的是「同步成功，数据却少了」。
+class SyncDecryptException extends SyncApiException {
+  const SyncDecryptException([super.message = '解不开云端数据']);
+}

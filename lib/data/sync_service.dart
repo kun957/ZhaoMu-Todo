@@ -95,6 +95,19 @@ class SyncService implements SyncBackend {
   /// 推送最多几轮。每轮 100 条，两万条封顶。
   static const int _maxPushRounds = 200;
 
+  /// 把本地所有行标成「待推送」，让下一次同步全量重推一遍。
+  ///
+  /// 只在「刚开启数据加密」时用：服务端上还躺着明文旧行，必须让每一行都
+  /// 带新版本戳重推，明文才会被彻底覆盖。
+  Future<int> requeueAllRows() async {
+    final config = await _store.load();
+    if (!config.serverConfigured) {
+      throw const SyncApiException('还没有填写服务地址和同步码');
+    }
+    _applier.cipher = _store.cipher;
+    return _applier.markAllDirty();
+  }
+
   /// 待上传的行数（设置页的「N 条待同步」）。
   @override
   Future<int> pendingCount() async {
@@ -132,6 +145,7 @@ class SyncService implements SyncBackend {
     if (!config.serverConfigured) {
       throw const SyncApiException('还没有填写服务地址和同步码');
     }
+    _applier.cipher = _store.cipher;
 
     // 让版本戳接着上次继续，重启后也不会比库里已有的旧。
     Hlc.instance.configure(
@@ -198,6 +212,7 @@ class SyncService implements SyncBackend {
     if (!config.serverConfigured) {
       throw const SyncApiException('还没有填写服务地址和同步码');
     }
+    _applier.cipher = _store.cipher;
     Hlc.instance.configure(
       node: config.node,
       lastSeen: _store.readLastRev(),

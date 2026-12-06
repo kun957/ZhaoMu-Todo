@@ -83,7 +83,15 @@ CREATE TABLE IF NOT EXISTS accounts (
   created_at     INTEGER NOT NULL,
   -- 绑定后可用于「忘记密码」；注册新客户端时是必填。
   email          TEXT,
-  email_verified INTEGER NOT NULL DEFAULT 0
+  email_verified INTEGER NOT NULL DEFAULT 0,
+  -- 端到端加密（见 docs/e2ee-design.md）。
+  -- `password_hash` 在这里同时充当登录验证子：客户端用本地算出的 verifier
+  -- 直接比对，口令本身不上行。这三列存的是「被口令包裹的 DEK」及其 KDF 参数，
+  -- 服务端没有口令，解不开。
+  e2ee           INTEGER NOT NULL DEFAULT 0,
+  dek_wrapped    TEXT NOT NULL DEFAULT '',
+  kdf_salt       TEXT NOT NULL DEFAULT '',
+  kdf_iterations INTEGER NOT NULL DEFAULT 0
 );
 
 CREATE INDEX IF NOT EXISTS idx_accounts_space ON accounts (space_id);

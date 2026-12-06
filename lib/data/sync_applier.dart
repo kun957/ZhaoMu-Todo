@@ -4,6 +4,7 @@ import '../core/hlc.dart';
 import 'database.dart';
 import 'sync_client.dart';
 import 'sync_codec.dart';
+import 'sync_crypto.dart';
 
 /// 同步的「对账层」：把行读成载荷、把云端的行合并进本地、维护版本戳和脏行队列。
 ///
@@ -22,6 +23,12 @@ class SyncApplier {
   SyncApplier({required AppDatabase db}) : _db = db;
 
   final AppDatabase _db;
+
+  /// 当前空间的加解密器。为空表示这个空间还没开加密（明文照旧）。
+  ///
+  /// 两个同步后端共用同一份 [SyncApplier]，所以在这里挂一次，官方同步和
+  /// 网盘同步就都自动跟着加密/解密，不用各写一遍。
+  SyncCrypto? cipher;
 
   /// 读一行业务数据，转成要同步的载荷。
   ///
@@ -44,7 +51,9 @@ class SyncApplier {
           id: id,
           rev: rev,
           deleted: true,
-          payload: <String, dynamic>{'id': id, 'deleted': true, 'rev': rev},
+          payload: await _sealPayload(
+            <String, dynamic>{'id': id, 'deleted': true, 'rev': rev},
+          ),
         );
       }
       return LocalChange(
@@ -52,7 +61,7 @@ class SyncApplier {
         id: row.id,
         rev: rev,
         deleted: row.deleted,
-        payload: SyncCodec.taskToJson(row, rev: rev),
+        payload: await _sealPayload(SyncCodec.taskToJson(row, rev: rev)),
       );
     }
     if (kind == 'focus') {
@@ -65,7 +74,9 @@ class SyncApplier {
           id: id,
           rev: rev,
           deleted: true,
-          payload: <String, dynamic>{'id': id, 'deleted': true, 'rev': rev},
+          payload: await _sealPayload(
+            <String, dynamic>{'id': id, 'deleted': true, 'rev': rev},
+          ),
         );
       }
       return LocalChange(
@@ -73,7 +84,7 @@ class SyncApplier {
         id: row.id,
         rev: rev,
         deleted: row.deleted,
-        payload: SyncCodec.sessionToJson(row, rev: rev),
+        payload: await _sealPayload(SyncCodec.sessionToJson(row, rev: rev)),
       );
     }
     return null;
@@ -146,7 +157,9 @@ class SyncApplier {
             continue;
           }
 
-          final row = SyncCodec.taskFromJson(change.payload);
+          final row = SyncCodec.taskFromJson(
+            await _openPayload(change.payload),
+          );
           // 同上：先清队列再 UPSERT，避免触发器在 ON CONFLICT DO UPDATE
           // 分支里撞上主键。
           await dequeue('task', change.id);
@@ -191,7 +204,9 @@ class SyncApplier {
             continue;
           }
 
-          final row = SyncCodec.sessionFromJson(change.payload);
+          final row = SyncCodec.sessionFromJson(
+            await _openPayload(change.payload),
+          );
           await dequeue('focus', change.id);
           await _db
               .into(_db.focusSessions)
@@ -235,6 +250,64 @@ class SyncApplier {
         await dequeue(row.kind, row.id);
       }
     });
+  }
+
+  /// 把本地所有业务行标成脏，触发一次「全量重推」。
+  ///
+  /// 用在「刚开启加密」这个动作上：服务端上的旧行还是明文，必须让本地每
+  /// 一行都带着新版本戳重推一遍，才能把明文彻底换掉。不这么做的话，只有
+  /// 之后被改到的行才会变密文，服务端里永远留着一份明文底。
+  Future<int> markAllDirty() async {
+    final now = DateTime.now();
+    final tasks = await _db.select(_db.tasks).get();
+    final sessions = await _db.select(_db.focusSessions).get();
+    var count = 0;
+    await _db.transaction(() async {
+      for (final task in tasks) {
+        await _db.into(_db.syncQueue).insertOnConflictUpdate(
+              SyncQueueCompanion.insert(
+                kind: 'task',
+                rowId: task.id,
+                queuedAt: now,
+              ),
+            );
+        count++;
+      }
+      for (final session in sessions) {
+        await _db.into(_db.syncQueue).insertOnConflictUpdate(
+              SyncQueueCompanion.insert(
+                kind: 'focus',
+                rowId: session.id,
+                queuedAt: now,
+              ),
+            );
+        count++;
+      }
+    });
+    return count;
+  }
+
+  /// 推送前加密载荷。没开加密时原样返回，老用户的同步行为一个字节都不变。
+  Future<Map<String, dynamic>> _sealPayload(
+    Map<String, dynamic> payload,
+  ) async {
+    final c = cipher;
+    if (c == null) return payload;
+    return c.sealPayload(payload);
+  }
+
+  /// 应用云端载荷前解密。老明文行（没有 `v` 字段）原样放行 —— 迁移期
+  /// 两端可能同时存在「服务端还没被重推的明文行」和「新加密行」。
+  Future<Map<String, dynamic>> _openPayload(
+    Map<String, dynamic> payload,
+  ) async {
+    if (!SyncCrypto.isSealedPayload(payload)) return payload;
+    final c = cipher;
+    if (c == null) {
+      // 有密文但本机没钥匙：不能静默跳过（那等于丢数据），也不能瞎猜。
+      throw const SyncLockedException();
+    }
+    return c.openPayload(payload);
   }
 
   Future<void> dequeue(String kind, String id) async {

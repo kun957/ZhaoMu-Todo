@@ -240,6 +240,23 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       await targetStore.saveEndpoint(baseUrl: baseUrl, token: session.token);
       await targetStore.saveDeviceName(deviceName);
       await targetStore.saveAccountName(session.username);
+      // 加密空间：把这次解出来的 DEK 存进这个账号的空间，之后的同步都靠它。
+      // 没有钥匙的两种情况都要说清楚：没开加密（正常），或者服务端说加密了
+      // 但本机拿不到密钥（邮箱重置后的新设备，需要另一台设备帮忙重包）。
+      if (session.dekBase64.isNotEmpty) {
+        await targetStore.saveCipher(
+          dekBase64: session.dekBase64,
+          kdfSalt: session.kdfSalt,
+          kdfIterations: session.kdfIterations,
+        );
+        await targetStore.saveRemoteE2ee(true);
+      } else if (session.e2ee) {
+        // 云端是密文，但这台设备没拿到钥匙：登录照常进行，界面会提示
+        // 「已加密，未解锁」，同步时会明确报错而不是假装成功。
+        await targetStore.saveRemoteE2ee(true);
+      } else {
+        await targetStore.clearCipher();
+      }
       // 新账号空间是空的：先问一句「本机的数据要不要带进来」。
       // 不带的话登录后首页就是空的，很容易被当成数据丢了。
       if (firstLogin) {

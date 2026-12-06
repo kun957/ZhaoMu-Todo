@@ -138,13 +138,21 @@ class AttachmentBlobClient {
   }
 
   /// 上传一张图。覆盖写，幂等。
-  Future<void> upload(String attachmentId, Uint8List bytes) async {
+  ///
+  /// [encrypted] 为 true 时带 `X-Encrypted: 1`：服务端在已开启加密的空间
+  /// 会用这个头区分「客户端加密的新图」和「老版本直接传的明文图」。
+  Future<void> upload(
+    String attachmentId,
+    Uint8List bytes, {
+    bool encrypted = false,
+  }) async {
     final response = await _send(
       () => _client.put(
         _uri('/blob/$attachmentId'),
         headers: <String, String>{
           ..._authHeaders,
           'Content-Type': 'image/jpeg',
+          if (encrypted) 'X-Encrypted': '1',
         },
         body: bytes,
       ),

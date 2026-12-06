@@ -6,6 +6,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 import 'package:uuid/uuid.dart';
 
 import 'space.dart';
+import 'sync_crypto.dart';
 import 'webdav_client.dart';
 
 const Uuid _uuid = Uuid();
@@ -528,6 +529,67 @@ class SyncStore {
     // 订阅跟着账号走：留着会让换账号后一上来就显示别人的剩余天数。
     await _prefs.remove(_key('subscription_state'));
     await _prefs.remove(_key('subscription_expires_at'));
+    // 数据密钥也一起清：断开/退出之后这台设备不该还留着能解密云端数据的钥匙。
+    // 重新登录时用口令再解一次，成本只是输一次密码。
+    await clearCipher();
+  }
+
+  // ---------------------------------------------------------- 数据加密（E2EE）
+
+  /// 本空间的数据密钥（base64）。空串表示没开加密。
+  ///
+  /// 存在应用私有目录里，和 token 同一层保护级别：能读到 prefs，本来也就
+  /// 能读到本地数据库。这里防的是**服务端**，不是防本机别的应用。
+  String readDekBase64() => _prefs.getString(_key('e2ee_dek')) ?? '';
+
+  /// 本空间开没开加密。
+  bool get e2eeEnabled => readDekBase64().isNotEmpty;
+
+  /// 服务端说这个账号开了加密（本机可能还没有钥匙）。
+  ///
+  /// 和 [e2eeEnabled] 的区别：后者表示「这台设备能解密」，前者只表示
+  /// 「云端是密文」。新设备登录后还没输密码解锁时，就是 remote=true、
+  /// enabled=false —— 界面据此显示「已加密，未解锁」，而不是「未开启」。
+  bool get remoteE2ee => _prefs.getBool(_key('e2ee_remote')) ?? false;
+
+  Future<void> saveRemoteE2ee(bool value) =>
+      _prefs.setBool(_key('e2ee_remote'), value);
+
+  /// 加密所用的 KEK 派生参数（重新包裹 DEK 时不用再问服务端）。
+  String readKdfSalt() => _prefs.getString(_key('e2ee_kdf_salt')) ?? '';
+
+  int readKdfIterations() => _prefs.getInt(_key('e2ee_kdf_iters')) ?? 0;
+
+  /// 当前空间的加解密器；没开加密返回 null。
+  ///
+  /// 包一层 try：prefs 里的值被手改成脏数据时，宁可当「没开加密」，
+  /// 也不要让每次同步都崩在 base64 解码上。
+  SyncCrypto? get cipher {
+    final raw = readDekBase64();
+    if (raw.isEmpty) return null;
+    try {
+      return SyncCrypto.fromBase64(raw);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<void> saveCipher({
+    required String dekBase64,
+    required String kdfSalt,
+    required int kdfIterations,
+  }) async {
+    await _prefs.setString(_key('e2ee_dek'), dekBase64);
+    await _prefs.setString(_key('e2ee_kdf_salt'), kdfSalt);
+    await _prefs.setInt(_key('e2ee_kdf_iters'), kdfIterations);
+  }
+
+  /// 退出登录 / 换账号时清掉，和 token 一起走。
+  Future<void> clearCipher() async {
+    await _prefs.remove(_key('e2ee_dek'));
+    await _prefs.remove(_key('e2ee_kdf_salt'));
+    await _prefs.remove(_key('e2ee_kdf_iters'));
+    await _prefs.remove(_key('e2ee_remote'));
   }
 
   /// 用户填的地址容错：去掉首尾空格和结尾的 `/`，没写协议时补 `https://`。

@@ -22,8 +22,13 @@ final deviceCalendarRefreshTick = StateProvider<int>((ref) => 0);
 ///
 /// 注意 watch 了 [deviceCalendarRefreshTick]：否则 FutureProvider 只算一次，
 /// 用户在外面加的日程永远不会出现在日历页。
-final monthDeviceEventsProvider =
-    FutureProvider.family<DeviceEventsResult, DateTime>((ref, month) async {
+///
+/// **autoDispose**：日历页会预热前后两个月（翻页时不白一下），加上当前这页
+/// 一共三个实例。离开的月份没人监听就释放，否则一路翻下去会攒下几十个月的
+/// 缓存；更要紧的是每次「重新读取系统日历」都会让所有活着的实例重算一遍，
+/// 缓存越多、一次下拉就越慢。
+final monthDeviceEventsProvider = FutureProvider.autoDispose
+    .family<DeviceEventsResult, DateTime>((ref, month) async {
   ref.watch(deviceCalendarRefreshTick);
   final service = ref.watch(deviceCalendarProvider);
   if (!service.isSupported) {
