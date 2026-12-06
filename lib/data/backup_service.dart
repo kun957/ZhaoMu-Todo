@@ -540,6 +540,7 @@ class BackupService {
         'noteMarkdown': t.noteMarkdown,
         'dueAt': t.dueAt?.toIso8601String(),
         'priority': t.priority,
+        'color': t.color,
         'done': t.done,
         'deleted': t.deleted,
         'deletedAt': t.deletedAt?.toIso8601String(),
@@ -620,6 +621,8 @@ class BackupService {
       noteMarkdown: noteMarkdown.isEmpty ? null : noteMarkdown,
       dueAt: _dateIn(row['dueAt']),
       priority: _intIn(row['priority'], 1).clamp(0, 2),
+      // 老备份里没有这个字段：null 就是「没选颜色」，按优先级兜底。
+      color: row['color'] == null ? null : _intIn(row['color'], 0),
       done: _boolIn(row['done'], false),
       deleted: _boolIn(row['deleted'], false),
       // 老备份里没有这个字段：回收站显示删除时间时会退回 updatedAt。

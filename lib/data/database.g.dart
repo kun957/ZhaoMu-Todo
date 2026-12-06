@@ -47,6 +47,11 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
       type: DriftSqlType.int,
       requiredDuringInsert: false,
       defaultValue: const Constant(1));
+  static const VerificationMeta _colorMeta = const VerificationMeta('color');
+  @override
+  late final GeneratedColumn<int> color = GeneratedColumn<int>(
+      'color', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
   static const VerificationMeta _doneMeta = const VerificationMeta('done');
   @override
   late final GeneratedColumn<bool> done = GeneratedColumn<bool>(
@@ -120,6 +125,7 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
         noteMarkdown,
         dueAt,
         priority,
+        color,
         done,
         deleted,
         deletedAt,
@@ -168,6 +174,10 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
     if (data.containsKey('priority')) {
       context.handle(_priorityMeta,
           priority.isAcceptableOrUnknown(data['priority']!, _priorityMeta));
+    }
+    if (data.containsKey('color')) {
+      context.handle(
+          _colorMeta, color.isAcceptableOrUnknown(data['color']!, _colorMeta));
     }
     if (data.containsKey('done')) {
       context.handle(
@@ -236,6 +246,8 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
           .read(DriftSqlType.dateTime, data['${effectivePrefix}due_at']),
       priority: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}priority'])!,
+      color: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}color']),
       done: attachedDatabase.typeMapping
           .read(DriftSqlType.bool, data['${effectivePrefix}done'])!,
       deleted: attachedDatabase.typeMapping
@@ -284,6 +296,14 @@ class Task extends DataClass implements Insertable<Task> {
 
   /// 0 低 / 1 中 / 2 高。
   final int priority;
+
+  /// 标记色：1 起对应 `kTaskAccentColors` 的下标（1 = 第一档），null = 不指定。
+  ///
+  /// 用可空而不是默认 0：语义就是「这条没选颜色」，和「选了第一档」要能分开；
+  /// 而且在 drift 生成的数据类里可空列不必逐处补参数，几十个 `Task(...)`
+  /// 构造点和测试都不用改。月视图、清单、周条都按它上色，见
+  /// `core/theme.dart` 的 `taskAccentColor`。
+  final int? color;
   final bool done;
   final bool deleted;
 
@@ -319,6 +339,7 @@ class Task extends DataClass implements Insertable<Task> {
       this.noteMarkdown,
       this.dueAt,
       required this.priority,
+      this.color,
       required this.done,
       required this.deleted,
       this.deletedAt,
@@ -341,6 +362,9 @@ class Task extends DataClass implements Insertable<Task> {
       map['due_at'] = Variable<DateTime>(dueAt);
     }
     map['priority'] = Variable<int>(priority);
+    if (!nullToAbsent || color != null) {
+      map['color'] = Variable<int>(color);
+    }
     map['done'] = Variable<bool>(done);
     map['deleted'] = Variable<bool>(deleted);
     if (!nullToAbsent || deletedAt != null) {
@@ -370,6 +394,8 @@ class Task extends DataClass implements Insertable<Task> {
       dueAt:
           dueAt == null && nullToAbsent ? const Value.absent() : Value(dueAt),
       priority: Value(priority),
+      color:
+          color == null && nullToAbsent ? const Value.absent() : Value(color),
       done: Value(done),
       deleted: Value(deleted),
       deletedAt: deletedAt == null && nullToAbsent
@@ -398,6 +424,7 @@ class Task extends DataClass implements Insertable<Task> {
       noteMarkdown: serializer.fromJson<String?>(json['noteMarkdown']),
       dueAt: serializer.fromJson<DateTime?>(json['dueAt']),
       priority: serializer.fromJson<int>(json['priority']),
+      color: serializer.fromJson<int?>(json['color']),
       done: serializer.fromJson<bool>(json['done']),
       deleted: serializer.fromJson<bool>(json['deleted']),
       deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
@@ -419,6 +446,7 @@ class Task extends DataClass implements Insertable<Task> {
       'noteMarkdown': serializer.toJson<String?>(noteMarkdown),
       'dueAt': serializer.toJson<DateTime?>(dueAt),
       'priority': serializer.toJson<int>(priority),
+      'color': serializer.toJson<int?>(color),
       'done': serializer.toJson<bool>(done),
       'deleted': serializer.toJson<bool>(deleted),
       'deletedAt': serializer.toJson<DateTime?>(deletedAt),
@@ -438,6 +466,7 @@ class Task extends DataClass implements Insertable<Task> {
           Value<String?> noteMarkdown = const Value.absent(),
           Value<DateTime?> dueAt = const Value.absent(),
           int? priority,
+          Value<int?> color = const Value.absent(),
           bool? done,
           bool? deleted,
           Value<DateTime?> deletedAt = const Value.absent(),
@@ -455,6 +484,7 @@ class Task extends DataClass implements Insertable<Task> {
             noteMarkdown.present ? noteMarkdown.value : this.noteMarkdown,
         dueAt: dueAt.present ? dueAt.value : this.dueAt,
         priority: priority ?? this.priority,
+        color: color.present ? color.value : this.color,
         done: done ?? this.done,
         deleted: deleted ?? this.deleted,
         deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
@@ -476,6 +506,7 @@ class Task extends DataClass implements Insertable<Task> {
           : this.noteMarkdown,
       dueAt: data.dueAt.present ? data.dueAt.value : this.dueAt,
       priority: data.priority.present ? data.priority.value : this.priority,
+      color: data.color.present ? data.color.value : this.color,
       done: data.done.present ? data.done.value : this.done,
       deleted: data.deleted.present ? data.deleted.value : this.deleted,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
@@ -501,6 +532,7 @@ class Task extends DataClass implements Insertable<Task> {
           ..write('noteMarkdown: $noteMarkdown, ')
           ..write('dueAt: $dueAt, ')
           ..write('priority: $priority, ')
+          ..write('color: $color, ')
           ..write('done: $done, ')
           ..write('deleted: $deleted, ')
           ..write('deletedAt: $deletedAt, ')
@@ -522,6 +554,7 @@ class Task extends DataClass implements Insertable<Task> {
       noteMarkdown,
       dueAt,
       priority,
+      color,
       done,
       deleted,
       deletedAt,
@@ -541,6 +574,7 @@ class Task extends DataClass implements Insertable<Task> {
           other.noteMarkdown == this.noteMarkdown &&
           other.dueAt == this.dueAt &&
           other.priority == this.priority &&
+          other.color == this.color &&
           other.done == this.done &&
           other.deleted == this.deleted &&
           other.deletedAt == this.deletedAt &&
@@ -559,6 +593,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
   final Value<String?> noteMarkdown;
   final Value<DateTime?> dueAt;
   final Value<int> priority;
+  final Value<int?> color;
   final Value<bool> done;
   final Value<bool> deleted;
   final Value<DateTime?> deletedAt;
@@ -576,6 +611,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.noteMarkdown = const Value.absent(),
     this.dueAt = const Value.absent(),
     this.priority = const Value.absent(),
+    this.color = const Value.absent(),
     this.done = const Value.absent(),
     this.deleted = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -594,6 +630,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.noteMarkdown = const Value.absent(),
     this.dueAt = const Value.absent(),
     this.priority = const Value.absent(),
+    this.color = const Value.absent(),
     this.done = const Value.absent(),
     this.deleted = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -615,6 +652,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
     Expression<String>? noteMarkdown,
     Expression<DateTime>? dueAt,
     Expression<int>? priority,
+    Expression<int>? color,
     Expression<bool>? done,
     Expression<bool>? deleted,
     Expression<DateTime>? deletedAt,
@@ -633,6 +671,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       if (noteMarkdown != null) 'note_markdown': noteMarkdown,
       if (dueAt != null) 'due_at': dueAt,
       if (priority != null) 'priority': priority,
+      if (color != null) 'color': color,
       if (done != null) 'done': done,
       if (deleted != null) 'deleted': deleted,
       if (deletedAt != null) 'deleted_at': deletedAt,
@@ -653,6 +692,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       Value<String?>? noteMarkdown,
       Value<DateTime?>? dueAt,
       Value<int>? priority,
+      Value<int?>? color,
       Value<bool>? done,
       Value<bool>? deleted,
       Value<DateTime?>? deletedAt,
@@ -670,6 +710,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
       noteMarkdown: noteMarkdown ?? this.noteMarkdown,
       dueAt: dueAt ?? this.dueAt,
       priority: priority ?? this.priority,
+      color: color ?? this.color,
       done: done ?? this.done,
       deleted: deleted ?? this.deleted,
       deletedAt: deletedAt ?? this.deletedAt,
@@ -703,6 +744,9 @@ class TasksCompanion extends UpdateCompanion<Task> {
     }
     if (priority.present) {
       map['priority'] = Variable<int>(priority.value);
+    }
+    if (color.present) {
+      map['color'] = Variable<int>(color.value);
     }
     if (done.present) {
       map['done'] = Variable<bool>(done.value);
@@ -746,6 +790,7 @@ class TasksCompanion extends UpdateCompanion<Task> {
           ..write('noteMarkdown: $noteMarkdown, ')
           ..write('dueAt: $dueAt, ')
           ..write('priority: $priority, ')
+          ..write('color: $color, ')
           ..write('done: $done, ')
           ..write('deleted: $deleted, ')
           ..write('deletedAt: $deletedAt, ')
@@ -2518,6 +2563,7 @@ typedef $$TasksTableCreateCompanionBuilder = TasksCompanion Function({
   Value<String?> noteMarkdown,
   Value<DateTime?> dueAt,
   Value<int> priority,
+  Value<int?> color,
   Value<bool> done,
   Value<bool> deleted,
   Value<DateTime?> deletedAt,
@@ -2536,6 +2582,7 @@ typedef $$TasksTableUpdateCompanionBuilder = TasksCompanion Function({
   Value<String?> noteMarkdown,
   Value<DateTime?> dueAt,
   Value<int> priority,
+  Value<int?> color,
   Value<bool> done,
   Value<bool> deleted,
   Value<DateTime?> deletedAt,
@@ -2573,6 +2620,9 @@ class $$TasksTableFilterComposer extends Composer<_$AppDatabase, $TasksTable> {
 
   ColumnFilters<int> get priority => $composableBuilder(
       column: $table.priority, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get color => $composableBuilder(
+      column: $table.color, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<bool> get done => $composableBuilder(
       column: $table.done, builder: (column) => ColumnFilters(column));
@@ -2630,6 +2680,9 @@ class $$TasksTableOrderingComposer
   ColumnOrderings<int> get priority => $composableBuilder(
       column: $table.priority, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<int> get color => $composableBuilder(
+      column: $table.color, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<bool> get done => $composableBuilder(
       column: $table.done, builder: (column) => ColumnOrderings(column));
 
@@ -2685,6 +2738,9 @@ class $$TasksTableAnnotationComposer
 
   GeneratedColumn<int> get priority =>
       $composableBuilder(column: $table.priority, builder: (column) => column);
+
+  GeneratedColumn<int> get color =>
+      $composableBuilder(column: $table.color, builder: (column) => column);
 
   GeneratedColumn<bool> get done =>
       $composableBuilder(column: $table.done, builder: (column) => column);
@@ -2743,6 +2799,7 @@ class $$TasksTableTableManager extends RootTableManager<
             Value<String?> noteMarkdown = const Value.absent(),
             Value<DateTime?> dueAt = const Value.absent(),
             Value<int> priority = const Value.absent(),
+            Value<int?> color = const Value.absent(),
             Value<bool> done = const Value.absent(),
             Value<bool> deleted = const Value.absent(),
             Value<DateTime?> deletedAt = const Value.absent(),
@@ -2761,6 +2818,7 @@ class $$TasksTableTableManager extends RootTableManager<
             noteMarkdown: noteMarkdown,
             dueAt: dueAt,
             priority: priority,
+            color: color,
             done: done,
             deleted: deleted,
             deletedAt: deletedAt,
@@ -2779,6 +2837,7 @@ class $$TasksTableTableManager extends RootTableManager<
             Value<String?> noteMarkdown = const Value.absent(),
             Value<DateTime?> dueAt = const Value.absent(),
             Value<int> priority = const Value.absent(),
+            Value<int?> color = const Value.absent(),
             Value<bool> done = const Value.absent(),
             Value<bool> deleted = const Value.absent(),
             Value<DateTime?> deletedAt = const Value.absent(),
@@ -2797,6 +2856,7 @@ class $$TasksTableTableManager extends RootTableManager<
             noteMarkdown: noteMarkdown,
             dueAt: dueAt,
             priority: priority,
+            color: color,
             done: done,
             deleted: deleted,
             deletedAt: deletedAt,

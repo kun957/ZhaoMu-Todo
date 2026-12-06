@@ -108,7 +108,7 @@ void main() {
     expect(find.textContaining('来自系统日历'), findsOneWidget);
   });
 
-  testWidgets('点「+N」把议程切到那天并列出全部', (tester) async {
+  testWidgets('月视图里点「+N」回到那天并列出全部', (tester) async {
     usePhoneSize(tester);
     await tester.pumpWidget(wrap(
       events: [overnight],
@@ -123,15 +123,19 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // 一格放得下 1 条，其余 5 条（4 条待办 + 1 条日程）折成「+5」
-    final more = find.text('+5');
+    // 周条一格放不下这些内容，「+N」改在全屏月视图里：格子高得多，
+    // 一天能摊开 3 条，「+N」再占一行。
+    await tester.tap(find.byTooltip('打开月视图'));
+    await tester.pumpAndSettle();
+
+    final more = find.text('+3');
     expect(more, findsOneWidget);
-    await tester.ensureVisible(more);
     await tester.tap(more);
     await tester.pumpAndSettle();
 
-    // 不再弹 sheet：议程面板本来就在下面，点「+N」只是把那天选中。
-    // 待办排在日程前面，5 条待办会把日程那一段挤到屏幕外，得先往下滚。
+    // 点「+N」所在的格子 = 选中那天并回日历页：议程面板本来就在下面，
+    // 不另弹 sheet。待办排在日程前面，5 条待办会把日程那一段挤到屏幕外，
+    // 得先往下滚。
     expect(find.textContaining('共 6 条'), findsOneWidget);
     expect(find.textContaining('待办 · 5 条'), findsOneWidget);
 

@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.24';
+const String kAppVersion = '0.19.25';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 100;
+const int kAppBuild = 101;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,40 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.25',
+    date: '2026-12-06',
+    title: '月视图单独成页，待办可以上色了',
+    summary: '整月概览从日历页里拆出来，点「月」按钮全屏打开；'
+        '待办能选一个颜色，月历、周条、清单按同一套色铺开。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '日历页右上角新增「月」按钮：点开是整屏月视图，一天能摊开四条带颜色的安排，'
+        '点某一天就回到那天的议程；左右滑按月翻，也能按「待办 / 日程 / 高优先级」筛。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '待办可以选颜色了：编辑面板里「颜色」有一排色块，'
+        '拿颜色分开工作、生活、学习；不想选就留「不指定」，仍按优先级显示。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '同一套颜色贯穿到底：月视图的色条、周条的条子、清单左边那条竖线，'
+        '都是这条待办的颜色；重复任务生成的下一次也沿用同一个颜色。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '去掉了月历上下拖拽折叠：以前往上推月历和往下滚议程抢同一个手势，'
+        '怎么推都别扭；现在日历页只有「左右滑换周」和「上下滚议程」，各自不打架。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '日历页固定为「一行周条 + 当天议程」：省下的高度全给了议程，'
+        '滑到哪一周，选中的那天就跟到那一周的同一天（周三翻过去还是周三）。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.24',
     date: '2026-12-06',

@@ -256,6 +256,7 @@ class TaskRepository {
     DateTime? dueAt,
     int priority = 1,
     String recurrence = '',
+    int? color,
   }) async {
     final text = title.trim();
     if (text.isEmpty) return null;
@@ -272,6 +273,7 @@ class TaskRepository {
       notes: notes.trim(),
       dueAt: day,
       priority: priority,
+      color: color,
       done: false,
       deleted: false,
       sortOrder: order,
@@ -328,6 +330,9 @@ class TaskRepository {
       notes: task.notes,
       dueAt: next,
       priority: task.priority,
+      // 重复任务的下一次沿用标记色：不然「每周复盘」第一周是蓝的、
+      // 之后全变回默认色，日历上的色块就断了。
+      color: task.color,
       recurrence: task.recurrence,
     );
   }
@@ -355,6 +360,9 @@ class TaskRepository {
       notes: task.notes,
       dueAt: next,
       priority: task.priority,
+      // 重复任务的下一次沿用标记色：不然「每周复盘」第一周是蓝的、
+      // 之后全变回默认色，日历上的色块就断了。
+      color: task.color,
       recurrence: task.recurrence,
     );
   }
@@ -391,6 +399,7 @@ class TaskRepository {
     required DateTime? dueAt,
     required int priority,
     required String recurrence,
+    int? color,
   }) async {
     final text = title.trim();
     if (text.isEmpty) return null;
@@ -405,6 +414,7 @@ class TaskRepository {
         notes: Value(notes.trim()),
         dueAt: Value(day),
         priority: Value(priority),
+        color: Value(color),
         priorityRank: Value(rank),
         recurrence: Value(recurrence),
         updatedAt: Value(now),
@@ -415,6 +425,7 @@ class TaskRepository {
       notes: notes.trim(),
       dueAt: Value(day),
       priority: priority,
+      color: Value(color),
       priorityRank: Value(rank),
       recurrence: recurrence,
       updatedAt: now,

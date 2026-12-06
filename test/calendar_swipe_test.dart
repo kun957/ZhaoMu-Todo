@@ -1,6 +1,6 @@
-// 日历页从「点右上角箭头翻月」改成「左右滑动翻月」后的回归测试：
-// 1) 箭头确实没了；2) 左右滑动能翻月并更新标题；3) 点「今天」能滑回本月；
-// 4) 竖向滚动不会被误判成翻月。
+// 日历页从「点右上角箭头翻月」改成「左右滑动翻周」后的回归测试：
+// 1) 箭头确实没了；2) 左右滑动换周、选中日跟着走；3) 点「今天」能滑回本周；
+// 4) 竖向拖拽不会被误判成翻周。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
@@ -70,44 +70,48 @@ void main() {
     expect(find.text('2026年11月'), findsOneWidget);
     expect(find.byTooltip('上个月'), findsNothing);
     expect(find.byTooltip('下个月'), findsNothing);
-    // 翻月只能靠左右滑；chevron_right 现在是议程里「进入这一天」的指示，
-    // 不再代表「下个月」
+    // 翻周只能靠左右滑；chevron_right 现在是议程里「进入这一天」的指示
     expect(find.byIcon(Icons.chevron_left), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('向左滑翻到下一个月', (tester) async {
+  testWidgets('向左滑换到下一周', (tester) async {
     final container = await pumpPage(tester);
 
     await tester.fling(find.byType(PageView), const Offset(-320, 0), 1200);
     await tester.pumpAndSettle();
 
+    // 翻一页 = 一周，选中日跟着换到下一周的同一天（周二 → 下周二）
     expect(
-      find.text('2026年12月'),
-      findsOneWidget,
-      reason: '标题要跟着滑到 12 月',
+      container.read(selectedDateProvider),
+      DateTime(2026, 11, 24),
+      reason: '选中日要跟着滑到下一周的同一天',
     );
-    expect(container.read(visibleMonthProvider), DateTime(2026, 12, 1));
+    expect(
+      container.read(visibleMonthProvider),
+      DateTime(2026, 11, 1),
+      reason: '还在 11 月，月份标题不该跟着换成 12 月',
+    );
+    expect(find.text('2026年11月'), findsOneWidget);
   });
 
-  testWidgets('向右滑回到上一个月', (tester) async {
+  testWidgets('向右滑回到上一周', (tester) async {
     final container = await pumpPage(tester);
 
     await tester.fling(find.byType(PageView), const Offset(320, 0), 1200);
     await tester.pumpAndSettle();
 
-    expect(find.text('2026年10月'), findsOneWidget);
-    expect(container.read(visibleMonthProvider), DateTime(2026, 10, 1));
+    expect(container.read(selectedDateProvider), DateTime(2026, 11, 10));
   });
 
-  testWidgets('滑走之后点「今天」能滑回本月', (tester) async {
+  testWidgets('滑走之后点「今天」能滑回本周', (tester) async {
     final container = await pumpPage(tester);
 
-    await tester.fling(find.byType(PageView), const Offset(-320, 0), 1200);
-    await tester.pumpAndSettle();
-    await tester.fling(find.byType(PageView), const Offset(-320, 0), 1200);
-    await tester.pumpAndSettle();
-    expect(container.read(visibleMonthProvider), DateTime(2027, 1, 1));
+    for (var i = 0; i < 2; i++) {
+      await tester.fling(find.byType(PageView), const Offset(-320, 0), 1200);
+      await tester.pumpAndSettle();
+    }
+    expect(container.read(selectedDateProvider), DateTime(2026, 12, 1));
 
     await tester.tap(find.text('今天'));
     await tester.pumpAndSettle();
@@ -124,7 +128,7 @@ void main() {
     final container = await pumpPage(tester);
     // 用户此刻站在「日历」标签页（首页下标 0、日历下标 1）
     container.read(homeTabProvider.notifier).state = 1;
-    // 先把选中日期和可见月份都弄乱，确认「今天」真的能复位
+    // 先把选中日期弄乱，确认「今天」真的能复位
     container.read(selectedDateProvider.notifier).state =
         DateTime(2026, 11, 20);
     await tester.fling(find.byType(PageView), const Offset(-320, 0), 1200);
@@ -143,20 +147,20 @@ void main() {
     expect(find.text('2026年11月'), findsOneWidget);
   });
 
-  testWidgets('竖向拖动只滚动，不会误翻月', (tester) async {
+  testWidgets('竖向拖动只滚动议程，不会误翻周', (tester) async {
     final container = await pumpPage(tester);
 
     await tester.drag(find.text('17'), const Offset(0, -160));
     await tester.pumpAndSettle();
 
     expect(
-      container.read(visibleMonthProvider),
-      DateTime(2026, 11, 1),
-      reason: '竖向滚动不应该改变月份',
+      container.read(selectedDateProvider),
+      today,
+      reason: '竖向拖拽不应该改变选中的那一周',
     );
   });
 
-  testWidgets('点格子里的日期仍然能选中那一天', (tester) async {
+  testWidgets('点周条里的日期仍然能选中那一天', (tester) async {
     final container = await pumpPage(tester);
 
     await tester.tap(find.text('17'));

@@ -21,6 +21,7 @@ abstract final class SyncCodec {
         'noteMarkdown': task.noteMarkdown,
         'dueAt': task.dueAt?.toIso8601String(),
         'priority': task.priority,
+        'color': task.color,
         'done': task.done,
         'deleted': task.deleted,
         'deletedAt': task.deletedAt?.toIso8601String(),
@@ -68,6 +69,7 @@ abstract final class SyncCodec {
       noteMarkdown: note.isEmpty ? null : note,
       dueAt: _date(row['dueAt']),
       priority: _int(row['priority'], 1).clamp(0, 2),
+      color: _intOrNull(row['color']),
       done: _bool(row['done'], false),
       deleted: _bool(row['deleted'], false),
       deletedAt: _date(row['deletedAt']),
@@ -122,6 +124,15 @@ abstract final class SyncCodec {
     if (value is double) return value.toInt();
     if (value is String) return int.tryParse(value) ?? fallback;
     return fallback;
+  }
+
+  /// 「没有这个值」和「值是 0」要分开：标记色没选时是 null，不是 0。
+  static int? _intOrNull(Object? value) {
+    if (value == null) return null;
+    if (value is int) return value;
+    if (value is double) return value.toInt();
+    if (value is String) return int.tryParse(value.trim());
+    return null;
   }
 
   static double _double(Object? value, double fallback) {

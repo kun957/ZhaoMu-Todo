@@ -11,18 +11,24 @@ import '../tasks/bulk_move_page.dart';
 import '../tasks/task_providers.dart';
 import '../tasks/widgets/quick_add_sheet.dart';
 import 'calendar_filter.dart';
-import 'calendar_layout.dart';
 import 'calendar_providers.dart';
 import 'day_agenda_panel.dart';
 import 'month_grid.dart';
+import 'month_overview_page.dart';
 import 'month_picker_sheet.dart';
 import 'month_summary.dart';
 
-/// 日历：上个月历、下当天议程，左右滑动翻月。
+/// 日历页：一行周条 + 当天议程。
 ///
-/// 和以前最大的不同：**点某一天不再跳回首页**。点一下只是把下面的议程换成
-/// 那一天，勾完成、改期、加新待办都在这一页做完；想去首页看那天的完整页面，
-/// 点议程右上角的「进入这一天」。月视图因此从「导航图」变成了能待住的地方。
+/// 这一页的定位是**工作台**：看这一周有什么、把今天要做的几件事处理掉。
+/// 整月的全局概览交给独立的全屏月视图（[MonthOverviewPage]），
+/// 头部「月」按钮进去，点某天回来就落在那一天。
+///
+/// 为什么拆：以前整月网格和当天议程挤在同一屏，靠上下拖拽折叠分高度 ——
+/// 竖向拖拽和议程列表的滚动抢手势（手指一往上推，到底是收月历还是滚清单
+/// 全看起手位置），怎么调都不顺；而且格子被压到 50dp 上下，装不下带颜色的
+/// 内容。拆开之后：这一页不再需要折叠开关，手势只剩「左右滑换周」和
+/// 「上下滚议程」两种，各自不再打架。
 class CalendarPage extends ConsumerStatefulWidget {
   const CalendarPage({super.key});
 
@@ -31,25 +37,22 @@ class CalendarPage extends ConsumerStatefulWidget {
 }
 
 class _CalendarPageState extends ConsumerState<CalendarPage> {
-  /// 以首次构建时可见的那个月为原点，从中间页起步、前后各留 600 个月（50 年），
-  /// 往哪个方向都能一直滑，实感就是「无限翻月」。
-  static const int _originPage = 600;
+  /// 以首次构建时选中日所在的那一周为原点，前后各留 1200 周（约 23 年）。
+  static const int _originPage = 1200;
   static const int _pageCount = _originPage * 2 + 1;
 
-  late final DateTime _originMonth;
+  late final DateTime _originWeek;
   late final PageController _controller;
   late int _page;
 
-  /// 程序性翻月（点「今天」等）时忽略 onPageChanged 的回写，
-  /// 否则可见月份会被改成动画途经的那几个月。
+  /// 程序性翻页时忽略 onPageChanged 的回写，否则选中日会被改成动画途经的那几周。
   bool _jumping = false;
 
   @override
   void initState() {
     super.initState();
-    _originMonth = startOfMonth(ref.read(visibleMonthProvider));
-    // 以当前可见月份为起点，页面被重建时不会突然跳回本月
-    _page = _pageOf(ref.read(visibleMonthProvider));
+    _originWeek = startOfWeek(ref.read(selectedDateProvider));
+    _page = _pageOf(ref.read(selectedDateProvider));
     _controller = PageController(initialPage: _page);
   }
 
@@ -59,52 +62,60 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
     super.dispose();
   }
 
-  /// 第 [page] 页对应的月份。
-  DateTime _monthAt(int page) => addMonths(_originMonth, page - _originPage);
+  /// 第 [page] 页那一周的周一。
+  DateTime _weekAt(int page) => addDays(_originWeek, (page - _originPage) * 7);
 
-  /// 某个月落在第几页。按「年 × 12 + 月」的差值算，跨年不会错位。
-  int _pageOf(DateTime month) {
-    final target = startOfMonth(month);
-    final offset = (target.year - _originMonth.year) * 12 +
-        (target.month - _originMonth.month);
-    return (_originPage + offset).clamp(0, _pageCount - 1);
+  /// 某一天落在第几页。按「相差多少周」算，跨月跨年都不会错位。
+  ///
+  /// 用四舍五入而不是 `inDays ~/ 7`：有夏令时的地区一周可能是 6.96 天，
+  /// 整除会把它算成 0 周，翻页就会原地跳。
+  int _pageOf(DateTime day) {
+    final week = startOfWeek(day);
+    final weeks = (week.difference(_originWeek).inDays / 7).round();
+    return (_originPage + weeks).clamp(0, _pageCount - 1);
   }
 
-  /// 把网格滚到 [page] 那一个月。
   Future<void> _goToPage(int page) async {
     if (!_controller.hasClients || page == _page) return;
     final distance = (page - _page).abs();
     _jumping = true;
     _page = page;
     if (distance > 2) {
-      // 一次跳很远（比如从去年的某个月点「今天」）时不逐月扫过去，直接落点
       _controller.jumpToPage(page);
     } else {
       await _controller.animateToPage(
         page,
-        duration: const Duration(milliseconds: 260),
+        duration: const Duration(milliseconds: 240),
         curve: Curves.easeOutCubic,
       );
     }
     if (!mounted) return;
     _jumping = false;
-    // 动画要是被用户中途拖走，就以真正停下的那个月为准，
-    // 免得标题写着这个月、网格还停在上个月。
     final actual = _controller.page?.round() ?? page;
     if (actual != page) _onPageChanged(actual);
   }
 
-  /// 用户把某个月滑到眼前：只换可见月份，选中日期不动。
+  /// 用户把某一周滑到眼前：选中日跟着换到这一周的同一天。
+  ///
+  /// 换「同一天」而不是「这一周的周一」：周三翻到下一周还是周三，
+  /// 议程才不会每次翻页都跳到周一。
   void _onPageChanged(int page) {
     if (_jumping) return;
     _page = page;
-    _syncVisibleMonth(_monthAt(page));
+    final week = _weekAt(page);
+    final current = ref.read(selectedDateProvider);
+    if (isSameDay(startOfWeek(current), week)) return;
+    _setSelected(addDays(week, current.weekday - 1));
   }
 
-  void _syncVisibleMonth(DateTime month) {
-    final current = ref.read(visibleMonthProvider);
-    if (current.year == month.year && current.month == month.month) return;
-    ref.read(visibleMonthProvider.notifier).state = month;
+  /// 选中某一天，并把可见月份同步过去。
+  ///
+  /// 翻页不在这里做：统一由 build 里对 [selectedDateProvider] 的监听驱动，
+  /// 免得「点日期」「点今天」「月视图选完回来」三条路径各写一份跳页逻辑。
+  void _setSelected(DateTime day) {
+    final target = startOfDay(day);
+    ref.read(selectedDateProvider.notifier).state = target;
+    ref.read(visibleMonthProvider.notifier).state = startOfMonth(target);
   }
 
   @override
@@ -112,8 +123,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
     final theme = Theme.of(context);
     final today = ref.watch(todayProvider);
     final selected = ref.watch(selectedDateProvider);
-    final month = ref.watch(visibleMonthProvider);
-    final collapsed = ref.watch(calendarCollapsedProvider);
+    final month = startOfMonth(selected);
     final filter = ref.watch(calendarFilterProvider);
     final asyncTasks = ref.watch(monthTasksProvider(month));
     final asyncEvents = ref.watch(monthDeviceEventsProvider(month));
@@ -122,20 +132,30 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
     final tasks = asyncTasks.valueOrNull ?? const <Task>[];
 
     // 预热前后两个月：翻页时数据已经在缓存里，不会先白一下再长出来。
-    // 用 listen 而不是 watch —— 数据回来只需进缓存，不需要重建整页；
-    // 离开这个月之后监听自动取消，最近三个月的缓存也跟着释放。
     ref.listen(monthDeviceEventsProvider(addMonths(month, -1)), (_, __) {});
     ref.listen(monthDeviceEventsProvider(addMonths(month, 1)), (_, __) {});
 
-    // 可见月份被别处改掉（点「今天」）时，网格跟着滑过去。
-    ref.listen<DateTime>(visibleMonthProvider, (previous, next) {
+    // 选中日期被别处改掉（首页日期条、月视图点某天、点「今天」）时，
+    // 周条跟着滑到那一周。布局阶段不能直接驱动 controller，等这一帧结束。
+    ref.listen<DateTime>(selectedDateProvider, (previous, next) {
       if (_pageOf(next) == _page) return;
-      // 布局阶段不能直接驱动 ScrollController，等这一帧结束再滚
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (!mounted) return;
-        _goToPage(_pageOf(ref.read(visibleMonthProvider)));
+        _goToPage(_pageOf(ref.read(selectedDateProvider)));
       });
     });
+
+    final byDay = groupTasksByDay(tasks, filter);
+    final eventsByDay = groupEventsByDay(deviceEvents, filter);
+    final dayTasks = byDay[selected] ?? const <Task>[];
+    final dayEvents = eventsByDay[selected] ?? const <DeviceEvent>[];
+
+    final stats = MonthStats.from(
+      month: month,
+      today: today,
+      byDay: byDay,
+      eventsByDay: eventsByDay,
+    );
 
     return Scaffold(
       backgroundColor: theme.scaffoldBackgroundColor,
@@ -149,17 +169,14 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                 _CalendarHeader(
                   month: month,
                   loadingEvents: asyncEvents.isLoading,
-                  collapsed: collapsed,
                   filter: filter,
                   onFilter: (next) =>
                       ref.read(calendarFilterProvider.notifier).state = next,
                   taskCount: tasks.length,
                   eventCount: deviceEvents.map((e) => e.id).toSet().length,
-                  highCount:
-                      tasks.where((t) => t.priority >= 2).length,
+                  highCount: tasks.where((t) => t.priority >= 2).length,
                   onPickMonth: _pickMonth,
-                  onToggleFold: () =>
-                      ref.read(calendarCollapsedProvider.notifier).toggle(),
+                  onOpenMonth: _openMonth,
                   onToday: _jumpToToday,
                   onRefresh: () => refreshDeviceCalendar(ref),
                   onBulkMove: () => Navigator.of(context).push(
@@ -174,23 +191,64 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                     message: deviceResult!.error!,
                     onRetry: () => refreshDeviceCalendar(ref),
                   ),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 0, 12, 4),
+                  // 左右滑动换周：一周一页，滑到哪周，选中日就跟到那周的同一天
+                  child: Container(
+                    decoration: BoxDecoration(
+                      color: theme.colorScheme.surface,
+                      borderRadius: BorderRadius.circular(kRadius + 4),
+                    ),
+                    foregroundDecoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(kRadius + 4),
+                      border: Border.all(
+                        color:
+                            theme.colorScheme.outlineVariant.withValues(alpha: 0.35),
+                      ),
+                    ),
+                    clipBehavior: Clip.antiAlias,
+                    child: SizedBox(
+                      height: kWeekStripHeight + 10,
+                      child: ScrollConfiguration(
+                        // 桌面端默认只认触摸拖拽；放开鼠标/触控板才能滑动翻周
+                        behavior: const DragAnywhereScrollBehavior(),
+                        child: PageView.builder(
+                          controller: _controller,
+                          onPageChanged: _onPageChanged,
+                          itemCount: _pageCount,
+                          itemBuilder: (context, index) => _WeekPage(
+                            weekStart: _weekAt(index),
+                            today: today,
+                            selected: selected,
+                            filter: filter,
+                            onSelectDay: _setSelected,
+                            onAddOn: _addTaskOn,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
                 Expanded(
-                  // 左右滑动翻月：一个月一页，月历和当天议程一起滑
-                  child: ScrollConfiguration(
-                    // 桌面端默认只认触摸拖拽；放开鼠标/触控板才能在电脑上滑动翻月
-                    behavior: const DragAnywhereScrollBehavior(),
-                    child: PageView.builder(
-                      controller: _controller,
-                      onPageChanged: _onPageChanged,
-                      itemCount: _pageCount,
-                      itemBuilder: (context, index) => _MonthPage(
-                        month: _monthAt(index),
-                        today: today,
-                        selected: selected,
-                        collapsed: collapsed,
-                        filter: filter,
-                        onSelectDay: _selectDay,
-                        onOpenDay: _openDay,
+                  child: RefreshIndicator(
+                    onRefresh: () async {
+                      refreshDeviceCalendar(ref);
+                      // 等这一轮日历读取落地，避免指示器一闪而过
+                      await ref.read(monthDeviceEventsProvider(month).future);
+                    },
+                    child: DayAgendaPanel(
+                      day: selected,
+                      tasks: dayTasks,
+                      events: dayEvents,
+                      onOpenDay: () => _openDay(selected),
+                      footer: MonthSummaryStrip(
+                        stats: stats,
+                        onSelectDay: _setSelected,
+                        onOpenAllTasks: () => Navigator.of(context).push(
+                          MaterialPageRoute<void>(
+                            builder: (_) => const AllTasksPage(),
+                          ),
+                        ),
                       ),
                     ),
                   ),
@@ -203,290 +261,37 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
     );
   }
 
-  /// 点月份标题：弹出年月面板，选哪个月就跳到哪个月。
-  ///
-  /// 翻页本身由 [visibleMonthProvider] 的监听驱动（见 build 里的 ref.listen），
-  /// 这里只负责把选中的月份写回去——一次跳很远时 _goToPage 会直接落点，
-  /// 不会逐月动画过去。
+  /// 点月份标题：弹出年月面板，选哪个月就落到那个月的同一天。
   Future<void> _pickMonth() async {
+    final current = ref.read(selectedDateProvider);
     final picked = await showMonthPicker(
       context,
-      current: ref.read(visibleMonthProvider),
+      current: startOfMonth(current),
     );
     if (picked == null || !mounted) return;
-    ref.read(visibleMonthProvider.notifier).state = startOfMonth(picked);
+    _setSelected(_sameDayIn(picked, current));
   }
 
-  /// 「今天」：可见月份和选中日期都拉回今天，但留在日历页。
+  /// 打开全屏月视图；在那边点某一天，回来就选中那天。
+  Future<void> _openMonth() async {
+    final picked = await Navigator.of(context).push<DateTime>(
+      MaterialPageRoute<DateTime>(
+        builder: (_) => MonthOverviewPage(
+          initialMonth: ref.read(visibleMonthProvider),
+        ),
+      ),
+    );
+    if (picked == null || !mounted) return;
+    _setSelected(picked);
+  }
+
+  /// 「今天」：选中日和周条一起拉回今天，但留在日历页。
   ///
   /// 这里刻意不切回首页：用户是在日历里翻到别处想「复位」，
   /// 一按就把人甩去首页，反而要再点一次「日历」才能回来。
-  void _jumpToToday() {
-    final today = ref.read(todayProvider);
-    ref.read(selectedDateProvider.notifier).state = today;
-    ref.read(visibleMonthProvider.notifier).state = startOfMonth(today);
-  }
+  void _jumpToToday() => _setSelected(ref.read(todayProvider));
 
-  /// 点格子里的某天：只选中，议程在原地换到那天。
-  ///
-  /// 以前这里会顺手把首页 tab 切过去，等于「想看一眼这天的安排」要付一次
-  /// 离开页面的代价。现在要离开得自己点「进入这一天」。
-  void _selectDay(DateTime day) {
-    ref.read(selectedDateProvider.notifier).state = startOfDay(day);
-    ref.read(visibleMonthProvider.notifier).state = startOfMonth(day);
-  }
-
-  /// 显式离开日历：首页切到那一天。
-  void _openDay(DateTime day) {
-    _selectDay(day);
-    ref.read(homeTabProvider.notifier).state = 0;
-  }
-}
-
-/// 单个月份的一页：可折叠的月历 + 当天议程 + 本月小结。
-class _MonthPage extends ConsumerWidget {
-  const _MonthPage({
-    required this.month,
-    required this.today,
-    required this.selected,
-    required this.collapsed,
-    required this.filter,
-    required this.onSelectDay,
-    required this.onOpenDay,
-  });
-
-  final DateTime month;
-  final DateTime today;
-  final DateTime selected;
-  final bool collapsed;
-  final CalendarFilter filter;
-  final ValueChanged<DateTime> onSelectDay;
-  final ValueChanged<DateTime> onOpenDay;
-
-  @override
-  Widget build(BuildContext context, WidgetRef ref) {
-    final asyncTasks = ref.watch(monthTasksProvider(month));
-    final asyncEvents = ref.watch(monthDeviceEventsProvider(month));
-    final deviceEvents =
-        asyncEvents.valueOrNull?.events ?? const <DeviceEvent>[];
-
-    // 按筛选铺到每一天：网格、议程、本月小结共用这一份，不会出现
-    // 「格子里没了、下面的议程还在」这种前后不一致。
-    final byDay = groupTasksByDay(
-      asyncTasks.valueOrNull ?? const <Task>[],
-      filter,
-    );
-    final eventsByDay = groupEventsByDay(deviceEvents, filter);
-
-    final days = monthGrid(month);
-    final rows = rowsWithContent(days, month);
-
-    // 用户滑到别的月份时，选中日期可能不在这一屏。这时议程改用本月第一个
-    // 有安排的日子——否则标题写着 12 月，议程却还在讲 11 月 17 日。
-    // 只影响这一页怎么显示，不动全局选中日期。
-    final day = _effectiveSelection(month, selected, byDay, eventsByDay);
-
-    final stats = MonthStats.from(
-      month: month,
-      today: today,
-      byDay: byDay,
-      eventsByDay: eventsByDay,
-    );
-
-    final dayTasks = byDay[day] ?? const <Task>[];
-    final dayEvents = eventsByDay[day] ?? const <DeviceEvent>[];
-
-    return LayoutBuilder(
-      builder: (context, constraints) {
-        // 窗口太矮（横屏手机、桌面小窗）时不管用户偏好，一律收起成周条：
-        // 硬撑整月会把下面的议程挤到只剩一条缝，反而什么都做不了。
-        final forceStrip = constraints.maxHeight < 420;
-        final folded = collapsed || forceStrip;
-
-        // 整月态给议程留出至少 42% 的高度，其余给网格；格子高度夹在
-        // 40–78 之间——低于 40 连日期都摆不开，高于 78 在平板上会拉成空白。
-        final reserve = (constraints.maxHeight * 0.42).clamp(150.0, 340.0);
-        final cellHeight = ((constraints.maxHeight -
-                    reserve -
-                    kWeekdayHeaderHeight -
-                    (rows - 1)) /
-                rows)
-            .clamp(40.0, 78.0);
-
-        return Column(
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            Padding(
-              padding: const EdgeInsets.symmetric(horizontal: 12),
-              child: _FoldableMonthCard(
-                month: month,
-                today: today,
-                selected: day,
-                days: days,
-                rows: rows,
-                cellHeight: cellHeight,
-                collapsed: folded,
-                forceStrip: forceStrip,
-                byDay: byDay,
-                eventsByDay: eventsByDay,
-                onSelectDay: onSelectDay,
-                onOpenDay: onOpenDay,
-              ),
-            ),
-            Expanded(
-              child: RefreshIndicator(
-                onRefresh: () async {
-                  refreshDeviceCalendar(ref);
-                  // 等这一轮日历读取落地，避免指示器一闪而过
-                  await ref.read(monthDeviceEventsProvider(month).future);
-                },
-                child: DayAgendaPanel(
-                  day: day,
-                  tasks: dayTasks,
-                  events: dayEvents,
-                  onOpenDay: () => onOpenDay(day),
-                  footer: MonthSummaryStrip(
-                    stats: stats,
-                    onSelectDay: onSelectDay,
-                    onOpenAllTasks: () => Navigator.of(context).push(
-                      MaterialPageRoute<void>(
-                        builder: (_) => const AllTasksPage(),
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ),
-          ],
-        );
-      },
-    );
-  }
-
-  /// 这一屏该用哪一天来展示议程。
-  ///
-  /// 选中日期在本月就直接用；不在（用户滑到了别的月份）就取本月第一个
-  /// 有待办或日程的日子；本月整个空着就落到 1 号。
-  DateTime _effectiveSelection(
-    DateTime month,
-    DateTime selected,
-    Map<DateTime, List<Task>> byDay,
-    Map<DateTime, List<DeviceEvent>> eventsByDay,
-  ) {
-    if (selected.year == month.year && selected.month == month.month) {
-      return startOfDay(selected);
-    }
-    final days = <DateTime>{
-      ...byDay.keys,
-      ...eventsByDay.keys,
-    }.where((d) => d.year == month.year && d.month == month.month).toList()
-      ..sort();
-    if (days.isNotEmpty) return days.first;
-    return startOfMonth(month);
-  }
-}
-
-/// 会折叠的月历卡片。
-///
-/// 展开 = 整月网格；收起 = 选中日所在那一周。高度用动画过渡，纵向拖拽跟手，
-/// 松手吸附到最近的一档；页头另有「收起 / 展开」按钮，不用只会拖的人也能用。
-class _FoldableMonthCard extends ConsumerStatefulWidget {
-  const _FoldableMonthCard({
-    required this.month,
-    required this.today,
-    required this.selected,
-    required this.days,
-    required this.rows,
-    required this.cellHeight,
-    required this.collapsed,
-    required this.forceStrip,
-    required this.byDay,
-    required this.eventsByDay,
-    required this.onSelectDay,
-    required this.onOpenDay,
-  });
-
-  final DateTime month;
-  final DateTime today;
-  final DateTime selected;
-  final List<DateTime> days;
-  final int rows;
-  final double cellHeight;
-  final bool collapsed;
-
-  /// 窗口太矮时强制收起，此时拖拽不生效（拖开了也放不下）。
-  final bool forceStrip;
-
-  final Map<DateTime, List<Task>> byDay;
-  final Map<DateTime, List<DeviceEvent>> eventsByDay;
-  final ValueChanged<DateTime> onSelectDay;
-  final ValueChanged<DateTime> onOpenDay;
-
-  @override
-  ConsumerState<_FoldableMonthCard> createState() =>
-      _FoldableMonthCardState();
-}
-
-class _FoldableMonthCardState extends ConsumerState<_FoldableMonthCard>
-    with SingleTickerProviderStateMixin {
-  late final AnimationController _fold;
-
-  double get _fullHeight =>
-      monthGridHeight(rows: widget.rows, cellHeight: widget.cellHeight);
-
-  @override
-  void initState() {
-    super.initState();
-    _fold = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 220),
-      value: widget.collapsed ? 1 : 0,
-    );
-  }
-
-  @override
-  void didUpdateWidget(_FoldableMonthCard oldWidget) {
-    super.didUpdateWidget(oldWidget);
-    if (oldWidget.collapsed != widget.collapsed) {
-      widget.collapsed ? _fold.forward() : _fold.reverse();
-    }
-  }
-
-  @override
-  void dispose() {
-    _fold.dispose();
-    super.dispose();
-  }
-
-  void _onDragUpdate(DragUpdateDetails details) {
-    if (widget.forceStrip) return;
-    final span = _fullHeight - kWeekStripHeight;
-    if (span <= 0) return;
-    _fold.value = (_fold.value - details.delta.dy / span).clamp(0.0, 1.0);
-  }
-
-  void _onDragEnd(DragEndDetails details) {
-    if (widget.forceStrip) return;
-    final velocity = details.primaryVelocity ?? 0;
-    final collapse = velocity > 320
-        ? true
-        : velocity < -320
-            ? false
-            : _fold.value > 0.5;
-    _snap(collapse);
-  }
-
-  /// 吸附到某一档，并把选择写进偏好。
-  ///
-  /// 两件事都要做：偏好是给「下次进来」和「其它月份那一页」用的，
-  /// 动画是给眼睛用的——只改偏好时，如果值没变就不会触发重建。
-  void _snap(bool collapse) {
-    collapse ? _fold.forward() : _fold.reverse();
-    if (ref.read(calendarCollapsedProvider) != collapse) {
-      ref.read(calendarCollapsedProvider.notifier).set(collapse);
-    }
-  }
-
+  /// 长按周条里的某天：直接在那天新建待办。
   Future<void> _addTaskOn(DateTime day) async {
     await showQuickAddSheet(
       context,
@@ -495,92 +300,68 @@ class _FoldableMonthCardState extends ConsumerState<_FoldableMonthCard>
     );
   }
 
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    final week = weekOf(widget.selected);
+  /// 显式离开日历：首页切到那一天。
+  void _openDay(DateTime day) {
+    _setSelected(day);
+    ref.read(homeTabProvider.notifier).state = 0;
+  }
+}
 
-    return GestureDetector(
-      // 纵向拖月历 = 折叠；横向仍然是 PageView 翻月，两者不冲突
-      onVerticalDragUpdate: _onDragUpdate,
-      onVerticalDragEnd: _onDragEnd,
-      child: AnimatedBuilder(
-        animation: _fold,
-        builder: (context, _) {
-          final t = Curves.easeOutCubic.transform(_fold.value);
-          final height = _fullHeight + (kWeekStripHeight - _fullHeight) * t;
-          // 两层交叉淡入淡出：整月在收起的前半程淡出，周条在后半程淡入。
-          // 中间态只会持续 220ms，够平滑又不至于让人盯着两套网格打架。
-          final fullOpacity = (1 - t * 2).clamp(0.0, 1.0);
-          final stripOpacity = (t * 2 - 1).clamp(0.0, 1.0);
-          return Container(
-            // 卡片描边同样走前景：decoration 里的 border 会被当成内边距，
-            // 把 1dp 从月历高度里吃掉，六行网格就会各差一点点、溢出一点点。
-            decoration: BoxDecoration(
-              color: scheme.surface,
-              borderRadius: BorderRadius.circular(kRadius + 4),
-            ),
-            foregroundDecoration: BoxDecoration(
-              borderRadius: BorderRadius.circular(kRadius + 4),
-              border: Border.all(
-                color: scheme.outlineVariant.withValues(alpha: 0.35),
-              ),
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: SizedBox(
-              height: height,
-              child: ClipRect(
-                child: Stack(
-                  children: [
-                    if (fullOpacity > 0)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        top: 0,
-                        child: IgnorePointer(
-                          ignoring: t > 0.5,
-                          child: Opacity(
-                            opacity: fullOpacity,
-                            child: MonthGrid(
-                              month: widget.month,
-                              today: widget.today,
-                              selected: widget.selected,
-                              days: widget.days,
-                              rows: widget.rows,
-                              cellHeight: widget.cellHeight,
-                              byDay: widget.byDay,
-                              eventsByDay: widget.eventsByDay,
-                              onSelectDay: widget.onSelectDay,
-                              onLongPressDay: _addTaskOn,
-                            ),
-                          ),
-                        ),
-                      ),
-                    if (stripOpacity > 0)
-                      Positioned(
-                        left: 0,
-                        right: 0,
-                        top: 0,
-                        child: Opacity(
-                          opacity: stripOpacity,
-                          child: WeekStrip(
-                            week: week,
-                            month: widget.month,
-                            today: widget.today,
-                            selected: widget.selected,
-                            byDay: widget.byDay,
-                            eventsByDay: widget.eventsByDay,
-                            onSelectDay: widget.onSelectDay,
-                            onLongPressDay: _addTaskOn,
-                          ),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-            ),
-          );
-        },
+/// 目标月里和 [from] 同号的那一天；那个月没这一天（31 号 → 2 月）就落到月末。
+DateTime _sameDayIn(DateTime month, DateTime from) {
+  final last = DateTime(month.year, month.month + 1, 0).day;
+  return DateTime(month.year, month.month, from.day.clamp(1, last));
+}
+
+/// 一页 = 一周：只有一行周条。
+///
+/// 数据按这一周跨到的月份取（最多两个月）：跨月的周里，
+/// 11 月 30 日和 12 月 1 日的待办都得在格子里，不能只读一个月的。
+class _WeekPage extends ConsumerWidget {
+  const _WeekPage({
+    required this.weekStart,
+    required this.today,
+    required this.selected,
+    required this.filter,
+    required this.onSelectDay,
+    required this.onAddOn,
+  });
+
+  final DateTime weekStart;
+  final DateTime today;
+  final DateTime selected;
+  final CalendarFilter filter;
+  final ValueChanged<DateTime> onSelectDay;
+  final ValueChanged<DateTime> onAddOn;
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final days = List<DateTime>.generate(7, (i) => addDays(weekStart, i));
+    final months = <DateTime>{for (final d in days) startOfMonth(d)};
+
+    final tasks = <Task>[];
+    final events = <DeviceEvent>[];
+    for (final m in months) {
+      final t = ref.watch(monthTasksProvider(m)).valueOrNull;
+      if (t != null) tasks.addAll(t);
+      final e = ref.watch(monthDeviceEventsProvider(m)).valueOrNull;
+      if (e != null) events.addAll(e.events);
+    }
+
+    final byDay = groupTasksByDay(tasks, filter);
+    final eventsByDay = groupEventsByDay(events, filter);
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 5),
+      child: WeekStrip(
+        week: days,
+        month: startOfMonth(weekStart),
+        today: today,
+        selected: selected,
+        byDay: byDay,
+        eventsByDay: eventsByDay,
+        onSelectDay: onSelectDay,
+        onLongPressDay: onAddOn,
       ),
     );
   }
@@ -592,14 +373,13 @@ class _CalendarHeader extends StatelessWidget {
   const _CalendarHeader({
     required this.month,
     required this.loadingEvents,
-    required this.collapsed,
     required this.filter,
     required this.onFilter,
     required this.taskCount,
     required this.eventCount,
     required this.highCount,
     required this.onPickMonth,
-    required this.onToggleFold,
+    required this.onOpenMonth,
     required this.onToday,
     required this.onRefresh,
     required this.onBulkMove,
@@ -607,14 +387,13 @@ class _CalendarHeader extends StatelessWidget {
 
   final DateTime month;
   final bool loadingEvents;
-  final bool collapsed;
   final CalendarFilter filter;
   final ValueChanged<CalendarFilter> onFilter;
   final int taskCount;
   final int eventCount;
   final int highCount;
   final VoidCallback onPickMonth;
-  final VoidCallback onToggleFold;
+  final VoidCallback onOpenMonth;
   final VoidCallback onToday;
   final VoidCallback onRefresh;
   final VoidCallback onBulkMove;
@@ -626,7 +405,7 @@ class _CalendarHeader extends StatelessWidget {
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
-          // 标题 + 三个图标按钮同一行：以前按钮挤在统计胶囊那一行，
+          // 标题 + 四个图标按钮同一行：以前按钮挤在统计胶囊那一行，
           // 390dp 上会被挤成两排，白白吃掉 40dp 高度——正好是议程最缺的。
           Row(
             crossAxisAlignment: CrossAxisAlignment.center,
@@ -645,9 +424,9 @@ class _CalendarHeader extends StatelessWidget {
                 ),
               ),
               _HeaderIconButton(
-                tooltip: collapsed ? '展开整月' : '收起成一周',
-                icon: collapsed ? Icons.calendar_view_month : Icons.calendar_view_week,
-                onPressed: onToggleFold,
+                tooltip: '打开月视图',
+                icon: Icons.calendar_view_month,
+                onPressed: onOpenMonth,
               ),
               _HeaderIconButton(
                 tooltip: '批量移动待办',
@@ -668,7 +447,7 @@ class _CalendarHeader extends StatelessWidget {
           // 统计胶囊换成了筛选条：名字后面跟的数字就是这一档有多少条，
           // 既保留了「这个月有多少事」的一眼可见，又顺手能筛。
           // 用 Wrap 而不是 Row：系统字体调到 1.5 倍时四个胶囊会超出窄屏，
-          // Row 会直接刷溢出条；Wrap 换行就完了，多出来的高度由网格自己让。
+          // Row 会直接刷溢出条；Wrap 换行就完了，多出来的高度由议程自己让。
           Wrap(
             spacing: 6,
             runSpacing: 6,

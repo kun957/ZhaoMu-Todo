@@ -52,13 +52,20 @@ Future<void> _loadAppFont() async {
   await iconLoader.load();
 }
 
-Task _task(String id, String title, {DateTime? due, String notes = ''}) {
+Task _task(
+  String id,
+  String title, {
+  DateTime? due,
+  String notes = '',
+  int? accent,
+}) {
   return Task(
     id: id,
     title: title,
     notes: notes,
     dueAt: due,
     priority: 1,
+    color: accent,
     done: false,
     deleted: false,
     sortOrder: 0,
@@ -69,10 +76,18 @@ Task _task(String id, String title, {DateTime? due, String notes = ''}) {
 }
 
 /// 11 月里铺几天的安排：跨天、全天、带地点备注的都来一条。
+///
+/// 待办带上不同的标记色：月视图里一列色块，正是这一版要看的重点。
 List<Task> _seedTasks() => [
-      _task('t1', '整理评审问题清单', due: DateTime(2026, 11, 17)),
-      _task('t2', '回王正胜的日志问题', due: DateTime(2026, 11, 17), notes: '带复现步骤'),
-      _task('t3', '写周报', due: DateTime(2026, 11, 19)),
+      _task('t1', '整理评审问题清单', due: DateTime(2026, 11, 17), accent: 2),
+      _task('t2', '回王正胜的日志问题',
+          due: DateTime(2026, 11, 17), notes: '带复现步骤', accent: 6),
+      _task('t3', '写周报', due: DateTime(2026, 11, 19), accent: 4),
+      _task('t4', '整理报销单据', due: DateTime(2026, 11, 18), accent: 7),
+      _task('t5', '给爸妈打电话', due: DateTime(2026, 11, 21), accent: 8),
+      _task('t6', '把埋点表补完', due: DateTime(2026, 11, 24), accent: 6),
+      _task('t7', '季度复盘', due: DateTime(2026, 11, 26), accent: 2),
+      _task('t8', '读《深度工作》', due: DateTime(2026, 11, 28), accent: 4),
     ];
 
 List<DeviceEvent> _seedEvents() => [
@@ -149,11 +164,9 @@ void main() {
     );
   }
 
-  ProviderContainer makeContainer({bool collapsed = false}) {
+  ProviderContainer makeContainer() {
     final tasks = _seedTasks();
     final events = _seedEvents();
-    // 想拍哪种形态就先写好对应的偏好（setBool 会同步更新内存缓存）
-    prefs.setBool('calendar_month_collapsed', collapsed);
     return ProviderContainer(
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
@@ -186,7 +199,7 @@ void main() {
     );
   }
 
-  testWidgets('preview: 月视图', (tester) async {
+  testWidgets('preview: 日历页（周条 + 当天议程）', (tester) async {
     final container = makeContainer();
     addTearDown(container.dispose);
     await pumpPreview(tester, container, dark: false);
@@ -204,15 +217,15 @@ void main() {
     await captureGolden(tester, 'calendar_event_detail');
   });
 
-  testWidgets('preview: 收起成一周', (tester) async {
-    final container = makeContainer(collapsed: true);
+  testWidgets('preview: 周条 + 全屏月视图', (tester) async {
+    final container = makeContainer();
     addTearDown(container.dispose);
     await pumpPreview(tester, container, dark: false);
     await captureGolden(tester, 'calendar_week_strip');
 
-    await tester.tap(find.byTooltip('展开整月'));
+    await tester.tap(find.byTooltip('打开月视图'));
     await tester.pumpAndSettle();
-    await captureGolden(tester, 'calendar_month_expanded');
+    await captureGolden(tester, 'calendar_month_overview');
   });
 
   testWidgets('preview: 年月选择', (tester) async {
@@ -230,5 +243,9 @@ void main() {
     addTearDown(container.dispose);
     await pumpPreview(tester, container, dark: true);
     await captureGolden(tester, 'calendar_events_month_dark');
+
+    await tester.tap(find.byTooltip('打开月视图'));
+    await tester.pumpAndSettle();
+    await captureGolden(tester, 'calendar_month_overview_dark');
   });
 }

@@ -5,6 +5,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/day.dart';
 import '../../../core/recurrence_rule.dart';
+import '../../../core/theme.dart';
 import '../../../data/database.dart';
 import '../../../data/note_attachments.dart';
 import '../../../data/task_repository.dart';
@@ -59,6 +60,7 @@ class _Draft {
     required this.notes,
     required this.dueAt,
     required this.priority,
+    required this.color,
     required this.recurrence,
   });
 
@@ -66,6 +68,9 @@ class _Draft {
   final String notes;
   final DateTime? dueAt;
   final int priority;
+
+  /// 标记色：1 起对应 `kTaskAccentColors` 的下标，null = 不指定。
+  final int? color;
   final String recurrence;
 
   @override
@@ -75,10 +80,12 @@ class _Draft {
       other.notes == notes &&
       other.dueAt == dueAt &&
       other.priority == priority &&
+      other.color == color &&
       other.recurrence == recurrence;
 
   @override
-  int get hashCode => Object.hash(title, notes, dueAt, priority, recurrence);
+  int get hashCode =>
+      Object.hash(title, notes, dueAt, priority, color, recurrence);
 }
 
 class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
@@ -94,6 +101,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
   final FocusNode _titleFocus = FocusNode();
   late DateTime? _dueAt = _current?.dueAt ?? widget.initialDueAt;
   late int _priority = _current?.priority ?? 1;
+  late int? _color = _current?.color;
   late String _recurrence = _current?.recurrence ?? '';
 
   late final TaskRepository _repo;
@@ -160,6 +168,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
         notes: _notes.text,
         dueAt: _dueAt,
         priority: _priority,
+        color: _color,
         recurrence: _recurrence,
       );
 
@@ -207,6 +216,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
         notes: draft.notes,
         dueAt: draft.dueAt,
         priority: draft.priority,
+        color: draft.color,
         recurrence: draft.recurrence,
       );
       if (created == null) return;
@@ -222,6 +232,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
       notes: draft.notes,
       dueAt: draft.dueAt,
       priority: draft.priority,
+      color: draft.color,
       recurrence: draft.recurrence,
     );
     // 快照跟上刚写进去的值：下一次判断「优先级/日期变没变」要看最新的，
@@ -474,6 +485,38 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
                 ),
             ],
           ),
+          const SizedBox(height: 14),
+          // 颜色和「优先级」并排一行：表单已经很长，再单独占一整段
+          // 会把「取消 / 完成」推到屏幕外（小屏上点不到）。
+          Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              Text('颜色', style: theme.textTheme.labelMedium),
+              const SizedBox(width: 12),
+              Expanded(
+                // 一排色块，第一格是「不指定」。再点一次已选中的那格就取消，
+                // 不用再回头去找「无」——选错颜色不该比不选更难改回来。
+                child: Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    _ColorSwatch(
+                      selected: _color == null,
+                      color: null,
+                      onTap: () => _selectColor(null),
+                    ),
+                    for (var i = 1; i <= kTaskAccentCount; i++)
+                      _ColorSwatch(
+                        selected: _color == i,
+                        color: kTaskAccentColors[i - 1],
+                        name: kTaskAccentNames[i - 1],
+                        onTap: () => _selectColor(i),
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
           const SizedBox(height: 22),
           Row(
             children: [
@@ -514,6 +557,12 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
 
   void _selectPriority(int level) {
     setState(() => _priority = level);
+    _touch();
+  }
+
+  /// 选标记色：再点一次同一档就取消（回到「不指定」）。
+  void _selectColor(int? accent) {
+    setState(() => _color = _color == accent ? null : accent);
     _touch();
   }
 
@@ -636,6 +685,74 @@ class _NoteEntry extends StatelessWidget {
                 color: scheme.onSurfaceVariant,
               ),
             ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 一个颜色圆点，第一格（[color] 为 null）是「不指定」。
+///
+/// 选中态用「外圈 + 对勾」两层表达：只加一个描边环，色弱用户几乎看不出来；
+/// 对勾是形状差异，不依赖色觉。
+class _ColorSwatch extends StatelessWidget {
+  const _ColorSwatch({
+    required this.selected,
+    required this.color,
+    required this.onTap,
+    this.name,
+  });
+
+  final bool selected;
+
+  /// null 表示「不指定」。
+  final Color? color;
+  final String? name;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = Theme.of(context).colorScheme;
+    final dot = color;
+    return Tooltip(
+      message: name ?? '不指定',
+      waitDuration: const Duration(milliseconds: 400),
+      child: Material(
+        color: Colors.transparent,
+        shape: const CircleBorder(),
+        child: InkWell(
+          onTap: onTap,
+          customBorder: const CircleBorder(),
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            width: 26,
+            height: 26,
+            decoration: BoxDecoration(
+              shape: BoxShape.circle,
+              color: dot ?? scheme.surface,
+              border: Border.all(
+                color: selected
+                    ? scheme.onSurface
+                    : (dot == null
+                        ? scheme.outlineVariant
+                        : Colors.transparent),
+                width: selected ? 2 : 1,
+              ),
+            ),
+            child: Center(
+              child: dot == null
+                  ? Icon(
+                      Icons.block,
+                      size: 15,
+                      color: selected
+                          ? scheme.onSurface
+                          : scheme.onSurfaceVariant,
+                    )
+                  : selected
+                      ? const Icon(Icons.check, size: 16, color: Colors.white)
+                      : null,
+            ),
           ),
         ),
       ),

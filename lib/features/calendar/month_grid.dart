@@ -6,11 +6,9 @@ import '../../core/day.dart';
 import '../../core/holidays.dart';
 import '../../core/lunar_calendar.dart';
 import '../../data/database.dart';
+import '../../core/theme.dart';
 import '../../data/device_calendar_service.dart';
 import 'calendar_event_sheet.dart';
-
-/// 星期表头高度（整月）。
-const double kWeekdayHeaderHeight = 34;
 
 /// 收起成周条时的表头高度：比整月矮 8dp，省下来的高度全部让给议程。
 const double kWeekStripHeaderHeight = 26;
@@ -18,91 +16,8 @@ const double kWeekStripHeaderHeight = 26;
 /// 周条里一格的高度。
 const double kWeekStripCellHeight = 46;
 
-/// 网格里有本月日期的行数（4~6）。
-///
-/// 固定渲染 42 格会在月末多出一整行空行，白白占掉高度；
-/// 这里算到真正含本月日期的最后一行，让整月刚好铺满一屏。
-int rowsWithContent(List<DateTime> days, DateTime month) {
-  for (var row = 5; row >= 0; row--) {
-    final hasInMonth = List.generate(7, (col) => days[row * 7 + col])
-        .any((d) => d.month == month.month && d.year == month.year);
-    if (hasInMonth) return row + 1;
-  }
-  return 6;
-}
-
-/// 整月网格的高度：表头 + 每行 + 行分隔线。
-double monthGridHeight({required int rows, required double cellHeight}) =>
-    kWeekdayHeaderHeight + rows * cellHeight + (rows - 1);
-
 /// 收起成周条后的高度。
 const double kWeekStripHeight = kWeekStripHeaderHeight + kWeekStripCellHeight;
-
-/// 整月网格：星期表头 + N 行日期格。
-///
-/// 只画内容，卡片底（白底、圆角、描边）由外面的容器负责——
-/// 收起成周条时外面还是同一张卡片，底不能跟着换一套。
-class MonthGrid extends StatelessWidget {
-  const MonthGrid({
-    super.key,
-    required this.month,
-    required this.today,
-    required this.selected,
-    required this.days,
-    required this.rows,
-    required this.cellHeight,
-    required this.byDay,
-    required this.eventsByDay,
-    required this.onSelectDay,
-    required this.onLongPressDay,
-  });
-
-  final DateTime month;
-  final DateTime today;
-  final DateTime selected;
-  final List<DateTime> days;
-  final int rows;
-  final double cellHeight;
-  final Map<DateTime, List<Task>> byDay;
-  final Map<DateTime, List<DeviceEvent>> eventsByDay;
-  final ValueChanged<DateTime> onSelectDay;
-  final ValueChanged<DateTime> onLongPressDay;
-
-  @override
-  Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
-      children: [
-        const _WeekdayHeader(height: kWeekdayHeaderHeight),
-        for (var row = 0; row < rows; row++) ...[
-          if (row > 0) const _RowDivider(),
-          SizedBox(
-            height: cellHeight,
-            child: Row(
-              children: [
-                for (var col = 0; col < 7; col++)
-                  Expanded(
-                    child: _DayCell(
-                      day: days[row * 7 + col],
-                      month: month,
-                      height: cellHeight,
-                      isToday: isSameDay(days[row * 7 + col], today),
-                      isSelected: isSameDay(days[row * 7 + col], selected),
-                      tasks: byDay[days[row * 7 + col]] ?? const <Task>[],
-                      events: eventsByDay[days[row * 7 + col]] ??
-                          const <DeviceEvent>[],
-                      onTap: () => onSelectDay(days[row * 7 + col]),
-                      onLongPress: () => onLongPressDay(days[row * 7 + col]),
-                    ),
-                  ),
-              ],
-            ),
-          ),
-        ],
-      ],
-    );
-  }
-}
 
 /// 收起状态：只留选中日所在的那一周，一行搞定。
 ///
@@ -149,6 +64,9 @@ class WeekStrip extends StatelessWidget {
                     height: kWeekStripCellHeight,
                     isToday: isSameDay(day, today),
                     isSelected: isSameDay(day, selected),
+                    // 周条里不按「本月」压暗日期：跨月的那一周（11/30–12/6）
+                    // 两边都是正常日子，压暗了反而像另一套状态。
+                    dimOutsideMonth: false,
                     tasks: byDay[day] ?? const <Task>[],
                     events: eventsByDay[day] ?? const <DeviceEvent>[],
                     onTap: () => onSelectDay(day),
@@ -203,21 +121,6 @@ class _WeekdayHeader extends StatelessWidget {
   }
 }
 
-/// 行分隔线：只留极淡的一根，视觉重量比整屏细网格低得多。
-class _RowDivider extends StatelessWidget {
-  const _RowDivider();
-
-  @override
-  Widget build(BuildContext context) {
-    final scheme = Theme.of(context).colorScheme;
-    return Divider(
-      height: 1,
-      thickness: 1,
-      color: scheme.outlineVariant.withValues(alpha: 0.22),
-    );
-  }
-}
-
 /// 一天的格子。
 ///
 /// 内容按可用高度自动「降级」：格子高就多放两条待办，矮到放不下就只留圆点。
@@ -234,6 +137,7 @@ class _DayCell extends StatelessWidget {
     required this.isSelected,
     required this.onTap,
     required this.onLongPress,
+    this.dimOutsideMonth = true,
   });
 
   final DateTime day;
@@ -246,6 +150,9 @@ class _DayCell extends StatelessWidget {
   final VoidCallback onTap;
   final VoidCallback onLongPress;
 
+  /// 相邻月的日期是否压暗。整月网格要压暗，周条不压。
+  final bool dimOutsideMonth;
+
   /// 每条内容占 15dp（13 行高 + 2 间距），「+N」占 9dp。
   static const double _rowHeight = 15;
   static const double _moreHeight = 9;
@@ -255,6 +162,8 @@ class _DayCell extends StatelessWidget {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
     final inMonth = day.month == month.month && day.year == month.year;
+    // 周条里不算「出月」：日期一律用正常颜色的算法只看 [dimOutsideMonth]。
+    final normal = inMonth || !dimOutsideMonth;
     final isWeekend = day.weekday >= 6;
 
     // 数字圆点直径：格子矮时等比缩小，避免小屏上「圆点 + 农历 + 内容」撑破格子。
@@ -318,11 +227,11 @@ class _DayCell extends StatelessWidget {
     final dotsOnly = shown() == 0 && total > 0;
 
     // 法定节假日：放假日角标「休」（红），调休上班日角标「班」（灰蓝）
-    final holiday = inMonth ? holidayFor(day) : null;
+    final holiday = normal ? holidayFor(day) : null;
 
     final numberColor = isToday
         ? scheme.onPrimary
-        : !inMonth
+        : !normal
             ? scheme.onSurfaceVariant.withValues(alpha: 0.32)
             : isWeekend
                 ? scheme.onSurface.withValues(alpha: 0.7)
@@ -518,9 +427,15 @@ class _DotStrip extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
-    final pending = tasks.where((t) => !t.done).length;
+    final pending = tasks.where((t) => !t.done).toList();
     final dots = <Color>[
-      if (pending > 0) scheme.primary,
+      // 有待办：用第一条待办的标记色，周条和月视图对得上
+      if (pending.isNotEmpty)
+        taskAccentColor(
+          accent: pending.first.color,
+          priority: pending.first.priority,
+          scheme: scheme,
+        ),
       if (events.isNotEmpty) scheme.tertiary,
     ];
     if (dots.isEmpty && tasks.isNotEmpty) {
@@ -699,6 +614,12 @@ class _TaskLine extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final scheme = Theme.of(context).colorScheme;
+    // 和月视图、清单同一套颜色：选了标记色就用标记色，没选按优先级兜底。
+    final accent = taskAccentColor(
+      accent: task.color,
+      priority: task.priority,
+      scheme: scheme,
+    );
     return Container(
       height: 13,
       padding: const EdgeInsets.symmetric(horizontal: 3),
@@ -706,7 +627,7 @@ class _TaskLine extends StatelessWidget {
       decoration: BoxDecoration(
         color: task.done
             ? scheme.surfaceContainerHighest.withValues(alpha: 0.4)
-            : scheme.primary.withValues(alpha: 0.12),
+            : accent.withValues(alpha: 0.14),
         borderRadius: BorderRadius.circular(3),
       ),
       child: Text(
@@ -719,7 +640,7 @@ class _TaskLine extends StatelessWidget {
           fontWeight: FontWeight.w500,
           color: task.done
               ? scheme.onSurfaceVariant.withValues(alpha: 0.7)
-              : scheme.primary,
+              : accent,
           decoration: task.done ? TextDecoration.lineThrough : null,
         ),
       ),

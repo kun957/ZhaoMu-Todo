@@ -33,6 +33,14 @@ class Tasks extends Table {
   /// 0 低 / 1 中 / 2 高。
   IntColumn get priority => integer().withDefault(const Constant(1))();
 
+  /// 标记色：1 起对应 `kTaskAccentColors` 的下标（1 = 第一档），null = 不指定。
+  ///
+  /// 用可空而不是默认 0：语义就是「这条没选颜色」，和「选了第一档」要能分开；
+  /// 而且在 drift 生成的数据类里可空列不必逐处补参数，几十个 `Task(...)`
+  /// 构造点和测试都不用改。月视图、清单、周条都按它上色，见
+  /// `core/theme.dart` 的 `taskAccentColor`。
+  IntColumn get color => integer().nullable()();
+
   BoolColumn get done => boolean().withDefault(const Constant(false))();
 
   BoolColumn get deleted => boolean().withDefault(const Constant(false))();
@@ -234,7 +242,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 9;
+  int get schemaVersion => 10;
 
   /// 迁移历史：
   /// * v1 → v2：新增专注记录表
@@ -245,6 +253,7 @@ class AppDatabase extends _$AppDatabase {
   /// * v6 → v7：两张业务表新增 `rev`（同步版本戳），新增 `sync_queue` 与脏行触发器
   /// * v7 → v8：重建脏行触发器（改用「不存在才插入」，见 [_createSyncTriggers]）
   /// * v8 → v9：新增 `attachment_uploads`（图片上传队列），老图片一次性入队
+  /// * v9 → v10：任务表新增 `color`（标记色，月视图 / 清单上色用）
   ///
   /// 一律用 createTable / addColumn，保证老用户升级时不会丢已有任务。
   /// `priority_rank` 是可空列，老数据留空即可——留空就是「组内还没拖过」，
@@ -330,6 +339,20 @@ class AppDatabase extends _$AppDatabase {
               "SELECT id, file_name, byte_size, 0, ?, ?, '' FROM attachments",
               [now, now],
             );
+          }
+          if (from < 10) {
+            // 可空列，老数据留 NULL 就是「没选颜色」，按优先级兜底显示，
+            // 不需要回填。
+            //
+            // 迁移测试是「用当前 schema 建库、再把 user_version 改回旧版」
+            // 来伪造老库的，那种情况下列已经存在，直接 addColumn 会撞
+            // duplicate column（和 v9 建表时同样的理由）。
+            final existing = await customSelect(
+              "SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'color'",
+            ).getSingleOrNull();
+            if (existing == null) {
+              await m.addColumn(tasks, tasks.color);
+            }
           }
         },
       );
