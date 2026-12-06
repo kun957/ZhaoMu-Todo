@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.25';
+const String kAppVersion = '0.19.26';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 101;
+const int kAppBuild = 102;
 
 /// 一条更新内容的类型。
 ///
@@ -78,11 +78,11 @@ class ChangelogEntry {
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
   ChangelogEntry(
-    version: '0.19.25',
+    version: '0.19.26',
     date: '2026-12-06',
-    title: '日历回到整月，点某天进那一天；待办可以上色了',
+    title: '日历回到整月，点某天进那一天',
     summary: '月历重新占满一屏、格子高到放得下带颜色的安排；'
-        '点某一天就进那一天自己的页面，看完再返回。',
+        '点某一天就进那一天自己的页面，看完返回还停在月历上。',
     items: [
       ChangeItem(
         ChangeKind.feature,
@@ -95,19 +95,43 @@ const List<ChangelogEntry> kChangelog = [
         '加新的一条；左右滑就能看前后几天，看完返回还停在月历上。',
       ),
       ChangeItem(
+        ChangeKind.improve,
+        '月历不再和议程挤在同一屏：整月占满一屏，一天的事进那一天看，'
+        '「看全局」和「做事情」彻底分开，格子也因此放得下内容。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '标记色现在铺在整月的格子里：工作一色、生活一色，'
+        '翻月时不用读字就知道这个月被什么占满。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.25',
+    date: '2026-12-06',
+    title: '日历页试了新形态：一行周条 + 当天议程，待办可以上色了',
+    summary: '月历收成一行周条，省下的高度全给了当天议程；'
+        '待办能选一个颜色，月历、周条、清单按同一套色铺开。',
+    items: [
+      ChangeItem(
         ChangeKind.feature,
         '待办可以选颜色了：编辑面板里「颜色」有一排色块，'
         '拿颜色分开工作、生活、学习；不想选就留「不指定」，仍按优先级显示。',
       ),
       ChangeItem(
+        ChangeKind.feature,
+        '日历页右上角新增「月」按钮：点开是整屏月视图，'
+        '一天能摊开几条带颜色的安排，点某一天回到那天的议程。',
+      ),
+      ChangeItem(
         ChangeKind.improve,
-        '同一套颜色贯穿到底：月历里的色条、一天页和清单左边那条竖线，'
+        '同一套颜色贯穿到底：格子的色条、周条的条子、清单左边那条竖线，'
         '都是这条待办的颜色；重复任务生成的下一次也沿用同一个颜色。',
       ),
       ChangeItem(
         ChangeKind.improve,
         '去掉了月历上下拖拽折叠：以前往上推月历和往下滚内容抢同一个手势，'
-        '怎么推都别扭；现在月历只认「左右滑翻月」，上下留给了列表。',
+        '怎么推都别扭；现在日历页只有「左右滑换周」和「上下滚议程」。',
       ),
     ],
   ),
