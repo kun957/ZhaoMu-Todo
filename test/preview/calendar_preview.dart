@@ -15,6 +15,7 @@ import 'package:todo/core/theme.dart';
 import 'package:todo/core/theme_controller.dart';
 import 'package:todo/data/database.dart';
 import 'package:todo/data/device_calendar_service.dart';
+import 'package:todo/core/day.dart';
 import 'package:todo/features/calendar/calendar_page.dart';
 import 'package:todo/features/calendar/calendar_providers.dart';
 import 'package:todo/features/tasks/task_providers.dart';
@@ -172,6 +173,13 @@ void main() {
         sharedPreferencesProvider.overrideWithValue(prefs),
         todayProvider.overrideWith((ref) => _today),
         monthTasksProvider.overrideWith((ref, month) => Stream.value(tasks)),
+        dayTasksProvider.overrideWith(
+          (ref, day) => Stream.value(
+            tasks
+                .where((t) => t.dueAt != null && isSameDay(t.dueAt!, day))
+                .toList(),
+          ),
+        ),
         monthDeviceEventsProvider.overrideWith(
           (ref, month) => Future.value(
             DeviceEventsResult(events: events, calendarCount: 2),
@@ -199,11 +207,22 @@ void main() {
     );
   }
 
-  testWidgets('preview: 日历页（周条 + 当天议程）', (tester) async {
+  testWidgets('preview: 日历页（整月）', (tester) async {
     final container = makeContainer();
     addTearDown(container.dispose);
     await pumpPreview(tester, container, dark: false);
     await captureGolden(tester, 'calendar_events_month');
+  });
+
+  testWidgets('preview: 一天页', (tester) async {
+    final container = makeContainer();
+    addTearDown(container.dispose);
+    await pumpPreview(tester, container, dark: false);
+
+    // 点 17 号进去
+    await tester.tap(find.text('17'));
+    await tester.pumpAndSettle();
+    await captureGolden(tester, 'calendar_day_page');
   });
 
   testWidgets('preview: 日程详情', (tester) async {
@@ -211,21 +230,11 @@ void main() {
     addTearDown(container.dispose);
     await pumpPreview(tester, container, dark: false);
 
-    // 格子里那条（议程面板里也有一条同名）
-    await tester.tap(find.text('产品评审').first);
+    await tester.tap(find.text('17'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('产品评审'));
     await tester.pumpAndSettle();
     await captureGolden(tester, 'calendar_event_detail');
-  });
-
-  testWidgets('preview: 周条 + 全屏月视图', (tester) async {
-    final container = makeContainer();
-    addTearDown(container.dispose);
-    await pumpPreview(tester, container, dark: false);
-    await captureGolden(tester, 'calendar_week_strip');
-
-    await tester.tap(find.byTooltip('打开月视图'));
-    await tester.pumpAndSettle();
-    await captureGolden(tester, 'calendar_month_overview');
   });
 
   testWidgets('preview: 年月选择', (tester) async {
@@ -238,14 +247,14 @@ void main() {
     await captureGolden(tester, 'calendar_month_picker');
   });
 
-  testWidgets('preview: 月视图（深色）', (tester) async {
+  testWidgets('preview: 日历页（深色）', (tester) async {
     final container = makeContainer();
     addTearDown(container.dispose);
     await pumpPreview(tester, container, dark: true);
     await captureGolden(tester, 'calendar_events_month_dark');
 
-    await tester.tap(find.byTooltip('打开月视图'));
+    await tester.tap(find.text('17'));
     await tester.pumpAndSettle();
-    await captureGolden(tester, 'calendar_month_overview_dark');
+    await captureGolden(tester, 'calendar_day_page_dark');
   });
 }

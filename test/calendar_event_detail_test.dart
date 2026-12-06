@@ -2,6 +2,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:todo/core/day.dart';
 import 'package:todo/core/theme_controller.dart';
 import 'package:todo/data/database.dart';
 import 'package:todo/data/device_calendar_service.dart';
@@ -46,6 +47,13 @@ void main() {
         sharedPreferencesProvider.overrideWithValue(prefs),
         todayProvider.overrideWith((ref) => DateTime(2026, 11, 17)),
         monthTasksProvider.overrideWith((ref, month) => Stream.value(tasks)),
+        dayTasksProvider.overrideWith(
+          (ref, day) => Stream.value(
+            tasks
+                .where((t) => t.dueAt != null && isSameDay(t.dueAt!, day))
+                .toList(),
+          ),
+        ),
         monthDeviceEventsProvider.overrideWith(
           (ref, month) => Future.value(
             DeviceEventsResult(events: events, calendarCount: 1),
@@ -79,36 +87,37 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // 开始日显示标题，次日标「续」（时间不进格子，靠 tooltip / 详情查看）；
-    // 17 号的议程面板里也会出现这条，所以标题一共两处
+    // 16 号（开始）和 17 号（延续）各一条色条；月历格子不区分「续」，
+    // 具体时间点和「续」标记进那一天就能看到。
     expect(find.text('通宵上线'), findsNWidgets(2));
-    expect(find.text('续 通宵上线'), findsOneWidget);
   });
 
-  testWidgets('点日程条弹出详情，不会把用户甩去首页', (tester) async {
+  testWidgets('进那一天后点日程条弹出详情，不会把用户甩去首页', (tester) async {
     usePhoneSize(tester);
     await tester.pumpWidget(wrap(events: [overnight]));
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // 格子里那条（议程面板里也有一条同名，取树里靠前的那个）
-    final line = find.text('通宵上线').first;
-    await tester.ensureVisible(line);
-    await tester.tap(line);
+    // 月历格子里点 17 号 → 那一天
+    await tester.tap(find.text('17'));
     await tester.pumpAndSettle();
 
-    // 标题：格子一处 + 议程一处 + 弹层一处
-    expect(find.text('通宵上线'), findsNWidgets(3));
+    // 一天页里点日程卡 → 详情弹层
+    await tester.tap(find.text('通宵上线'));
+    await tester.pumpAndSettle();
+
+    // 标题：一天页一处 + 弹层一处（月历已经在背后，不上屏）
+    expect(find.text('通宵上线'), findsNWidgets(2));
     // 跨天的时间范围
     expect(find.textContaining('22:00 →'), findsOneWidget);
-    // 日历名与地点都在详情里（议程卡片上也有一份，这里认详情里的那两行）
+    // 日历名与地点都在详情里（一天页的卡片上也有一份，这里认详情里的那两行）
     expect(find.textContaining('日历 · 工作日历'), findsOneWidget);
     expect(find.textContaining('地点 · 机房'), findsOneWidget);
     // 数据来源说明
     expect(find.textContaining('来自系统日历'), findsOneWidget);
   });
 
-  testWidgets('月视图里点「+N」回到那天并列出全部', (tester) async {
+  testWidgets('格子里放不下时折成「+N」，点进去能看到全部', (tester) async {
     usePhoneSize(tester);
     await tester.pumpWidget(wrap(
       events: [overnight],
@@ -123,19 +132,16 @@ void main() {
     await tester.pump();
     await tester.pump(const Duration(milliseconds: 300));
 
-    // 周条一格放不下这些内容，「+N」改在全屏月视图里：格子高得多，
-    // 一天能摊开 3 条，「+N」再占一行。
-    await tester.tap(find.byTooltip('打开月视图'));
-    await tester.pumpAndSettle();
-
-    final more = find.text('+3');
+    // 一天 6 条，格子最多摊 3–4 条，剩下的折成「+N」（具体几条随屏高变化，
+    // 这里只认「有个 +N」）
+    final more = find.byWidgetPredicate(
+      (w) => w is Text && (w.data ?? '').startsWith('+'),
+    );
     expect(more, findsOneWidget);
     await tester.tap(more);
     await tester.pumpAndSettle();
 
-    // 点「+N」所在的格子 = 选中那天并回日历页：议程面板本来就在下面，
-    // 不另弹 sheet。待办排在日程前面，5 条待办会把日程那一段挤到屏幕外，
-    // 得先往下滚。
+    // 点格子 = 进那一天，全部内容都在
     expect(find.textContaining('共 6 条'), findsOneWidget);
     expect(find.textContaining('待办 · 5 条'), findsOneWidget);
 

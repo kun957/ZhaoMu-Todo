@@ -105,4 +105,12 @@ void main() {
       reason: '大字体下内容会被裁剪，但绝不能整屏刷 OVERFLOWED',
     );
   });
+
+  testWidgets('矮屏展开本月小结后也不溢出', (tester) async {
+    await pumpAt(tester, const Size(360, 640));
+    // 小结从一行铺成 8 个小块，高度会翻几倍；页面给它设了上限并内部滚动
+    await tester.tap(find.byIcon(Icons.insights_outlined));
+    await tester.pumpAndSettle();
+    expect(tester.takeException(), isNull, reason: '展开小结不该把网格挤到溢出');
+  });
 }

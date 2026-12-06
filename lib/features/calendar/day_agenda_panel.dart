@@ -20,7 +20,8 @@ class DayAgendaPanel extends ConsumerStatefulWidget {
     required this.day,
     required this.tasks,
     required this.events,
-    required this.onOpenDay,
+    this.onOpenDay,
+    this.showTitle = true,
     this.footer,
   });
 
@@ -28,8 +29,14 @@ class DayAgendaPanel extends ConsumerStatefulWidget {
   final List<Task> tasks;
   final List<DeviceEvent> events;
 
-  /// 「进入这一天」：切回首页那天。离开日历要由用户显式点一次。
-  final VoidCallback onOpenDay;
+  /// 「进入这一天」：切回首页那天。
+  ///
+  /// 为 null 时不显示这个入口——它现在是独立的一天页，页面上再放一个
+  /// 「进入这一天」只会让人以为点错了地方。
+  final VoidCallback? onOpenDay;
+
+  /// 是否显示顶部的日期标题。独立的一天页在页头上已经有日期，这里就不重复。
+  final bool showTitle;
 
   /// 底部固定的本月小结。
   final Widget? footer;
@@ -83,21 +90,24 @@ class _DayAgendaPanelState extends ConsumerState<DayAgendaPanel> {
                 child: Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
-                    Text(
-                      headerDateLabel(widget.day),
-                      maxLines: 1,
-                      overflow: TextOverflow.ellipsis,
-                      // 今天不再额外贴一个「今天」小标签：页头已经有今天胶囊，
-                      // 这里再用一次同样的字，既是重复也容易让读屏和测试分不清。
-                      // 用主色标出日期本身就够了。
-                      style: theme.textTheme.titleSmall?.copyWith(
-                        fontWeight: FontWeight.w700,
-                        color: isSameDay(widget.day, ref.watch(todayProvider))
-                            ? scheme.primary
-                            : scheme.onSurface,
+                    if (widget.showTitle) ...[
+                      Text(
+                        headerDateLabel(widget.day),
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        // 今天不再额外贴一个「今天」小标签：页头已经有今天胶囊，
+                        // 这里再用一次同样的字，既是重复也容易让读屏和测试分不清。
+                        // 用主色标出日期本身就够了。
+                        style: theme.textTheme.titleSmall?.copyWith(
+                          fontWeight: FontWeight.w700,
+                          color:
+                              isSameDay(widget.day, ref.watch(todayProvider))
+                                  ? scheme.primary
+                                  : scheme.onSurface,
+                        ),
                       ),
-                    ),
-                    const SizedBox(height: 2),
+                      const SizedBox(height: 2),
+                    ],
                     Text(
                       total == 0
                           ? '没有安排'
@@ -122,8 +132,9 @@ class _DayAgendaPanelState extends ConsumerState<DayAgendaPanel> {
                   padding: EdgeInsets.zero,
                 ),
               ),
-              TextButton(
-                onPressed: widget.onOpenDay,
+              if (widget.onOpenDay != null)
+                TextButton(
+                  onPressed: widget.onOpenDay,
                 style: TextButton.styleFrom(
                   visualDensity: VisualDensity.compact,
                   padding: const EdgeInsets.symmetric(horizontal: 8),

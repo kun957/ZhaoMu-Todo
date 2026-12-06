@@ -1,13 +1,16 @@
-// P1 的两件事：点月份标题选年月、按「待办 / 日程 / 高优先级」筛选。
+// 日历页的两件事：点月份标题选年月、按「待办 / 日程 / 高优先级」筛选。
 //
 // 筛选只改「看到什么」，不动数据：切回「全部」必须原样回来。
+// 月历格子、一天页共用同一个筛选状态，所以两处断言都要看。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:todo/core/day.dart';
 import 'package:todo/core/theme_controller.dart';
 import 'package:todo/data/database.dart';
 import 'package:todo/data/device_calendar_service.dart';
+import 'package:todo/features/calendar/calendar_day_page.dart';
 import 'package:todo/features/calendar/calendar_page.dart';
 import 'package:todo/features/calendar/calendar_providers.dart';
 import 'package:todo/features/tasks/task_providers.dart';
@@ -49,9 +52,16 @@ void main() {
         sharedPreferencesProvider.overrideWithValue(prefs),
         todayProvider.overrideWith((ref) => today),
         monthTasksProvider.overrideWith((ref, month) => Stream.value(tasks)),
+        dayTasksProvider.overrideWith(
+          (ref, day) => Stream.value(
+            tasks
+                .where((t) => t.dueAt != null && isSameDay(t.dueAt!, day))
+                .toList(),
+          ),
+        ),
         monthDeviceEventsProvider.overrideWith(
           (ref, month) => Future.value(
-            DeviceEventsResult(events: events, calendarCount: 1),
+            DeviceEventsResult(events: events, calendarCount: events.length),
           ),
         ),
       ],
@@ -89,7 +99,7 @@ void main() {
     expect(find.text('2026年12月'), findsOneWidget);
   });
 
-  testWidgets('选「日程」只剩系统日程', (tester) async {
+  testWidgets('选「日程」后格子只剩系统日程', (tester) async {
     await pumpPage(
       tester,
       tasks: [_task('a', '写周报'), _task('b', '交复盘', priority: 2)],
@@ -102,15 +112,22 @@ void main() {
         ),
       ],
     );
-    // 默认：待办和日程都在议程里
-    expect(find.textContaining('待办 · 2 条'), findsOneWidget);
-    expect(find.textContaining('系统日历 · 1 条'), findsOneWidget);
+    // 默认：待办和日程都铺在格子里
+    expect(find.text('写周报'), findsWidgets);
+    expect(find.text('产品评审'), findsWidgets);
 
     await tester.tap(find.text('日程'));
     await tester.pumpAndSettle();
 
+    expect(find.text('产品评审'), findsWidgets);
+    expect(find.text('写周报'), findsNothing, reason: '待办应整段消失');
+    expect(find.text('交复盘'), findsNothing);
+
+    // 进入那天：一天页也跟着只留日程
+    await tester.tap(find.text('17'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CalendarDayPage), findsOneWidget);
     expect(find.textContaining('系统日历 · 1 条'), findsOneWidget);
-    expect(find.textContaining('待办 ·'), findsNothing, reason: '待办应整段消失');
     expect(find.text('写周报'), findsNothing);
   });
 
@@ -131,11 +148,9 @@ void main() {
     await tester.tap(find.text('高优先级'));
     await tester.pumpAndSettle();
 
-    expect(find.textContaining('待办 · 1 条'), findsOneWidget);
-    // 格子里一条、议程里一条
     expect(find.text('交复盘'), findsWidgets);
     expect(find.text('写周报'), findsNothing);
-    // 高优先级只看最要紧的待办，会议一并收起，否则格子还是被占满
+    // 高优先级只看最要紧的待办，会议一并收起
     expect(find.text('产品评审'), findsNothing);
   });
 
@@ -161,6 +176,6 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.text('写周报'), findsWidgets);
-    expect(find.textContaining('系统日历 · 1 条'), findsOneWidget);
+    expect(find.text('产品评审'), findsWidgets);
   });
 }

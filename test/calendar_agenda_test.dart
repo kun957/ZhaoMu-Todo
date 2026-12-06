@@ -1,27 +1,31 @@
-// 日历页改成「周条 + 当天议程」之后的回归测试。
+// 日历页「整月网格 + 点某天进独立的一天页」的回归测试。
 //
-// 几件事必须守住：
-// 1) 点日期只换议程，不把人甩回首页；
-// 2) 想去首页要显式点「进入这一天」；
-// 3) 整月概览在独立的全屏月视图里，点一天回来落在那一天；
-// 4) 左右滑动换周，选中日跟着换到那一周的同一天。
+// 守住四件事：
+// 1) 日历页是整月（不再是只有一行周条）；
+// 2) 点某一天进入独立的一天页，返回后仍选中那天；
+// 3) 一天页左右滑能换到相邻的一天；
+// 4) 「今天」把月历拉回本月，且不会切回首页。
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
+import 'package:todo/core/day.dart';
 import 'package:todo/core/theme_controller.dart';
 import 'package:todo/data/database.dart';
 import 'package:todo/data/device_calendar_service.dart';
+import 'package:todo/features/calendar/calendar_day_page.dart';
 import 'package:todo/features/calendar/calendar_page.dart';
 import 'package:todo/features/calendar/calendar_providers.dart';
-import 'package:todo/features/calendar/month_grid.dart';
-import 'package:todo/features/calendar/month_overview_page.dart';
 import 'package:todo/features/tasks/task_providers.dart';
 
 void main() {
   final today = DateTime(2026, 11, 17);
 
-  Future<ProviderContainer> pumpPage(WidgetTester tester) async {
+  Future<ProviderContainer> pumpPage(
+    WidgetTester tester, {
+    List<Task> tasks = const <Task>[],
+    List<DeviceEvent> events = const <DeviceEvent>[],
+  }) async {
     tester.view.physicalSize = const Size(390 * 3, 844 * 3);
     tester.view.devicePixelRatio = 3;
     addTearDown(tester.view.resetPhysicalSize);
@@ -33,12 +37,18 @@ void main() {
       overrides: [
         sharedPreferencesProvider.overrideWithValue(prefs),
         todayProvider.overrideWith((ref) => today),
-        monthTasksProvider.overrideWith(
-          (ref, month) => Stream.value(const <Task>[]),
+        monthTasksProvider.overrideWith((ref, month) => Stream.value(tasks)),
+        // 一天页按「那一天」取待办，测试里直接从同一份数据里筛
+        dayTasksProvider.overrideWith(
+          (ref, day) => Stream.value(
+            tasks
+                .where((t) => t.dueAt != null && isSameDay(t.dueAt!, day))
+                .toList(),
+          ),
         ),
         monthDeviceEventsProvider.overrideWith(
           (ref, month) => Future.value(
-            const DeviceEventsResult(events: [], calendarCount: 0),
+            DeviceEventsResult(events: events, calendarCount: events.length),
           ),
         ),
       ],
@@ -61,75 +71,67 @@ void main() {
     return container;
   }
 
-  testWidgets('日历页只有一行周条，不再有整月网格', (tester) async {
+  testWidgets('日历页是整月网格，不再只显示一周', (tester) async {
     await pumpPage(tester);
 
-    expect(find.byType(WeekStrip), findsOneWidget);
-    // 2026-11-17 所在周是 16–22，同周内的日期都在
-    for (final label in ['16', '17', '18', '22']) {
-      expect(find.text(label), findsWidgets, reason: '周条里应该有 $label');
+    // 同一个月里相隔最远的两个日子都在这一屏：
+    // 17 号是今天，30 号在月末——只显示一周时 30 号不可能出现
+    expect(find.text('17'), findsWidgets);
+    expect(find.text('30'), findsWidgets);
+    // 星期表头齐全
+    for (final label in ['一', '二', '三', '四', '五', '六', '日']) {
+      expect(find.text(label), findsWidgets, reason: '缺少星期 $label');
     }
-    // 下下周的日期不在这一屏，说明确实只画了一周
-    expect(find.text('30'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('点日期只换下方的议程，不切回首页', (tester) async {
+  testWidgets('点某一天进入独立的一天页，返回后仍选中那天', (tester) async {
     final container = await pumpPage(tester);
-    container.read(homeTabProvider.notifier).state = 1;
-    expect(find.text('这一天没有安排'), findsOneWidget);
-
-    await tester.tap(find.text('19'));
-    await tester.pumpAndSettle();
-
-    expect(container.read(homeTabProvider), 1, reason: '点日期不该离开日历页');
-    expect(container.read(selectedDateProvider), DateTime(2026, 11, 19));
-    // 议程标题跟着换到 19 号
-    expect(find.textContaining('11月19日'), findsOneWidget);
-  });
-
-  testWidgets('「进入这一天」才会切回首页', (tester) async {
-    final container = await pumpPage(tester);
-    container.read(homeTabProvider.notifier).state = 1;
-
-    await tester.tap(find.text('进入这一天'));
-    await tester.pumpAndSettle();
-
-    expect(container.read(homeTabProvider), 0);
-    expect(container.read(selectedDateProvider), today);
-  });
-
-  testWidgets('「月」按钮打开全屏月视图，点某天回来落在那天', (tester) async {
-    final container = await pumpPage(tester);
-
-    await tester.tap(find.byTooltip('打开月视图'));
-    await tester.pumpAndSettle();
-
-    expect(find.byType(MonthOverviewPage), findsOneWidget);
-    // 整月铺开：这一屏能看到 11 月 23 日（不在当前周里）
-    expect(find.text('23'), findsOneWidget);
+    expect(find.byType(CalendarDayPage), findsNothing);
 
     await tester.tap(find.text('23'));
     await tester.pumpAndSettle();
 
-    expect(find.byType(MonthOverviewPage), findsNothing, reason: '点完应该回到日历页');
+    expect(find.byType(CalendarDayPage), findsOneWidget, reason: '应该进入一天页');
     expect(container.read(selectedDateProvider), DateTime(2026, 11, 23));
+    // 一天页的页头写着那天的日期
     expect(find.textContaining('11月23日'), findsOneWidget);
-    // 周条也跟着滑到 23 号那一周（20–26）
-    expect(find.text('26'), findsWidgets);
+
+    await tester.tap(find.byTooltip('返回月历'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(CalendarDayPage), findsNothing);
+    expect(container.read(selectedDateProvider), DateTime(2026, 11, 23));
   });
 
-  testWidgets('向左滑动换到下一周，选中日换成同一周的周三', (tester) async {
+  testWidgets('一天页左右滑换到相邻的一天', (tester) async {
     final container = await pumpPage(tester);
-    // 先把选中日定在周三，验证「跟着同一天走」
-    container.read(selectedDateProvider.notifier).state = DateTime(2026, 11, 18);
+
+    await tester.tap(find.text('17'));
+    await tester.pumpAndSettle();
+    expect(find.byType(CalendarDayPage), findsOneWidget);
+
+    await tester.fling(find.byType(PageView), const Offset(-320, 0), 1200);
     await tester.pumpAndSettle();
 
-    await tester.drag(find.byType(PageView), const Offset(-360, 0));
+    expect(container.read(selectedDateProvider), DateTime(2026, 11, 18));
+    expect(find.textContaining('11月18日'), findsOneWidget);
+  });
+
+  testWidgets('点「今天」把月历拉回本月，不会切回首页', (tester) async {
+    final container = await pumpPage(tester);
+    container.read(homeTabProvider.notifier).state = 1;
+    // 先把可见月份和选中日期弄到别的月
+    container.read(visibleMonthProvider.notifier).state = DateTime(2026, 12, 1);
+    container.read(selectedDateProvider.notifier).state = DateTime(2026, 12, 9);
     await tester.pumpAndSettle();
 
-    expect(container.read(selectedDateProvider), DateTime(2026, 11, 25));
-    expect(find.textContaining('11月25日'), findsOneWidget);
-    expect(tester.takeException(), isNull);
+    await tester.tap(find.text('今天'));
+    await tester.pumpAndSettle();
+
+    expect(container.read(homeTabProvider), 1, reason: '「今天」不该把人甩回首页');
+    expect(container.read(selectedDateProvider), today);
+    expect(container.read(visibleMonthProvider), DateTime(2026, 11, 1));
+    expect(find.text('2026年11月'), findsOneWidget);
   });
 }
