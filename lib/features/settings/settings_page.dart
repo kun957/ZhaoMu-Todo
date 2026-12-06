@@ -1159,20 +1159,23 @@ class _AboutTile extends ConsumerWidget {
     final scheme = theme.colorScheme;
     final state = ref.watch(updateCheckProvider);
     final info = state.latest;
+    // 「忽略此版本」后这里也收掉：绿字和小圆点都是催更新的展示，
+    // 用户说的是这一版别再催；下一版发布后照常显示。
+    final showHint = state.showUpdateHint;
 
     return ListTile(
       leading: const Icon(Icons.info_outline),
       title: const Text('关于朝暮Todo'),
       subtitle: Text(
-        state.hasUpdate && info != null
+        showHint && info != null
             ? 'v$kAppVersion · 有新版本 ${info.version}'
             : 'v$kAppVersion',
-        style: state.hasUpdate ? TextStyle(color: scheme.primary) : null,
+        style: showHint ? TextStyle(color: scheme.primary) : null,
       ),
       trailing: Row(
         mainAxisSize: MainAxisSize.min,
         children: [
-          if (state.hasUpdate)
+          if (showHint)
             Container(
               width: 8,
               height: 8,

@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.19';
+const String kAppVersion = '0.19.21';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 95;
+const int kAppBuild = 97;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,41 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.21',
+    date: '2026-12-06',
+    title: '更新弹窗多了「忽略此版本」',
+    summary: '不想更新的那一版，现在点一下就能彻底安静：不再每天弹窗、'
+        '不挂横幅、红点也收掉。等下一版发布，又会正常提醒。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '更新弹窗新增「忽略此版本」：不想更新这一版就点它，之后这一版'
+        '不再主动提醒 —— 不弹更新窗、不挂首页横幅、设置上的红点和绿字'
+        '也一起收掉；只对这一版有效，下次发新版照常提醒。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '「关于」页里被忽略的版本改显示灰色的「已忽略新版本」，'
+        '不再挂「新」徽章催更新；手动「检查更新」不受忽略影响，'
+        '点下去仍会如实报告，想装随时能装。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.20',
+    date: '2026-12-06',
+    title: '「关于」页的检查更新图标不再偏上',
+    summary: '「检查更新」那行有两行副标题时，左边的图标一直贴着标题那行，'
+        '和右边的文字块对不齐；现在改回和整块文字垂直居中。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '「关于」页「检查更新」一行左边的图标改为与整块文字垂直居中'
+        '（以前显示两行副标题时图标偏上），右侧的箭头也一起对齐。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.19',
     date: '2026-12-06',

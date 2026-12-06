@@ -32,8 +32,8 @@ Future<void> _loadFonts() async {
 
 const _notes = [
   '进 App 就弹更新橱窗，这一版改了什么一眼能看到。',
-  '可以选立即更新、稍后更新，或者今天不再提醒。',
-  '自己点「检查更新」时也会弹，但不会给「今天不再提醒」。',
+  '可以选立即更新、稍后更新、今天不再提醒，或者忽略此版本。',
+  '自己点「检查更新」时也会弹，但不给收起提醒的按钮。',
   '更新说明从三条变成了五条。',
   '弹窗里能直接跳到完整的更新说明。',
 ];
@@ -89,7 +89,7 @@ void main() {
 
   Future<void> pumpDialog(
     WidgetTester tester, {
-    required bool allowMuteToday,
+    required bool autoPrompted,
     UpdateInfo info = _info,
     bool dark = false,
     double scale = 1,
@@ -121,7 +121,7 @@ void main() {
       barrierDismissible: !info.force,
       builder: (_) => UpdateDialog(
         info: info,
-        allowMuteToday: allowMuteToday,
+        autoPrompted: autoPrompted,
       ),
     );
     await tester.pumpAndSettle();
@@ -138,20 +138,20 @@ void main() {
     }
   }
 
-  testWidgets('preview: 更新橱窗（自动弹出，含今天不再提醒）', (tester) async {
-    await pumpDialog(tester, allowMuteToday: true);
+  testWidgets('preview: 更新橱窗（自动弹出，含今天不再提醒与忽略此版本）', (tester) async {
+    await pumpDialog(tester, autoPrompted: true);
     await captureGolden(tester, 'update_dialog_auto');
   });
 
   testWidgets('preview: 更新橱窗（手动检查，两个按钮）', (tester) async {
-    await pumpDialog(tester, allowMuteToday: false);
+    await pumpDialog(tester, autoPrompted: false);
     await captureGolden(tester, 'update_dialog_manual');
   });
 
   testWidgets('preview: 更新橱窗（强制更新）', (tester) async {
     await pumpDialog(
       tester,
-      allowMuteToday: true,
+      autoPrompted: true,
       info: const UpdateInfo(
         version: '0.19.15',
         url: 'https://example.com/a.apk',
@@ -165,12 +165,12 @@ void main() {
   });
 
   testWidgets('preview: 更新橱窗（深色）', (tester) async {
-    await pumpDialog(tester, allowMuteToday: true, dark: true);
+    await pumpDialog(tester, autoPrompted: true, dark: true);
     await captureGolden(tester, 'update_dialog_dark');
   });
 
   testWidgets('preview: 更新橱窗（大字号）', (tester) async {
-    await pumpDialog(tester, allowMuteToday: true, scale: 1.4);
+    await pumpDialog(tester, autoPrompted: true, scale: 1.4);
     await captureGolden(tester, 'update_dialog_large_text');
   });
 }

@@ -17,17 +17,21 @@ enum UpdateAction {
 
   /// 今天别再提醒：今天不再弹，横幅也一起收起。
   muteToday,
+
+  /// 忽略此版本：这一版不再主动提醒（弹窗、横幅、红点全停），
+  /// 服务端发了更新的版本才恢复。手动「检查更新」不受影响。
+  ignoreVersion,
 }
 
 /// 弹出更新橱窗。用户点外部或按返回键关掉时返回 null。
 ///
-/// [allowMuteToday] 决定底部要不要出现「今天不再提醒」：只有启动时自动
-/// 发现的更新才给这一项。用户自己点了「检查更新」，本来就是他主动要看，
-/// 再塞一个「今天别提醒我」等于给他一个把按钮按废的选项。
+/// [autoPrompted] 说明这个橱窗是不是启动时自动弹出来的。自动弹的才在底部
+/// 给「今天不再提醒」「忽略此版本」这些收起提醒的出口 —— 用户自己点了
+/// 「检查更新」，本来就是他主动要看，再塞关掉提醒的选项等于把按钮按废。
 Future<UpdateAction?> showUpdateDialog(
   BuildContext context,
   UpdateInfo info, {
-  required bool allowMuteToday,
+  required bool autoPrompted,
   bool stale = false,
 }) {
   return showDialog<UpdateAction>(
@@ -36,7 +40,7 @@ Future<UpdateAction?> showUpdateDialog(
     barrierDismissible: !info.force,
     builder: (_) => UpdateDialog(
       info: info,
-      allowMuteToday: allowMuteToday,
+      autoPrompted: autoPrompted,
       stale: stale,
     ),
   );
@@ -55,14 +59,15 @@ class UpdateDialog extends StatelessWidget {
   const UpdateDialog({
     super.key,
     required this.info,
-    required this.allowMuteToday,
+    required this.autoPrompted,
     this.stale = false,
   });
 
   final UpdateInfo info;
 
-  /// 是否提供「今天不再提醒」。
-  final bool allowMuteToday;
+  /// 这个橱窗是不是启动时自动弹出来的。决定底部要不要出现
+  /// 「今天不再提醒」「忽略此版本」。
+  final bool autoPrompted;
 
   /// 这份信息是上次查到的（这次没连上服务器）。
   final bool stale;
@@ -93,7 +98,7 @@ class UpdateDialog extends StatelessWidget {
                 child: _Body(info: info, stale: stale),
               ),
             ),
-            _Actions(info: info, allowMuteToday: allowMuteToday),
+            _Actions(info: info, autoPrompted: autoPrompted),
           ],
         ),
       ),
@@ -520,10 +525,10 @@ class _NoteBullet extends StatelessWidget {
 
 /// 底部：全宽的「立即更新」+ 一行次要按钮。
 class _Actions extends StatelessWidget {
-  const _Actions({required this.info, required this.allowMuteToday});
+  const _Actions({required this.info, required this.autoPrompted});
 
   final UpdateInfo info;
-  final bool allowMuteToday;
+  final bool autoPrompted;
 
   @override
   Widget build(BuildContext context) {
@@ -560,33 +565,61 @@ class _Actions extends StatelessWidget {
                 child: const Text('立即更新'),
               ),
               // 强制更新时不留任何退路：少一个按钮，就少一次「点掉继续用旧版」
-              if (!info.force)
-                Padding(
-                  padding: const EdgeInsets.only(top: 4),
-                  // 用 Wrap 而不是 Row：1.4 倍字号下两个按钮并排会挤出屏幕，
-                  // Wrap 会自动折成上下两行。
-                  child: Wrap(
-                    alignment: WrapAlignment.center,
-                    spacing: 4,
-                    runSpacing: 0,
+              if (!info.force) ...[
+                const SizedBox(height: 6),
+                // 「稍后更新」单独占一行：三个次要按钮挤一行时，字号一大
+                // 就折成 2+1 歪在中间；分开排之后每行一件事，谁都不挤谁。
+                TextButton(
+                  onPressed: () =>
+                      Navigator.of(context).pop(UpdateAction.later),
+                  style: TextButton.styleFrom(
+                    minimumSize: const Size.fromHeight(44),
+                  ),
+                  child: const Text('稍后更新'),
+                ),
+                // 「今天不再提醒」「忽略此版本」均分底行，中间一条细竖线
+                // 分开点击区（样式对齐上面的横分隔线）。都是收起提醒的
+                // 出口，只有自动弹的橱窗才给：用户没主动问，打扰他了就该能退出。
+                if (autoPrompted)
+                  Row(
                     children: [
-                      TextButton(
-                        onPressed: () =>
-                            Navigator.of(context).pop(UpdateAction.later),
-                        child: const Text('稍后更新'),
-                      ),
-                      if (allowMuteToday)
-                        TextButton(
-                          onPressed: () =>
-                              Navigator.of(context).pop(UpdateAction.muteToday),
+                      Expanded(
+                        child: TextButton(
+                          onPressed: () => Navigator.of(context)
+                              .pop(UpdateAction.muteToday),
                           style: TextButton.styleFrom(
-                            foregroundColor: theme.colorScheme.onSurfaceVariant,
+                            foregroundColor:
+                                theme.colorScheme.onSurfaceVariant,
+                            // 半行不到 140 宽，默认内边距会把「今天不再提醒」
+                            // 挤到折行；收紧一点，1.4 倍字号下也保持一行
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 4),
                           ),
                           child: const Text('今天不再提醒'),
                         ),
+                      ),
+                      Container(
+                        width: 1,
+                        height: 16,
+                        color: theme.colorScheme.outlineVariant
+                            .withValues(alpha: 0.5),
+                      ),
+                      Expanded(
+                        child: TextButton(
+                          onPressed: () => Navigator.of(context)
+                              .pop(UpdateAction.ignoreVersion),
+                          style: TextButton.styleFrom(
+                            foregroundColor:
+                                theme.colorScheme.onSurfaceVariant,
+                            padding:
+                                const EdgeInsets.symmetric(horizontal: 4),
+                          ),
+                          child: const Text('忽略此版本'),
+                        ),
+                      ),
                     ],
                   ),
-                ),
+              ],
             ],
           ),
         ),

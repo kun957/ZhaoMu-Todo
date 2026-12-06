@@ -170,6 +170,8 @@ void main() {
       const state = UpdateCheckState(latest: newer, dismissed: true);
       expect(state.hasUpdate, isTrue);
       expect(state.showBanner, isFalse);
+      // 关的只是横幅：自动弹窗照旧 —— 每天该提醒还是会提醒
+      expect(state.shouldAutoPrompt, isTrue);
 
       const visible = UpdateCheckState(latest: newer);
       expect(visible.showBanner, isTrue);
@@ -220,6 +222,35 @@ void main() {
       expect(state.showBanner, isTrue);
       // 而且不落盘 —— 这个字段只活在本次进程里
       expect(state.copyWith(snoozed: true).snoozed, isTrue);
+    });
+
+    test('「忽略此版本」压住这一版所有主动提醒，新版一来就恢复', () {
+      final state = UpdateCheckState(
+        latest: newer,
+        skippedVersion: newer.version,
+      );
+      expect(state.skipped, isTrue);
+      // 弹窗、横幅、红点全停 —— 用户说的是「这一版别再催」，
+      // 留个常亮的红点等于没听他的
+      expect(state.shouldAutoPrompt, isFalse);
+      expect(state.showBanner, isFalse);
+      expect(state.showUpdateHint, isFalse);
+      // 但事实不否认：手动「检查更新」仍查得到这一版
+      expect(state.hasUpdate, isTrue);
+
+      // 只认这一版：服务端发了更新的版本（忽略记录对不上），提醒全部恢复
+      const next = UpdateInfo(
+        version: '99.0.1',
+        url: 'https://example.com/a.apk',
+      );
+      final upgraded = UpdateCheckState(
+        latest: next,
+        skippedVersion: newer.version,
+      );
+      expect(upgraded.skipped, isFalse);
+      expect(upgraded.shouldAutoPrompt, isTrue);
+      expect(upgraded.showBanner, isTrue);
+      expect(upgraded.showUpdateHint, isTrue);
     });
 
     test('没有新版本时怎么点都不该弹', () {

@@ -1,4 +1,5 @@
-// 「检查更新」这一行的四种状态：没查过、检查中、已是最新、有新版本、失败。
+// 「检查更新」这一行的几种状态：没查过、检查中、已是最新、有新版本、
+// 已忽略、失败。
 //
 // 只测展示层（CheckUpdateTileView）：真发请求要连服务端，测试里没法稳定
 // 复现「检查中 / 失败」，而排版问题恰恰全在这几种状态下出现。
@@ -85,6 +86,23 @@ void main() {
     expect(tester.takeException(), isNull);
   });
 
+  testWidgets('三行状态：图标与整块文字垂直居中，不贴标题那行', (tester) async {
+    await _pump(
+      tester,
+      UpdateCheckState(checkedAt: checkedAt),
+      onTap: () {},
+    );
+    final icon = tester.getRect(find.byIcon(Icons.system_update_outlined));
+    final title = tester.getRect(find.text('检查更新'));
+    final lastLine = tester.getRect(find.textContaining('上次检查'));
+    final textCenter = (title.top + lastLine.bottom) / 2;
+    // isThreeLine 的 ListTile 默认把图标顶到标题那行（偏差 20 像素以上），
+    // 副标题 Column 被有界父级拉撑时图标又会掉到底下（偏差 70 像素）。
+    // 这条断言把两种回归都拦住：现在偏差应为 0，留 6 像素容差防字体度量变化。
+    expect((icon.center.dy - textCenter).abs(), lessThan(6));
+    expect(tester.takeException(), isNull);
+  });
+
   testWidgets('有新版本：说明 + 大小 + 徽章 + 上次检查', (tester) async {
     await _pump(
       tester,
@@ -93,6 +111,24 @@ void main() {
     );
     expect(find.text('新版本 9.9.9 · 46 MB'), findsOneWidget);
     expect(find.text('新'), findsOneWidget);
+    expect(find.text('上次检查：3 分钟前'), findsOneWidget);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('已忽略的版本：灰字说明，不挂徽章不催更新', (tester) async {
+    await _pump(
+      tester,
+      UpdateCheckState(
+        latest: _newer,
+        checkedAt: checkedAt,
+        skippedVersion: _newer.version,
+      ),
+      onTap: () {},
+    );
+    // 事实还在（手动点进来仍看得见这一版），但不再拿徽章和绿字催
+    expect(find.text('已忽略新版本 9.9.9'), findsOneWidget);
+    expect(find.text('新'), findsNothing);
+    expect(find.textContaining('点这里更新'), findsNothing);
     expect(find.text('上次检查：3 分钟前'), findsOneWidget);
     expect(tester.takeException(), isNull);
   });
@@ -157,11 +193,16 @@ void main() {
     expect(taps, 1);
   });
 
-  testWidgets('窄屏大字号下五种状态都不溢出', (tester) async {
+  testWidgets('窄屏大字号下六种状态都不溢出', (tester) async {
     final states = [
       const UpdateCheckState(checking: true),
       UpdateCheckState(checkedAt: checkedAt),
       UpdateCheckState(latest: _newer, checkedAt: checkedAt),
+      UpdateCheckState(
+        latest: _newer,
+        checkedAt: checkedAt,
+        skippedVersion: _newer.version,
+      ),
       UpdateCheckState(checkedAt: checkedAt, error: UpdateCheckError.network),
       UpdateCheckState(
         latest: _newer,

@@ -515,8 +515,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
     final action = await showUpdateDialog(
       context,
       info,
-      // 自动弹的才给「今天不再提醒」：用户没主动问，打扰他了就该有出口
-      allowMuteToday: true,
+      // 自动弹的才给「今天不再提醒」「忽略此版本」：用户没主动问，
+      // 打扰他了就该有出口
+      autoPrompted: true,
     );
     if (!mounted) return;
 
@@ -527,6 +528,8 @@ class _HomeShellState extends ConsumerState<HomeShell>
         notifier.snoozeThisSession();
       case UpdateAction.muteToday:
         await notifier.muteToday();
+      case UpdateAction.ignoreVersion:
+        await notifier.ignoreThisVersion();
       case null:
         // 点外部或返回键关掉：当作「稍后」，但这一版 banner 还挂着
         break;
@@ -640,8 +643,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
     final updateState = ref.watch(updateCheckProvider);
     final showUpdateBanner = index == 0 && updateState.showBanner;
     // 设置 tab 上的小圆点：横幅关掉之后，这是唯一还能发现新版本的地方。
-    // 不看 dismissed：用户关掉的是「横幅」，不是「有新版本」这件事本身。
-    final settingsDot = updateState.hasUpdate;
+    // 不看 dismissed / 今天不再提醒：那两个关的是「提醒」，红点是「有新版本」
+    // 这件事本身；「忽略此版本」是冲着这一版来的，红点一起收。
+    final settingsDot = updateState.showUpdateHint;
     final hasHint = showBackupHint || showUpdateBanner;
 
     final pages = IndexedStack(index: index, children: _pages);

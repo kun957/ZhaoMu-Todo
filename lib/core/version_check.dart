@@ -257,6 +257,7 @@ class UpdateCheckState {
     this.dismissed = false,
     this.mutedOn,
     this.snoozed = false,
+    this.skippedVersion,
   });
 
   final UpdateInfo? latest;
@@ -279,9 +280,24 @@ class UpdateCheckState {
   /// 否则「稍后」会变成「永远不再提」，用户就真的把更新忘了。
   final bool snoozed;
 
+  /// 用户点过「忽略此版本」的那一个版本号；null 表示没点过。
+  ///
+  /// 只认「这一版」：服务端发了更新的版本（版本号对不上）就自动恢复提醒，
+  /// 不会把「忽略」变成「以后都不更新」。
+  final String? skippedVersion;
+
   /// 有比当前版本更新的版本。
   bool get hasUpdate =>
       latest != null && compareVersions(latest!.version, kAppVersion) > 0;
+
+  /// 当前这版正好是用户说「忽略」的那一版。
+  bool get skipped => latest != null && skippedVersion == latest!.version;
+
+  /// 「有新版本」的主动提示（红点、绿字、「新」徽章）要不要显示。
+  ///
+  /// 和 [hasUpdate] 的区别：忽略只收掉催更新的展示，事实本身不否认 ——
+  /// 手动「检查更新」仍然如实报告这一版，想装随时能装。
+  bool get showUpdateHint => hasUpdate && !skipped;
 
   /// 今天已经被要求过「别再提醒」。
   bool get mutedToday {
@@ -293,14 +309,16 @@ class UpdateCheckState {
   /// 首页顶部要不要挂横幅。
   ///
   /// 「今天不再提醒」会一起把横幅收起来：用户点那个按钮的意思是「今天别
-  /// 主动提醒我」，横幅紧接着又挂在页顶上，等于没听他的。
-  bool get showBanner => hasUpdate && !dismissed && !mutedToday;
+  /// 主动提醒我」，横幅紧接着又挂在页顶上，等于没听他的。「忽略此版本」
+  /// 同理且更进一步 —— 那一版的横幅直接不挂。
+  bool get showBanner => hasUpdate && !dismissed && !mutedToday && !skipped;
 
   /// 该不该自动弹出更新橱窗。
   ///
   /// 只在「启动时自动查到」这条路上看这个；用户自己点「检查更新」时不看 ——
   /// 他刚要求看结果，没有再压着的道理。
-  bool get shouldAutoPrompt => hasUpdate && !mutedToday && !snoozed;
+  bool get shouldAutoPrompt =>
+      hasUpdate && !mutedToday && !snoozed && !skipped;
 
   UpdateCheckState copyWith({
     UpdateInfo? latest,
@@ -309,6 +327,7 @@ class UpdateCheckState {
     bool? dismissed,
     String? mutedOn,
     bool? snoozed,
+    String? skippedVersion,
     UpdateCheckError? error,
     bool clearError = false,
   }) {
@@ -319,6 +338,7 @@ class UpdateCheckState {
       dismissed: dismissed ?? this.dismissed,
       mutedOn: mutedOn ?? this.mutedOn,
       snoozed: snoozed ?? this.snoozed,
+      skippedVersion: skippedVersion ?? this.skippedVersion,
       // `error ?? this.error` 清不掉旧值，所以清空要单独说一声
       error: clearError ? null : (error ?? this.error),
     );
@@ -350,6 +370,7 @@ class UpdateCheckController extends StateNotifier<UpdateCheckState> {
   static const String _resultKey = 'update_latest_result';
   static const String _ignoredKey = 'update_ignored_version';
   static const String _mutedOnKey = 'update_muted_on';
+  static const String _skippedKey = 'update_skipped_version';
 
   static const Duration _interval = Duration(hours: 6);
   static const Duration _timeout = Duration(seconds: 6);
@@ -379,6 +400,7 @@ class UpdateCheckController extends StateNotifier<UpdateCheckState> {
       checkedAt: checkedAt,
       dismissed: latest != null && ignored == latest.version,
       mutedOn: prefs.getString(_mutedOnKey),
+      skippedVersion: prefs.getString(_skippedKey),
     );
   }
 
@@ -434,6 +456,7 @@ class UpdateCheckController extends StateNotifier<UpdateCheckState> {
         checkedAt: now,
         dismissed: ignored == info.version,
         mutedOn: _prefs.getString(_mutedOnKey),
+        skippedVersion: _prefs.getString(_skippedKey),
         // 「稍后」只压住那一次的提醒：查出来的还是同一版就保持沉默，
         // 真发了新版（版本号变了）就该重新弹一次。
         snoozed: state.latest?.version == info.version && state.snoozed,
@@ -470,6 +493,18 @@ class UpdateCheckController extends StateNotifier<UpdateCheckState> {
   ///
   /// 不落盘是有意的：这是「待会儿再说」，不是「以后都别提醒」。
   void snoozeThisSession() => state = state.copyWith(snoozed: true);
+
+  /// 用户点了「忽略此版本」：这一版不再主动提醒 —— 不弹橱窗、不挂首页横幅、
+  /// 红点绿字也一起收掉，到下一版发布才恢复。
+  ///
+  /// 和「今天不再提醒」的区别是范围：那个只管当天，这个认版本号。手动
+  /// 「检查更新」不受影响 —— 用户自己问的，照样如实回答。
+  Future<void> ignoreThisVersion() async {
+    final info = state.latest;
+    if (info == null) return;
+    state = state.copyWith(skippedVersion: info.version);
+    await _prefs.setString(_skippedKey, info.version);
+  }
 
   /// 当前平台在检查接口里的名字；不支持的平台返回 null。
   static String? _platformKey() {

@@ -38,12 +38,12 @@ class CheckUpdateTile extends ConsumerWidget {
     // 有新版就先给详情：这次没连上也照样给，之前查到的版本仍然值得装，
     // 只是要在弹窗里说清楚「这是上次的结果」。
     if (state.hasUpdate && info != null) {
-      // 手动检查不给「今天不再提醒」：这条路本来就是用户主动要走，
-      // 再给一个「今天别提醒我」只会让他把刚点过的按钮按废。
+      // 手动检查不给「今天不再提醒」「忽略此版本」：这条路本来就是用户
+      // 主动要走，再给一个「今天别提醒我」只会让他把刚点过的按钮按废。
       final action = await showUpdateDialog(
         context,
         info,
-        allowMuteToday: false,
+        autoPrompted: false,
         stale: state.failed,
       );
       if (action == UpdateAction.download && context.mounted) {
@@ -108,23 +108,32 @@ class CheckUpdateTileView extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final scheme = theme.colorScheme;
-    final hasUpdate = state.hasUpdate;
+    // 催更新的展示（绿字、图标变色、「新」徽章）看 showUpdateHint：
+    // 用户点过「忽略此版本」后事实还在（下面文字仍如实写「已忽略」），
+    // 但不再拿颜色和徽章催他。
+    final showHint = state.showUpdateHint;
     final thirdLine = _thirdLine(state);
 
     return ListTile(
-      // 只有真的有两行副标题时才占三行高度，否则下面会空出一截
-      isThreeLine: thirdLine != null,
+      // 这一行最多时是「标题 + 两行副标题」，图标要和整块文字垂直居中：
+      // 不用 isThreeLine —— 那个标志把高度钉在 88，还会把 leading/trailing
+      // 顶到标题那行（Material 三行列表的规范），两行副标题时就对不齐了。
+      // titleAlignment 显式写 center，以后就算有人加回 isThreeLine 也不会贴顶。
+      titleAlignment: ListTileTitleAlignment.center,
       leading: Icon(
         Icons.system_update_outlined,
-        color: hasUpdate ? scheme.primary : null,
+        color: showHint ? scheme.primary : null,
       ),
       title: const Text('检查更新'),
       subtitle: Column(
+        // 收紧：不然遇到有界高度的父级（测试、弹窗）时 Column 会被拉到
+        // 撑满，ListTile 按撑满后的高度去摆图标，又会偏。
+        mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Text(
             _mainText(state),
-            style: hasUpdate ? TextStyle(color: scheme.primary) : null,
+            style: showHint ? TextStyle(color: scheme.primary) : null,
           ),
           if (thirdLine != null)
             Padding(
@@ -147,7 +156,7 @@ class CheckUpdateTileView extends StatelessWidget {
           : Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (hasUpdate)
+                if (showHint)
                   Container(
                     padding:
                         const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
@@ -179,6 +188,9 @@ class CheckUpdateTileView extends StatelessWidget {
 
     final info = state.latest;
     if (state.hasUpdate && info != null) {
+      // 已忽略的版本只做记录，不再催：文字说清楚是「已忽略」，用户点进来
+      // 手动检查照样能查到它、也照样能装。
+      if (state.skipped) return '已忽略新版本 ${info.version}';
       final size = formatUpdateSize(info.size);
       return size.isEmpty
           ? '新版本 ${info.version}，点这里更新'
