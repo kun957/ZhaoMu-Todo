@@ -87,12 +87,19 @@ void main() {
 
   testWidgets('点某一天进入独立的一天页，返回后仍选中那天', (tester) async {
     final container = await pumpPage(tester);
+    // 站在「日历」tab 上（首页 0 / 日历 1）：点某天绝不能把人甩回首页
+    container.read(homeTabProvider.notifier).state = 1;
     expect(find.byType(CalendarDayPage), findsNothing);
 
     await tester.tap(find.text('23'));
     await tester.pumpAndSettle();
 
     expect(find.byType(CalendarDayPage), findsOneWidget, reason: '应该进入一天页');
+    expect(
+      container.read(homeTabProvider),
+      1,
+      reason: '点某天只是压一层新页面，不该切到首页 tab',
+    );
     expect(container.read(selectedDateProvider), DateTime(2026, 11, 23));
     // 一天页的页头写着那天的日期
     expect(find.textContaining('11月23日'), findsOneWidget);
@@ -101,6 +108,7 @@ void main() {
     await tester.pumpAndSettle();
 
     expect(find.byType(CalendarDayPage), findsNothing);
+    expect(container.read(homeTabProvider), 1, reason: '返回后还在日历 tab');
     expect(container.read(selectedDateProvider), DateTime(2026, 11, 23));
   });
 
