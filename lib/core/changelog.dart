@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.18';
+const String kAppVersion = '0.19.19';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 94;
+const int kAppBuild = 95;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,33 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.19',
+    date: '2026-12-06',
+    title: '下载更新可以切到后台了，进度条在通知栏',
+    summary: '以前点「立即更新」就得盯着弹窗等，切去别的 App 下载就断了。'
+        '现在可以放心去干别的：下载继续，进度条显示在通知栏，'
+        '下完通知变成「点此安装」，回到应用也会自动弹出安装界面。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '点「立即更新」后切到后台，下载不会中断：进度条挂在通知栏，'
+        '能看到已下载大小和百分比；下完通知变成「点此安装」，'
+        '点它直接打开系统安装界面，回到应用里也会自动弹出。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '更新弹窗的按钮说清楚了各自的作用：下载中主按钮是「去后台下载」'
+        '（关掉窗口但下载继续），旁边才是「取消下载」；'
+        '包下好后可以直接点「安装」，不用等自动弹。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '下载中的提示从「请保持应用在前台」改成「可以放心切到后台」——'
+        '这句以前是限制，现在不是了。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.18',
     date: '2026-12-06',

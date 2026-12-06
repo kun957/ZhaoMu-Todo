@@ -2,30 +2,18 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/apk_updater.dart';
+import '../../core/update_download_manager.dart';
 import '../../core/version_check.dart';
 
-/// 更新流程走到哪一步了。
-enum InstallPhase {
-  /// 正在查「能不能装」（要不要用户先去开权限）。
-  checking,
-
-  /// 用户还没允许「安装未知应用」，等他去设置里打开。
-  needPermission,
-
-  /// 正在下载安装包。
-  downloading,
-
-  /// 下载完了，已交给系统安装器，等用户在系统弹框里点「安装」。
-  installing,
-
-  /// 没成：网络、空间、安装器任何一个环节挂了。
-  failed,
-}
+// InstallPhase 的主人是 UpdateDownloadManager（下载不随弹窗生死），这里
+// re-export 出去，测试和展示层继续从本文件拿，不用改 import。
+export '../../core/update_download_manager.dart' show InstallPhase;
 
 /// 弹出「下载 + 安装」的过程窗口。
 ///
 /// 不可点外部关闭：下载跑到一半被误关，用户就只剩一个进度条残影，不知道
-/// 到底装没装。要退出有明确的「取消」按钮。
+/// 到底装没装。要退出有明确的按钮 —— 「去后台下载」（下载继续，进度挪到
+/// 通知栏）或「取消下载」（真的停）。
 Future<void> showUpdateInstallDialog(
   BuildContext context,
   UpdateInfo info,
@@ -63,184 +51,106 @@ Future<void> startUpdateInstall(BuildContext context, UpdateInfo info) async {
     );
 }
 
-/// 过程窗口本体：跑下载、管状态、把状态交给 [UpdateInstallView] 画。
+/// 过程窗口本体：只做「听 [UpdateDownloadManager] 的状态 + 接按钮」。
+///
+/// 下载归 manager 跑，弹窗开开关关都影响不到它 —— 用户把弹窗关掉只是把
+/// 进度挪到通知栏看，包照下不误；下完自动拉起系统安装界面，或通知点「安装」。
 ///
 /// 拆分方式和设置页的 `CheckUpdateTile` / `CheckUpdateTileView` 一致：
-/// 带状态的这层只做流程，纯展示的那层能单独出预览图、单独测五种状态在
+/// 带状态的这层只做流程，纯展示的那层能单独出预览图、单独测各种状态在
 /// 360 宽 + 1.4 倍字号下会不会挤爆。
 class UpdateInstallDialog extends StatefulWidget {
-  const UpdateInstallDialog({super.key, required this.info, this.updater});
+  const UpdateInstallDialog({super.key, required this.info, this.manager});
 
   final UpdateInfo info;
 
-  /// 测试时注入假的下载器；正常不传，内部自己建一个。
-  final ApkUpdater? updater;
+  /// 测试时注入假的协调器；正常不传，用全局单例。
+  final UpdateDownloadManager? manager;
 
   @override
   State<UpdateInstallDialog> createState() => _UpdateInstallDialogState();
 }
 
 class _UpdateInstallDialogState extends State<UpdateInstallDialog> {
-  late final ApkUpdater _updater = widget.updater ?? ApkUpdater();
-
-  InstallPhase _phase = InstallPhase.checking;
-  int _received = 0;
-  int? _total;
-  String _message = '';
-  DateTime _startedAt = DateTime.now();
-
-  /// 用户点了「取消」。下载循环每收一块就查一次，用来断开连接。
-  bool _stopped = false;
+  UpdateDownloadManager get _manager =>
+      widget.manager ?? UpdateDownloadManager.instance;
 
   @override
   void initState() {
     super.initState();
+    _manager.state.addListener(_onChange);
     // 别在 initState 里直接 await：第一帧还没画出来，弹窗会白屏一下。
-    WidgetsBinding.instance.addPostFrameCallback((_) => _begin());
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _manager.start(widget.info);
+    });
+  }
+
+  void _onChange() {
+    if (mounted) setState(() {});
   }
 
   @override
   void dispose() {
-    // 只有自己建的才关：注进来的那个归测试管，关掉会让后面的断言没法跑
-    if (widget.updater == null) _updater.dispose();
+    _manager.state.removeListener(_onChange);
+    // 关键：下载不随弹窗停。关掉弹窗只是把进度挪到通知栏（见 manager 注释）。
     super.dispose();
   }
 
-  Future<void> _begin() async {
-    // 先问权限再下载：下完 45 MB 才发现装不了，白等一场，
-    // 而且用户还得重新回来点一次。
-    final allowed = await _updater.canInstallPackages();
-    if (!mounted) return;
-    if (!allowed) {
-      setState(() => _phase = InstallPhase.needPermission);
-      return;
-    }
-    await _download();
-  }
+  /// 「去后台下载」/「关闭」：窗口走了，下载不停。
+  void _dismiss() => Navigator.of(context).pop();
 
-  Future<void> _download() async {
-    setState(() {
-      _phase = InstallPhase.downloading;
-      _message = '';
-      _stopped = false;
-      _startedAt = DateTime.now();
-      _total = widget.info.size;
-      _received = 0;
-    });
-
-    try {
-      final file = await _updater.download(
-        widget.info,
-        shouldStop: () => _stopped,
-        onProgress: (received, total) {
-          if (!mounted) return;
-          setState(() {
-            _received = received;
-            _total = total ?? _total;
-          });
-        },
-      );
-      if (!mounted || _stopped) return;
-
-      setState(() => _phase = InstallPhase.installing);
-      final result = await _updater.install(file);
-      if (!mounted) return;
-
-      switch (result) {
-        case InstallResult.installed:
-          // 系统安装器已经盖在上面了，这里留着只会成为背景里的一层空壳
-          Navigator.of(context).pop();
-          break;
-        case InstallResult.needPermission:
-          setState(() => _phase = InstallPhase.needPermission);
-          break;
-        case InstallResult.failed:
-          setState(() {
-            _phase = InstallPhase.failed;
-            _message = '没能打开系统安装器。可以改用浏览器下载，或到「设置 → 应用」里手动安装。';
-          });
-          break;
-        case InstallResult.unsupported:
-          setState(() {
-            _phase = InstallPhase.failed;
-            _message = '这个平台不支持应用内更新，请到官网下载。';
-          });
-          break;
-      }
-    } on ApkUpdateFailure catch (err) {
-      if (!mounted) return;
-      setState(() {
-        _phase = InstallPhase.failed;
-        _message = err.message;
-      });
-    }
+  /// 「取消下载」：这才是真的停，通知也一起撤。
+  void _cancelDownload() {
+    _manager.cancel();
+    Navigator.of(context).pop();
   }
 
   Future<void> _openPermissionSettings() async {
-    final opened = await _updater.openInstallPermissionSettings();
+    final opened = await _manager.openPermissionSettings();
     if (!mounted) return;
     if (!opened) {
-      setState(() {
-        _phase = InstallPhase.failed;
-        _message = '没能打开系统设置。请手动到「设置 → 应用 → 特殊权限 → 安装未知应用」里允许本应用。';
-      });
-      return;
+      _manager.failWith(
+        '没能打开系统设置。请手动到「设置 → 应用 → 特殊权限 → 安装未知应用」里允许本应用。',
+      );
     }
-    // 用户可能开了，也可能没开就返回。不在这里瞎猜，让他回来点一下
-    // 「继续」—— 点的时候再查一次真实状态，比等 onResume 更可靠。
-    setState(() => _message = '打开开关后回到这里，点「继续下载」就会接着装。');
-  }
-
-  Future<void> _resumeAfterPermission() async {
-    final allowed = await _updater.canInstallPackages();
-    if (!mounted) return;
-    if (!allowed) {
-      setState(() => _message = '这个开关还是关着的。允许之后再点一次「继续下载」。');
-      return;
-    }
-    await _download();
   }
 
   Future<void> _openBrowser() async {
     final opened = await openDownloadPage(widget.info.url);
     if (!mounted) return;
     if (!opened) {
-      setState(() {
-        _phase = InstallPhase.failed;
-        _message = '没能打开浏览器。可以手动访问 ${widget.info.url}';
-      });
+      _manager.failWith('没能打开浏览器。可以手动访问 ${widget.info.url}');
     }
   }
 
-  void _cancel() {
-    _stopped = true;
-    Navigator.of(context).pop();
-  }
-
-  void _retry() => _download();
-
   /// 平均速度，用来区分「慢」和「卡死了」。拿不到就开始时的 0。
   String _speedText() {
-    if (_phase != InstallPhase.downloading || _received <= 0) return '';
-    final seconds = DateTime.now().difference(_startedAt).inMilliseconds / 1000;
+    final s = _manager.state.value;
+    if (s.phase != InstallPhase.downloading || s.received <= 0) return '';
+    final startedAt = s.startedAt;
+    if (startedAt == null) return '';
+    final seconds = DateTime.now().difference(startedAt).inMilliseconds / 1000;
     if (seconds < 1) return '';
-    final bytesPerSecond = _received / seconds;
+    final bytesPerSecond = s.received / seconds;
     final text = formatUpdateSize(bytesPerSecond.round());
     return text.isEmpty ? '' : '$text/s';
   }
 
   @override
   Widget build(BuildContext context) {
+    final s = _manager.state.value;
     return UpdateInstallView(
-      phase: _phase,
-      version: widget.info.version,
-      received: _received,
-      total: _total,
+      phase: s.phase,
+      version: s.version.isEmpty ? widget.info.version : s.version,
+      received: s.received,
+      total: s.total,
       speed: _speedText(),
-      message: _message,
-      onCancel: _cancel,
-      onRetry: _retry,
-      onContinue: _resumeAfterPermission,
+      message: s.message,
+      onDismiss: _dismiss,
+      onCancelDownload: _cancelDownload,
+      onInstall: _manager.installNow,
+      onRetry: _manager.retry,
+      onContinue: _manager.resumeAfterPermission,
       onOpenSettings: _openPermissionSettings,
       onOpenBrowser: _openBrowser,
     );
@@ -257,7 +167,9 @@ class UpdateInstallView extends StatelessWidget {
     required this.total,
     required this.speed,
     required this.message,
-    required this.onCancel,
+    required this.onDismiss,
+    required this.onCancelDownload,
+    required this.onInstall,
     required this.onRetry,
     required this.onContinue,
     required this.onOpenSettings,
@@ -270,7 +182,15 @@ class UpdateInstallView extends StatelessWidget {
   final int? total;
   final String speed;
   final String message;
-  final VoidCallback onCancel;
+
+  /// 关掉窗口，下载继续（「去后台下载」/「关闭」）。
+  final VoidCallback onDismiss;
+
+  /// 停掉下载并关掉窗口（「取消下载」）。
+  final VoidCallback onCancelDownload;
+
+  /// 把下好的包交给系统安装器。
+  final VoidCallback onInstall;
   final VoidCallback onRetry;
   final VoidCallback onContinue;
   final VoidCallback onOpenSettings;
@@ -315,7 +235,9 @@ class UpdateInstallView extends StatelessWidget {
               padding: const EdgeInsets.fromLTRB(20, 12, 20, 16),
               child: _Actions(
                 phase: phase,
-                onCancel: onCancel,
+                onDismiss: onDismiss,
+                onCancelDownload: onCancelDownload,
+                onInstall: onInstall,
                 onRetry: onRetry,
                 onContinue: onContinue,
                 onOpenSettings: onOpenSettings,
@@ -343,9 +265,11 @@ class _Header extends StatelessWidget {
     final onColor = scheme.onPrimaryContainer;
 
     final (icon, title) = switch (phase) {
-      InstallPhase.checking => (Icons.system_update_alt, '准备更新'),
+      InstallPhase.idle || InstallPhase.checking =>
+        (Icons.system_update_alt, '准备更新'),
       InstallPhase.needPermission => (Icons.verified_user_outlined, '还需要一步授权'),
       InstallPhase.downloading => (Icons.downloading, '正在下载新版本'),
+      InstallPhase.ready => (Icons.download_done, '新版本已下载'),
       InstallPhase.installing => (Icons.install_mobile_outlined, '正在打开安装程序'),
       InstallPhase.failed => (Icons.error_outline, '更新没有完成'),
     };
@@ -435,6 +359,7 @@ class _Body extends StatelessWidget {
     );
 
     switch (phase) {
+      case InstallPhase.idle:
       case InstallPhase.checking:
         return _paragraph(context, '正在检查安装权限…', muted);
 
@@ -504,7 +429,27 @@ class _Body extends StatelessWidget {
             const SizedBox(height: 12),
             _paragraph(
               context,
-              '下载过程中请保持应用在前台，切到后台可能会被系统暂停。',
+              '可以放心切到后台：下载会继续，进度显示在通知栏；'
+              '下完会通知你点「安装」，回到应用也会自动弹出安装界面。',
+              muted,
+            ),
+          ],
+        );
+
+      case InstallPhase.ready:
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            _paragraph(
+              context,
+              '安装包已经下载好了，随时可以装。',
+              theme.textTheme.bodyMedium?.copyWith(height: 1.5),
+            ),
+            const SizedBox(height: 10),
+            _paragraph(
+              context,
+              '点「安装」打开系统安装界面；或者下拉通知栏，点那条「点此安装」。',
               muted,
             ),
           ],
@@ -517,7 +462,7 @@ class _Body extends StatelessWidget {
           children: [
             _paragraph(
               context,
-              '安装包已下载完成，正在打开系统安装界面。',
+              '正在打开系统安装界面。',
               theme.textTheme.bodyMedium?.copyWith(height: 1.5),
             ),
             const SizedBox(height: 10),
@@ -559,7 +504,9 @@ class _Body extends StatelessWidget {
 class _Actions extends StatelessWidget {
   const _Actions({
     required this.phase,
-    required this.onCancel,
+    required this.onDismiss,
+    required this.onCancelDownload,
+    required this.onInstall,
     required this.onRetry,
     required this.onContinue,
     required this.onOpenSettings,
@@ -567,7 +514,9 @@ class _Actions extends StatelessWidget {
   });
 
   final InstallPhase phase;
-  final VoidCallback onCancel;
+  final VoidCallback onDismiss;
+  final VoidCallback onCancelDownload;
+  final VoidCallback onInstall;
   final VoidCallback onRetry;
   final VoidCallback onContinue;
   final VoidCallback onOpenSettings;
@@ -577,14 +526,16 @@ class _Actions extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
 
-    // 主按钮：这一步最该做的事
+    // 主按钮：这一步最该做的事。
+    // downloading 给「去后台下载」而不是「取消」：用户最常见的意图是去干别的，
+    // 不是放弃更新 —— 下载在后台继续，关掉窗口不等于取消。
     final (primaryLabel, primaryAction) = switch (phase) {
-      InstallPhase.needPermission =>
-        ('去打开开关', onOpenSettings),
-      InstallPhase.downloading => ('取消', onCancel),
-      InstallPhase.installing => ('关闭', onCancel),
+      InstallPhase.idle || InstallPhase.checking => ('取消', onCancelDownload),
+      InstallPhase.needPermission => ('去打开开关', onOpenSettings),
+      InstallPhase.downloading => ('去后台下载', onDismiss),
+      InstallPhase.ready => ('安装', onInstall),
+      InstallPhase.installing => ('关闭', onDismiss),
       InstallPhase.failed => ('重试', onRetry),
-      InstallPhase.checking => ('取消', onCancel),
     };
 
     return Column(
@@ -599,26 +550,40 @@ class _Actions extends StatelessWidget {
           ),
           child: Text(primaryLabel),
         ),
-        // 次要入口：授权页给「已开好，继续」，其余给「用浏览器下载」。
-        // 用 Wrap 而不是 Row —— 1.4 倍字号下两个按钮并排会挤出屏幕。
+        // 次要入口。用 Wrap 而不是 Row —— 1.4 倍字号下两个按钮并排会挤出屏幕。
         Wrap(
           alignment: WrapAlignment.center,
           spacing: 4,
-          children: [
-            if (phase == InstallPhase.needPermission)
+          children: switch (phase) {
+            InstallPhase.needPermission => [
               TextButton(
                 onPressed: onContinue,
                 child: const Text('已经打开了，继续下载'),
-              )
-            else if (phase != InstallPhase.installing)
+              ),
+            ],
+            InstallPhase.downloading || InstallPhase.ready => [
               TextButton(
-                onPressed: onOpenBrowser,
+                onPressed: onCancelDownload,
                 style: TextButton.styleFrom(
                   foregroundColor: theme.colorScheme.onSurfaceVariant,
                 ),
-                child: const Text('用浏览器下载'),
+                child: const Text('取消下载'),
               ),
-          ],
+            ],
+            InstallPhase.installing => <Widget>[],
+            InstallPhase.idle ||
+            InstallPhase.checking ||
+            InstallPhase.failed =>
+              [
+                TextButton(
+                  onPressed: onOpenBrowser,
+                  style: TextButton.styleFrom(
+                    foregroundColor: theme.colorScheme.onSurfaceVariant,
+                  ),
+                  child: const Text('用浏览器下载'),
+                ),
+              ],
+          },
         ),
       ],
     );

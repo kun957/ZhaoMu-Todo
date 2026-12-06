@@ -191,6 +191,39 @@ class MainActivity : FlutterActivity() {
                     "canInstallPackages" -> result.success(canInstallPackages())
                     "openInstallPermissionSettings" ->
                         result.success(openInstallPermissionSettings())
+                    // 更新下载的后台通知：下载在 Dart 跑，服务只挂进度条通知。
+                    "updateNotifyStart" -> {
+                        UpdateDownloadService.start(this, call.argument<String>("version"))
+                        result.success(null)
+                    }
+                    "updateNotifyProgress" -> {
+                        UpdateDownloadService.progress(
+                            this,
+                            call.argument<Number>("received")?.toLong() ?: 0L,
+                            call.argument<Number>("total")?.toLong() ?: 0L,
+                        )
+                        result.success(null)
+                    }
+                    "updateNotifyComplete" -> {
+                        UpdateDownloadService.complete(
+                            this,
+                            call.argument<String>("path"),
+                            call.argument<String>("version"),
+                        )
+                        result.success(null)
+                    }
+                    "updateNotifyFail" -> {
+                        UpdateDownloadService.fail(
+                            this,
+                            call.argument<String>("message"),
+                            call.argument<String>("version"),
+                        )
+                        result.success(null)
+                    }
+                    "updateNotifyStop" -> {
+                        UpdateDownloadService.stop(this)
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }

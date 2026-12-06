@@ -1,12 +1,13 @@
 // 下载 / 安装过程窗口的布局与按钮语义。
 //
 // 这里只测纯展示层 UpdateInstallView：它被拆出来就是为了能不进网络、不进
-// 原生通道，把五种状态各自摆一遍。真正跑下载的那层（UpdateInstallDialog）
+// 原生通道，把各种状态各自摆一遍。真正跑下载的那层（UpdateInstallDialog）
 // 依赖 path_provider 和 Android 通道，在桌面测试环境里根本起不来，硬测
-// 只会得到一堆假的通过。
+// 只会得到一堆假的通过。下载流程本身在 test/update_download_manager_test.dart
+// 里用假的下载器测。
 //
 // 重点检查两件事：
-//   1. 360 宽 + 1.4 倍字号下五种状态都不溢出 —— 这行字最长、按钮最多；
+//   1. 360 宽 + 1.4 倍字号下每种状态都不溢出 —— 这行字最长、按钮最多；
 //   2. 每种状态给的按钮是不是那一步该做的事，别让用户在两个都能点的
 //      按钮之间猜。
 import 'package:flutter_test/flutter_test.dart';
@@ -15,7 +16,9 @@ import 'package:todo/features/update/update_install_dialog.dart';
 
 /// 记录哪个回调被点了。
 class _Taps {
-  int cancel = 0;
+  int dismiss = 0;
+  int cancelDownload = 0;
+  int install = 0;
   int retry = 0;
   int continueDownload = 0;
   int settings = 0;
@@ -52,12 +55,14 @@ Future<_Taps> _pump(
       home: Scaffold(
         body: UpdateInstallView(
           phase: phase,
-          version: '0.19.17',
+          version: '0.19.19',
           received: received,
           total: total,
           speed: speed,
           message: message,
-          onCancel: () => taps.cancel++,
+          onDismiss: () => taps.dismiss++,
+          onCancelDownload: () => taps.cancelDownload++,
+          onInstall: () => taps.install++,
           onRetry: () => taps.retry++,
           onContinue: () => taps.continueDownload++,
           onOpenSettings: () => taps.settings++,
@@ -115,13 +120,36 @@ void main() {
     expect(bar.value, isNull);
   });
 
-  testWidgets('下载中给「取消」，不给「重试」', (tester) async {
+  testWidgets('下载中主按钮是「去后台下载」（关窗不停），另有「取消下载」', (tester) async {
     final taps = await _pump(tester, phase: InstallPhase.downloading);
     expect(find.text('重试'), findsNothing);
-    expect(find.text('用浏览器下载'), findsOneWidget);
+    expect(find.text('用浏览器下载'), findsNothing);
 
-    await tester.tap(find.text('取消'));
-    expect(taps.cancel, 1);
+    // 主按钮：关掉窗口但下载继续 —— 用户最常见的意图是去干别的，不是放弃。
+    await tester.tap(find.text('去后台下载'));
+    expect(taps.dismiss, 1);
+    expect(taps.cancelDownload, 0);
+
+    await tester.tap(find.text('取消下载'));
+    expect(taps.cancelDownload, 1);
+  });
+
+  testWidgets('下载中那句话告诉用户可以切后台、进度在通知栏', (tester) async {
+    await _pump(tester, phase: InstallPhase.downloading);
+    expect(find.textContaining('切到后台'), findsOneWidget);
+    expect(find.textContaining('通知栏'), findsOneWidget);
+  });
+
+  testWidgets('已下好时主按钮是「安装」，另有「取消下载」', (tester) async {
+    final taps = await _pump(tester, phase: InstallPhase.ready);
+    expect(find.text('安装'), findsOneWidget);
+    expect(find.text('取消下载'), findsOneWidget);
+
+    await tester.tap(find.text('安装'));
+    expect(taps.install, 1);
+
+    await tester.tap(find.text('取消下载'));
+    expect(taps.cancelDownload, 1);
   });
 
   testWidgets('没开权限时主按钮是去开开关，另有「继续下载」', (tester) async {
@@ -161,7 +189,7 @@ void main() {
     expect(find.text('关闭'), findsOneWidget);
 
     await tester.tap(find.text('关闭'));
-    expect(taps.cancel, 1);
+    expect(taps.dismiss, 1);
   });
 
   testWidgets('窄屏横过来（320 宽）也不溢出', (tester) async {

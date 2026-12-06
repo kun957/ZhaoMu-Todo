@@ -263,6 +263,41 @@ class ApkUpdater {
     }
   }
 
+  // ---- 后台下载通知：下载在 Dart 跑，通知条由原生 UpdateDownloadService 挂 ----
+  //
+  // 这五个方法只是把状态转告给原生通知，任何一个失败都不该影响下载本身，
+  // 所以全部静默吞掉 PlatformException / MissingPluginException（测试环境）。
+
+  /// 挂上「正在下载」的常驻通知（进度条）。
+  Future<void> notifyDownloadStart(String version) =>
+      _notify('updateNotifyStart', {'version': version});
+
+  /// 刷新通知上的进度。[total] 为 null 时通知走不确定态。
+  Future<void> notifyDownloadProgress(int received, int? total) => _notify(
+      'updateNotifyProgress', {'received': received, 'total': total ?? 0});
+
+  /// 下载完成：通知换成「点此安装」，点击直接拉起系统安装界面。
+  Future<void> notifyDownloadComplete(String path, String version) =>
+      _notify('updateNotifyComplete', {'path': path, 'version': version});
+
+  /// 下载失败：通知报一句原因，点开回 App。
+  Future<void> notifyDownloadFail(String message, String version) =>
+      _notify('updateNotifyFail', {'message': message, 'version': version});
+
+  /// 撤掉下载通知（用户取消，或安装器已经拉起、无需再挂）。
+  Future<void> notifyDownloadStop() => _notify('updateNotifyStop', {});
+
+  Future<void> _notify(String method, Map<String, Object?> args) async {
+    if (!supported) return;
+    try {
+      await _appChannel.invokeMethod<void>(method, args);
+    } on PlatformException {
+      // 原生侧的任何异常都只是通知没了，下载还要继续
+    } on MissingPluginException {
+      // 测试环境没有原生通道
+    }
+  }
+
   void dispose() => _client.close();
 
   Future<Directory> _updateDir() async {
