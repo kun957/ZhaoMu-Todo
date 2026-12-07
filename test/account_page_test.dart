@@ -218,7 +218,11 @@ void main() {
     final mock = MockClient((request) async {
       switch (request.url.path) {
         case '/account/kdf':
-          kdfQuery = request.url.queryParameters;
+          // 登录迁移时还会用 token 再查一次 kdf（无 identifier），别覆盖掉
+          // 这里要断言的「登录前按账号查 salt」那一次。
+          if (request.url.queryParameters['identifier']?.isNotEmpty == true) {
+            kdfQuery = request.url.queryParameters;
+          }
           return _json(<String, dynamic>{
             'version': 1,
             'salt': 'c2FsdA==',
@@ -233,6 +237,9 @@ void main() {
             'spaceId': 'space-1',
             'token': 'tok-email-login',
           });
+        case '/account/e2ee/enable':
+          // 存量明文账号登录时会自动开加密；让迁移走完，别用 404 打断。
+          return _json(<String, dynamic>{'version': 1, 'e2ee': true});
         default:
           return http.Response('not found', 404);
       }
@@ -248,7 +255,8 @@ void main() {
     await tester.ensureVisible(find.text('登录'));
     await tester.pumpAndSettle();
     await tester.tap(find.text('登录'));
-    for (var i = 0; i < 40; i++) {
+    // 存量账号登录后会跑一次自动加密迁移，比原来多几个异步步骤，多泵几帧。
+    for (var i = 0; i < 120; i++) {
       await tester.pump(const Duration(milliseconds: 50));
       if (find.text('登录账号').evaluate().isEmpty) break;
     }
@@ -266,6 +274,87 @@ void main() {
       reason: '登录请求也要保留 username，兼容旧 worker',
     );
     expect(find.text('登录账号'), findsNothing, reason: '登录成功后页面应关闭');
+  });
+
+  testWidgets('存量明文账号登录时自动开加密，用户不用做任何设置', (tester) async {
+    var enableCalls = 0;
+    Map<String, dynamic>? enableBody;
+
+    final mock = MockClient((request) async {
+      switch (request.url.path) {
+        case '/account/kdf':
+          return _json(<String, dynamic>{
+            'version': 1,
+            'salt': 'c2FsdA==',
+            'iterations': 1,
+            'e2ee': false,
+          });
+        case '/account/login':
+          // 存量账号：服务端说没加密，login 也不带 DEK。
+          return _json(<String, dynamic>{
+            'version': 1,
+            'username': 'alice',
+            'spaceId': 'space-1',
+            'token': 'tok-legacy',
+          });
+        case '/account/e2ee/enable':
+          enableCalls++;
+          enableBody = _body(request);
+          return _json(<String, dynamic>{'version': 1, 'e2ee': true});
+        default:
+          return http.Response('not found', 404);
+      }
+    });
+
+    await pumpAccountPage(tester, mock: mock, mode: AccountMode.login);
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'alice');
+    await tester.enterText(fields.at(1), 'password123');
+    await tester.ensureVisible(find.text('登录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('登录'));
+    for (var i = 0; i < 120; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      if (find.text('登录账号').evaluate().isEmpty) break;
+    }
+
+    expect(enableCalls, 1, reason: '存量明文账号登录应无感开启加密');
+    expect(enableBody?['verifier'], isNotEmpty, reason: '用登录密码算 verifier 让服务端核对');
+    expect(enableBody?['dekWrapped'], isNotEmpty, reason: '用登录密码包一份 DEK 上行');
+    expect(find.text('登录账号'), findsNothing, reason: '迁移不能阻断登录');
+  });
+
+  testWidgets('服务端不支持加密时保持明文，不阻断登录', (tester) async {
+    final mock = MockClient((request) async {
+      switch (request.url.path) {
+        case '/account/kdf':
+          // 老部署没有 /account/kdf：返回 404。
+          return http.Response('not found', 404);
+        case '/account/login':
+          return _json(<String, dynamic>{
+            'version': 1,
+            'username': 'alice',
+            'spaceId': 'space-1',
+            'token': 'tok-legacy',
+          });
+        default:
+          return http.Response('not found', 404);
+      }
+    });
+
+    await pumpAccountPage(tester, mock: mock, mode: AccountMode.login);
+    final fields = find.byType(TextField);
+    await tester.enterText(fields.at(0), 'alice');
+    await tester.enterText(fields.at(1), 'password123');
+    await tester.ensureVisible(find.text('登录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('登录'));
+    for (var i = 0; i < 120; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      if (find.text('登录账号').evaluate().isEmpty) break;
+    }
+
+    expect(find.text('登录账号'), findsNothing, reason: '服务端不支持加密也要能登录');
   });
 
   testWidgets('注册时用户名带 @ 会被拦下，并指向邮箱那一栏', (tester) async {

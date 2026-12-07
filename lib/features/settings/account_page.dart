@@ -5,12 +5,14 @@ import 'package:material_ui/material_ui.dart';
 
 import '../../core/official_server.dart';
 import '../../core/theme_controller.dart';
+import '../../data/attachment_sync.dart';
 import '../../data/database.dart';
 import '../../data/space.dart';
 import '../../data/space_store.dart';
 import '../../data/space_transfer.dart';
 import '../../data/sync_client.dart';
 import '../../data/sync_controller.dart';
+import '../../data/sync_service.dart';
 import '../../data/sync_store.dart';
 import '../tasks/task_providers.dart';
 import 'email_recover_page.dart';
@@ -268,10 +270,36 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       }
       await ref.read(activeSpaceProvider.notifier).switchTo(target);
       await ref.read(syncControllerProvider.notifier).refresh();
-      // 顺手拉一次订阅状态：新注册的账号是「未开通」，登录的老账号是剩余
-      // 天数。不 await —— 账号已经建好/登进来了，别让一次网络请求卡住页面
-      // 关闭；syncNow 自己会捕获错误（失败只记在同步状态里）。
-      unawaited(ref.read(syncControllerProvider.notifier).syncNow());
+
+      // 存量明文账号在登录这一步无感升级到加密：新注册账号在注册时就已经
+      // 建好 DEK（见 SyncClient.register），只有老账号的云端还是明文。
+      // 登录刚好手上有密码，用它现算一把 DEK 包好上行，再把本地数据全量
+      // 重推成密文。
+      //
+      // 和 syncNow 一起放进 unawaited：包 DEK 要跑 10 万次 PBKDF2，加上
+      // 网络往返，低端机可能要几秒。账号已经建好/登进来了，不该让用户卡在
+      // 登录页等这些 —— 迁移在后台静默完成，不弹窗、不询问。顺序仍是先加密
+      // 再同步（迁移失败也照常同步），失败下次登录再试。
+      //
+      // **必须在 unawaited 之前把依赖取出来**：登录成功后本页会 pop，widget
+      // 随之 dispose；后台任务在 await 之后再去 `ref.read` / 碰 `_baseUrl`
+      // 都会失败（`_baseUrl` 控制器已被 dispose）。下面只捕获实例，不碰 ref。
+      final service = ref.read(syncServiceProvider);
+      final attachments = ref.read(attachmentSyncProvider);
+      final controller = ref.read(syncControllerProvider.notifier);
+      unawaited(() async {
+        if (!session.e2ee) {
+          await _ensureEncryption(
+            targetStore: targetStore,
+            baseUrl: baseUrl,
+            password: password,
+            token: session.token,
+            service: service,
+            attachments: attachments,
+          );
+        }
+        await controller.syncNow();
+      }());
 
       // 绑定账号时邮箱已经填了，这里立刻发码验证：邮箱是忘记密码唯一的
       // 找回途径，能验证就别留到以后。
@@ -303,6 +331,47 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     } finally {
       client?.close();
       if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  /// 让存量明文账号在登录时无感升级到端到端加密。
+  ///
+  /// 新注册账号的 DEK 在注册时已经建好，不会走到这里；只有老账号的云端
+  /// 还是明文。登录这一步手上刚好有密码 —— 包 DEK 的 KEK 就从它派生，
+  /// 服务端会用 verifier 核对，密码错就拒绝，不会包出一把打不开的钥匙。
+  ///
+  /// 这是一次性迁移：开启后把本地所有行、所有图片标记重推成密文。过程是
+  /// 静默的，不弹窗也不询问 —— 用户不需要知道「数据加密」这个词。失败
+  /// （网络断了、服务端是老部署不支持 kdf）就保持明文、下次登录再试，
+  /// 绝不阻断登录本身。
+  /// 参数里的 [service] / [attachments] / [baseUrl] 都由调用方在页面还活着时
+  /// 取好传进来 —— 这个方法在登录页 pop 之后才跑完，那时不能再碰 `ref` 或
+  /// `_baseUrl` 控制器。
+  Future<void> _ensureEncryption({
+    required SyncStore targetStore,
+    required String baseUrl,
+    required String password,
+    required String token,
+    required SyncService service,
+    required AttachmentSync attachments,
+  }) async {
+    final client = _newClient(baseUrl, token);
+    try {
+      final material = await client.enableEncryption(password: password);
+      await targetStore.saveCipher(
+        dekBase64: material.dekBase64,
+        kdfSalt: material.kdfSalt,
+        kdfIterations: material.kdfIterations,
+      );
+      await targetStore.saveRemoteE2ee(true);
+      await service.requeueAllRows();
+      await attachments.requeueAll();
+    } on SyncApiException {
+      // 老服务端没有 /account/kdf，没有加密能力：保持明文，这是能做的最好结果。
+    } catch (_) {
+      // 网络抖动等：下次登录再试。绝不因迁移失败把人挡在门外。
+    } finally {
+      client.close();
     }
   }
 

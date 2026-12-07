@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.31';
+const String kAppVersion = '0.19.32';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 107;
+const int kAppBuild = 108;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,25 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.32',
+    date: '2026-12-07',
+    title: '云端数据默认加密，不用再手动开启',
+    summary: '数据加密改成默认开启、后台自动完成：注册和登录时自动把待办和图片'
+        '加密后再上传，设置里不再需要自己找开关。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '待办内容和笔记图片现在一律端到端加密后再上传，服务器只存密文；'
+        '以前手动开加密的开关从「账号安全」里去掉了 —— 默认就开，不用也不会关。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '老账号原本是明文同步的，现在下次登录时会自动在后台升级成加密，'
+        '无需任何手动操作，已有的任务和图片会重新以密文上传一遍。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.31',
     date: '2026-12-07',

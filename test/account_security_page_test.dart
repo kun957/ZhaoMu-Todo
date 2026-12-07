@@ -242,6 +242,79 @@ void main() {
     expect(find.text('重新生成恢复码'), findsNothing);
     expect(find.textContaining('没绑邮箱就找不回密码'), findsOneWidget);
   });
+
+  testWidgets('云端已加密但本机没有密钥时，改密被拦下，避免旧数据解不开', (tester) async {
+    // 云端加密（remoteE2ee=true）但本机没有 DEK —— 邮箱重置后的新设备常见。
+    SharedPreferences.setMockInitialValues(<String, Object>{
+      'sync_base_url': 'https://sync.test',
+      'sync_token': 'tok-1',
+      'sync_device_id': 'device-1',
+      'sync_account_name': 'alice',
+      'sync_e2ee_remote': true,
+    });
+
+    var passwordCalls = 0;
+    final mock = MockClient((request) async {
+      switch (request.url.path) {
+        case '/account/me':
+          return _json(<String, dynamic>{
+            'version': 1,
+            'username': 'alice',
+            'spaceId': 'space-1',
+            'email': 'alice@example.com',
+            'emailVerified': true,
+            'devices': <dynamic>[],
+          });
+        case '/account/password':
+          passwordCalls++;
+          return _json(<String, dynamic>{'version': 1, 'ok': true});
+        default:
+          return http.Response('not found', 404);
+      }
+    });
+
+    await pumpSecurityPage(tester, mock: mock);
+
+    await tester.tap(find.text('修改密码'));
+    await tester.pump(const Duration(milliseconds: 300));
+
+    expect(passwordCalls, 0, reason: '没有密钥时不该发出改密请求');
+    expect(find.text('新密码'), findsNothing, reason: '不该弹出改密输入框');
+    expect(
+      find.textContaining('还没拿到加密密钥'),
+      findsOneWidget,
+      reason: '要明确告诉用户原因',
+    );
+  });
+
+  testWidgets('数据加密不再暴露开关：默认开启，用户无从关闭', (tester) async {
+    final mock = MockClient((request) async {
+      switch (request.url.path) {
+        case '/account/me':
+          return _json(<String, dynamic>{
+            'version': 1,
+            'username': 'alice',
+            'spaceId': 'space-1',
+            'email': 'alice@example.com',
+            'emailVerified': true,
+            'devices': <dynamic>[],
+          });
+        default:
+          return http.Response('not found', 404);
+      }
+    });
+
+    await pumpSecurityPage(tester, mock: mock);
+
+    expect(find.text('数据加密'), findsNothing, reason: '开关入口不能出现在设置里');
+    expect(find.text('开启'), findsNothing);
+    expect(find.text('解锁'), findsNothing);
+    // 邮箱、改密码、退出登录、注销这些入口还在。
+    expect(find.text('邮箱'), findsOneWidget);
+    expect(find.text('修改密码'), findsOneWidget);
+    expect(find.text('退出登录'), findsOneWidget);
+    expect(find.text('注销账号'), findsOneWidget);
+  });
 }
 
 /// 根路由上直接 pop 会把 Navigator 弄空，所以用一个按钮把页面 push 进去。
