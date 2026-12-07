@@ -142,6 +142,14 @@ const MAX_CHANGES_PER_PUSH = 100;
 const MAX_PULL_LIMIT = 500;
 const MAX_PULL_DEFAULT = 200;
 
+/**
+ * IN 查询每批最多几个 id。D1 每条查询的绑定参数上限是 100，
+ * 这条语句还要绑 space_id 和 kind 两个，所以只放 98 个 id。
+ * 一批 push 最多 100 条、且可能全是同一个 kind，不分块就会撞上限 500。
+ * 分块只是拆查询，结果全部合并，吞吐和语义都不变。
+ */
+const MAX_LOOKUP_IDS = 98;
+
 /** 变更流至少保留这么多条，保证新设备全量拉完之后还能接上增量。 */
 const KEEP_MIN_CHANGES = 500;
 
@@ -1622,15 +1630,20 @@ async function handlePush(req: Request, env: Env, spaceId: string): Promise<Resp
   for (const kind of new Set(incoming.map((c) => c.kind))) {
     const ids = [...new Set(incoming.filter((c) => c.kind === kind).map((c) => c.id))];
     if (ids.length === 0) continue;
-    const placeholders = ids.map(() => '?').join(',');
-    const { results } = await env.DB.prepare(
-      `SELECT id, rev, payload, deleted
-         FROM records
-        WHERE space_id = ? AND kind = ? AND id IN (${placeholders})`,
-    )
-      .bind(spaceId, kind, ...ids)
-      .all<StoredRecord>();
-    for (const row of results) stored.set(`${kind}:${row.id}`, row);
+    // 按 MAX_LOOKUP_IDS 分块查：每块只绑 98 + 2 个参数，结果合并进同一张表。
+    // 原来的写法在一批 100 条全是同一 kind 时会绑 102 个参数，D1 直接报错。
+    for (let i = 0; i < ids.length; i += MAX_LOOKUP_IDS) {
+      const chunk = ids.slice(i, i + MAX_LOOKUP_IDS);
+      const placeholders = chunk.map(() => '?').join(',');
+      const { results } = await env.DB.prepare(
+        `SELECT id, rev, payload, deleted
+           FROM records
+          WHERE space_id = ? AND kind = ? AND id IN (${placeholders})`,
+      )
+        .bind(spaceId, kind, ...chunk)
+        .all<StoredRecord>();
+      for (const row of results) stored.set(`${kind}:${row.id}`, row);
+    }
   }
 
   const accepted: string[] = [];
