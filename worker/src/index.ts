@@ -2078,6 +2078,11 @@ interface AccountRow {
 
 interface AccountBody {
   username?: unknown;
+  /**
+   * 登录标识：可以是用户名，也可以是邮箱（含 @ 当邮箱）。
+   * 新客户端发这个字段；老客户端仍发 username，两个都读。
+   */
+  identifier?: unknown;
   password?: unknown;
   oldPassword?: unknown;
   newPassword?: unknown;
@@ -2177,6 +2182,82 @@ async function loadAccountBySpace(
   }
 }
 
+/**
+ * 账号或邮箱的规范化：两者都只做「去首尾空格 + 转小写」。
+ *
+ * 用户名的规则见 USERNAME_RE，邮箱见 EMAIL_RE —— 两边的大小写口径一致，
+ * 所以这里可以共用一套，不会出现「邮箱能查到、用户名查不到」的不一致。
+ */
+function normalizeIdentifier(raw: string): string {
+  return raw.trim().toLowerCase();
+}
+
+/** 账号行的选择列。带加密字段的查询失败时退回老列，见下面的注释。 */
+const ACCOUNT_COLUMNS =
+  'id, username, password_hash, salt, iterations, space_id';
+
+/**
+ * 按邮箱读账号，**只认已验证的邮箱**（email_verified = 1）。
+ *
+ * 为什么只认已验证：注册时邮箱要和验证码一起过关才写库，但发信失败等
+ * 情况下可能留下「填了邮箱、没验证」的行。让未验证邮箱也能登录，
+ * 等于谁先填上这个地址谁就能收走账号 —— 必须排除。
+ *
+ * 老库没跑 0003 迁移时 email 列不存在，SELECT 会直接报错；这里把它
+ * 当成「查不到」，让邮箱登录自然退化成不可用，而不是把登录接口整个 500。
+ */
+async function loadAccountByEmail(
+  env: Env,
+  email: string,
+): Promise<(AccountRow & Partial<E2eeRow>) | null> {
+  try {
+    return await env.DB.prepare(
+      `SELECT ${ACCOUNT_COLUMNS},
+              e2ee, dek_wrapped, kdf_salt, kdf_iterations
+         FROM accounts WHERE email = ? AND email_verified = 1`,
+    )
+      .bind(email)
+      .first<AccountRow & E2eeRow>();
+  } catch {
+    try {
+      return await env.DB.prepare(
+        `SELECT ${ACCOUNT_COLUMNS}
+           FROM accounts WHERE email = ? AND email_verified = 1`,
+      )
+        .bind(email)
+        .first<AccountRow>();
+    } catch {
+      return null;
+    }
+  }
+}
+
+/**
+ * 按「账号或邮箱」读账号：登录和取盐共用这一个入口。
+ *
+ * 判据只有一条：**含 @ 就当邮箱**，否则当用户名。
+ *
+ * 用户名规则是 /^[a-z0-9_]{3,32}$/，结构上不允许 @（注册接口也会拒绝），
+ * 所以两种标识天然互斥 —— 数据库里不可能存在「既是用户名又是邮箱」的
+ * 字符串，也就不需要「优先试哪个」这种排序逻辑。
+ *
+ * 含 @ 但不像合法邮箱（例如 `a@`）时**直接当查不到**，不回退去用户名
+ * 表里碰运气：回退会让「这串到底是账号还是邮箱」不可判定，也给了构造
+ * 输入绕开限流的口子。
+ */
+async function loadAccountByIdentifier(
+  env: Env,
+  raw: string,
+): Promise<(AccountRow & Partial<E2eeRow>) | null> {
+  const value = normalizeIdentifier(raw);
+  if (!value) return null;
+  if (value.includes('@')) {
+    if (!EMAIL_RE.test(value)) return null;
+    return loadAccountByEmail(env, value);
+  }
+  return loadAccountByUsername(env, value);
+}
+
 async function readBody(req: Request): Promise<AccountBody> {
   try {
     const data = await req.json();
@@ -2225,7 +2306,8 @@ function registrationOpen(env: Env): boolean {
  * GET /account/kdf —— 下发 PBKDF2 盐和迭代次数（公开值，泄漏无害）。
  *
  * 客户端拿它在本地算 verifier，再上行登录 —— 口令因此不必离开设备。
- * 用户名不存在时返回一个由用户名决定的**稳定假盐**：形状和真盐一样，
+ * 标识可以是用户名，也可以是邮箱（含 @ 当邮箱，只认已验证的）。
+ * 账号不存在时返回一个由标识决定的**稳定假盐**：形状和真盐一样，
  * 攻击者没法靠这个接口枚举账号。
  */
 async function handleKdf(
@@ -2233,8 +2315,13 @@ async function handleKdf(
   env: Env,
   auth: Auth | null,
 ): Promise<Response> {
-  const username = normalizeUsername(url.searchParams.get('username') ?? '');
-  if (!username && !auth) return json({ error: 'unauthorized' }, 401);
+  // 新客户端传 identifier（账号或邮箱），老客户端仍传 username。
+  const identifier = normalizeIdentifier(
+    url.searchParams.get('identifier') ??
+      url.searchParams.get('username') ??
+      '',
+  );
+  if (!identifier && !auth) return json({ error: 'unauthorized' }, 401);
 
   let row: {
     salt: string;
@@ -2244,14 +2331,14 @@ async function handleKdf(
     kdf_salt?: string | null;
     kdf_iterations?: number | null;
   } | null = null;
-  if (username) {
-    row = await loadAccountByUsername(env, username);
+  if (identifier) {
+    row = await loadAccountByIdentifier(env, identifier);
   } else if (auth) {
     row = await loadAccountBySpace(env, auth.spaceId);
   }
 
   if (!row) {
-    const fake = await sha256Hex(`zhaomu-kdf:${username || 'anon'}`);
+    const fake = await sha256Hex(`zhaomu-kdf:${identifier || 'anon'}`);
     const bytes = new Uint8Array(16);
     for (let i = 0; i < 16; i++) {
       bytes[i] = Number.parseInt(fake.slice(i * 2, i * 2 + 2), 16);
@@ -2269,9 +2356,9 @@ async function handleKdf(
     salt: row.salt,
     iterations: row.iterations,
     e2ee: (row.e2ee ?? 0) === 1,
-    // 只有「拿着 token 查自己」才回密钥材料。按用户名公开查时**不给**：
+    // 只有「拿着 token 查自己」才回密钥材料。按标识公开查时**不给**：
     // wrappedDEK + 公开盐能让攻击者离线爆破口令，等于绕开登录限流。
-    ...(auth && !username
+    ...(auth && !identifier
       ? {
           dekWrapped: row.dek_wrapped ?? '',
           kdfSalt: row.kdf_salt ?? '',
@@ -2595,18 +2682,27 @@ async function handleRegister(req: Request, env: Env): Promise<Response> {
 /**
  * POST /account/login —— 换一枚本设备的 token。
  *
- * 失败一律回同一句「用户名或密码不正确」：回「用户不存在」等于送攻击者
- * 一个用户名枚举接口。
+ * 标识可以是**用户名，也可以是邮箱**（含 @ 就当邮箱，见
+ * loadAccountByIdentifier）。新客户端把字段叫 `identifier`；老客户端仍发
+ * `username`，这里两个都读，老客户端的行为完全不变。
+ *
+ * 失败一律回同一句「账号/邮箱或密码不正确」：回「用户不存在」等于送攻击者
+ * 一个枚举接口。
  */
 async function handleLogin(req: Request, env: Env): Promise<Response> {
   const body = await readBody(req);
-  const username = normalizeUsername(text(body.username));
+  const identifier = normalizeIdentifier(
+    text(body.identifier) || text(body.username),
+  );
   const password = text(body.password);
   const deviceId = text(body.deviceId);
   const deviceName = text(body.deviceName);
   const ip = clientIp(req);
 
-  const lockedUntil = await checkLoginGate(env, username, ip);
+  // 限流按「用户填的那个标识」计数。同一账号用用户名和邮箱登录会各算一份，
+  // 这是有意的：查库之前拿不到 spaceId，硬要合并就得先查库再限流，等于
+  // 给枚举开了口子。两种标识各自被限住，已经够用。
+  const lockedUntil = await checkLoginGate(env, identifier, ip);
   if (lockedUntil > Date.now()) {
     const minutes = Math.max(1, Math.ceil((lockedUntil - Date.now()) / 60000));
     return json(
@@ -2618,7 +2714,7 @@ async function handleLogin(req: Request, env: Env): Promise<Response> {
     );
   }
 
-  const account = await loadAccountByUsername(env, username);
+  const account = await loadAccountByIdentifier(env, identifier);
 
   // 两种登录方式都收：新客户端上行 verifier（口令没离开设备），
   // 老客户端仍上行 password，由服务端派生后比对。
@@ -2631,7 +2727,7 @@ async function handleLogin(req: Request, env: Env): Promise<Response> {
     );
     ok = ok && !!account;
   } else {
-    // 用户名不存在也照跑一遍 PBKDF2：快速失败等于告诉对方这个名字没注册。
+    // 账号不存在也照跑一遍 PBKDF2：快速失败等于告诉对方这个标识没注册。
     const iterations = account?.iterations ?? (await passwordIterations(env));
     const salt = account?.salt ?? DUMMY_SALT;
     const computed = await derivePassword(password, salt, iterations);
@@ -2639,14 +2735,14 @@ async function handleLogin(req: Request, env: Env): Promise<Response> {
   }
 
   if (!ok) {
-    await recordLoginFailure(env, username, ip);
+    await recordLoginFailure(env, identifier, ip);
     return json(
-      { error: 'invalid_credentials', message: '用户名或密码不正确' },
+      { error: 'invalid_credentials', message: '账号/邮箱或密码不正确' },
       401,
     );
   }
 
-  await clearLoginFailures(env, username, ip);
+  await clearLoginFailures(env, identifier, ip);
   const token = await issueToken(env, account!.space_id, deviceId, deviceName);
   return json({
     version: 1,
@@ -4041,6 +4137,8 @@ interface AdminAccountRow {
   email_verified: number;
   space_id: string;
   created_at: number;
+  /** 管理端备注：标记朋友 / 熟人，App 不读写。迁移 0012 之前为 null。 */
+  note: string | null;
   plan: string | null;
   expires_at: number | null;
   source: string | null;
@@ -4059,21 +4157,22 @@ async function handleSearchAccounts(env: Env, url: URL): Promise<Response> {
   try {
     const { results } = await env.DB.prepare(
       `SELECT a.id, a.username, a.email, a.email_verified, a.space_id, a.created_at,
-              s.plan, s.expires_at, s.source
+              a.note, s.plan, s.expires_at, s.source
          FROM accounts a
          LEFT JOIN subscriptions s ON s.space_id = a.space_id
-        WHERE (? = '' OR a.username LIKE ? OR a.email LIKE ? OR a.space_id = ?)
+        WHERE (? = '' OR a.username LIKE ? OR a.email LIKE ? OR a.space_id = ?
+                OR a.note LIKE ?)
         ORDER BY a.created_at DESC
         LIMIT 20`,
     )
-      .bind(q, like, like, q)
+      .bind(q, like, like, q, like)
       .all<AdminAccountRow>();
     rows = results;
   } catch {
-    // subscriptions 表还没建：退化成只查账号，订阅一律当「未开通」。
+    // subscriptions / note 列还没建：退化成只查老列，订阅当「未开通」、备注空。
     const { results } = await env.DB.prepare(
       `SELECT id, username, email, email_verified, space_id, created_at,
-              NULL AS plan, 0 AS expires_at, NULL AS source
+              NULL AS note, NULL AS plan, 0 AS expires_at, NULL AS source
          FROM accounts
         WHERE (? = '' OR username LIKE ? OR email LIKE ? OR space_id = ?)
         ORDER BY created_at DESC
@@ -4093,6 +4192,7 @@ async function handleSearchAccounts(env: Env, url: URL): Promise<Response> {
       emailVerified: row.email_verified === 1,
       spaceId: row.space_id,
       createdAt: row.created_at,
+      note: row.note ?? '',
       source: row.source ?? '',
       subscription:
         row.expires_at && row.expires_at > 0
@@ -4100,6 +4200,54 @@ async function handleSearchAccounts(env: Env, url: URL): Promise<Response> {
           : null,
     })),
   });
+}
+
+/**
+ * POST /billing/note —— 给账号写管理端备注（标记「这是我朋友 / 熟人」）。
+ *
+ * 用户多了以后光看用户名认不出人，备注只服务管理面板：App 不读也不写这一列。
+ * 走 /billing/* 的 adminPaths，和核销、加天数一样要 ADMIN_TOKEN / 面板 cookie。
+ *
+ * 定位口径和 /billing/grant 一致：优先 spaceId，其次 username。
+ * note 是纯文本，最长 200 字；传空串 = 清除备注。页面端负责转义后显示。
+ */
+async function handleSetAccountNote(req: Request, env: Env): Promise<Response> {
+  const body = await req.json().catch(() => ({})) as Record<string, unknown>;
+  const note = text(body.note).trim().slice(0, 200);
+
+  let spaceId = text(body.spaceId).trim();
+  if (!spaceId) {
+    const username = text(body.username).trim().toLowerCase();
+    if (!username) {
+      return json(
+        {
+          error: 'target_required',
+          message: '要说清给哪个账号写备注：传 spaceId 或 username',
+        },
+        400,
+      );
+    }
+    const row = await env.DB.prepare(
+      'SELECT space_id FROM accounts WHERE username = ?',
+    )
+      .bind(username)
+      .first<{ space_id: string }>();
+    if (!row) {
+      return json({ error: 'not_found', message: '没有这个用户名' }, 404);
+    }
+    spaceId = row.space_id;
+  }
+
+  const result = await env.DB.prepare(
+    'UPDATE accounts SET note = ? WHERE space_id = ?',
+  )
+    .bind(note, spaceId)
+    .run();
+  if (!(result.meta?.changes ?? 0)) {
+    return json({ error: 'not_found', message: '没有这个账号' }, 404);
+  }
+
+  return json({ ok: true, version: 1, spaceId, note });
 }
 
 /**
@@ -4370,6 +4518,7 @@ export default {
       '/billing/cancel',
       '/billing/gift',
       '/billing/accounts',
+      '/billing/note',
       '/billing/grant',
       '/billing/overview',
     ];
@@ -4396,6 +4545,9 @@ export default {
       }
       if (req.method === 'POST' && url.pathname === '/billing/grant') {
         return handleGrantSubscription(req, env);
+      }
+      if (req.method === 'POST' && url.pathname === '/billing/note') {
+        return handleSetAccountNote(req, env);
       }
       return json({ error: 'method_not_allowed' }, 405);
     }

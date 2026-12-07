@@ -91,7 +91,10 @@ CREATE TABLE IF NOT EXISTS accounts (
   e2ee           INTEGER NOT NULL DEFAULT 0,
   dek_wrapped    TEXT NOT NULL DEFAULT '',
   kdf_salt       TEXT NOT NULL DEFAULT '',
-  kdf_iterations INTEGER NOT NULL DEFAULT 0
+  kdf_iterations INTEGER NOT NULL DEFAULT 0,
+  -- 管理端备注：标记「这是我朋友 / 熟人」，App 不读写。
+  -- 已部署的库用 migrations/0012_account_note.sql 补这一列。
+  note           TEXT NOT NULL DEFAULT ''
 );
 
 CREATE INDEX IF NOT EXISTS idx_accounts_space ON accounts (space_id);

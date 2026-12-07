@@ -134,7 +134,7 @@ void main() {
 
       // 新客户端用 verifier 登录老账号，验证兼容性。
       final session = await client.login(
-        username: username,
+        identifier: username,
         password: password,
         deviceId: 'device-m',
         deviceName: '老设备',
@@ -192,7 +192,7 @@ void main() {
       expect(latest.payload['v'], 2, reason: '重推后应该是密文封套');
     } else {
       final session = await client.login(
-        username: username,
+        identifier: username,
         password: password,
         deviceId: 'device-b',
         deviceName: '设备 B',

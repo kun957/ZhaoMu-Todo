@@ -715,12 +715,22 @@ class SyncClient {
 
   /// 账密的 PBKDF2 参数。老服务端（没有这个接口）返回 null。
   ///
-  /// 传 [username] 查指定账号；不传则查「当前 token 对应的账号」。
-  Future<KdfParams?> fetchKdf({String username = ''}) async {
-    if (username.trim().isEmpty && _token.trim().isEmpty) return null;
+  /// 传 [identifier] 查「账号或邮箱」对应的账号（含 `@` 当邮箱，由服务端
+  /// 判定）；[username] 是旧叫法，保留给没改过来的调用点，两者只取一个。
+  /// 都不传则查「当前 token 对应的账号」。
+  Future<KdfParams?> fetchKdf({
+    String identifier = '',
+    String username = '',
+  }) async {
+    final key = identifier.trim().isNotEmpty
+        ? identifier.trim()
+        : username.trim();
+    if (key.isEmpty && _token.trim().isEmpty) return null;
     try {
       final query = <String, String>{
-        if (username.trim().isNotEmpty) 'username': username.trim(),
+        if (key.isNotEmpty) 'identifier': key,
+        // 老服务端只认 username：同值再带一份，避免它在取盐这一步就回 401。
+        if (key.isNotEmpty) 'username': key,
       };
       // 登录前这台客户端还没有 token：别发 `Authorization: Bearer `（空值），
       // 有的服务端会把它当成一次失败的鉴权，直接回 401。
@@ -882,24 +892,33 @@ class SyncClient {
 
   /// 登录：换一枚本设备的 token，同一设备之前那枚会被服务端作废。
   ///
+  /// [identifier] 可以是用户名，也可以是注册时用的邮箱（含 `@` 由服务端
+  /// 判断）—— 用户忘了用户名也能靠邮箱进来。
+  ///
   /// **口令不出设备**：先向服务端要这个账号的 PBKDF2 盐（公开值），在本地
   /// 算出 verifier 再上行。服务端能验证「是不是本人」，但拿不到口令，
   /// 也就推导不出解数据的密钥。老服务端没有 `/account/kdf` 时退回明文
   /// 口令登录 —— 那种部署本来也没有加密能力。
   Future<AccountSession> login({
-    required String username,
+    required String identifier,
     required String password,
     required String deviceId,
     required String deviceName,
   }) async {
-    final kdf = await fetchKdf(username: username);
+    final kdf = await fetchKdf(identifier: identifier);
+    // identifier 之外再带一份 username（同值）：老服务端只读 username，
+    // 新服务端优先读 identifier，两边都能落到同一个账号上。
+    final credential = <String, dynamic>{
+      'identifier': identifier,
+      'username': identifier,
+      'deviceId': deviceId,
+      'deviceName': deviceName,
+    };
     final AccountSession session;
     if (kdf == null) {
       final data = await _post('/account/login', <String, dynamic>{
-        'username': username,
+        ...credential,
         'password': password,
-        'deviceId': deviceId,
-        'deviceName': deviceName,
       });
       session = AccountSession.fromJson(data);
     } else {
@@ -909,10 +928,8 @@ class SyncClient {
         iterations: kdf.iterations,
       );
       final data = await _post('/account/login', <String, dynamic>{
-        'username': username,
+        ...credential,
         'verifier': verifier,
-        'deviceId': deviceId,
-        'deviceName': deviceName,
       });
       session = AccountSession.fromJson(data);
     }

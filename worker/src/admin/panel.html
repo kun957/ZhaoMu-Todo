@@ -225,6 +225,11 @@
       white-space: nowrap;
     }
     .tag.warn { background: rgba(255, 201, 120, 0.1); color: var(--amber); border-color: rgba(255, 201, 120, 0.2); }
+    .tag.note {
+      background: rgba(255, 201, 120, 0.1); color: var(--amber);
+      border-color: rgba(255, 201, 120, 0.25);
+      max-width: 168px; overflow: hidden; text-overflow: ellipsis;
+    }
     .tag.test {
       background: rgba(255, 255, 255, 0.055);
       color: var(--faint);
@@ -551,6 +556,23 @@
       background: rgba(255, 158, 122, 0.08);
       border-color: rgba(255, 158, 122, 0.25);
     }
+    /* 「只看有备注」选中态：和视图 tab 同一套薄荷绿。 */
+    .btn.mini.ghost.on {
+      color: var(--mint);
+      background: rgba(123, 224, 192, 0.12);
+      border-color: rgba(123, 224, 192, 0.3);
+    }
+    .btn.mini.ghost.on:hover { color: var(--mint); background: rgba(123, 224, 192, 0.18); }
+
+    /* 账号备注：一眼看出谁是自己人。 */
+    .bill-acct .note {
+      display: inline-flex; align-items: center; max-width: 100%;
+      padding: 2px 9px; border-radius: 99px;
+      font-size: 11.5px; color: var(--amber);
+      background: rgba(255, 201, 120, 0.1);
+      border: 1px solid rgba(255, 201, 120, 0.25);
+    }
+    .bill-acct .note span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
     .bill-gift-box {
       margin-top: 12px; padding: 14px;
@@ -653,7 +675,8 @@
         <div class="bill-block">
           <div class="bill-head">
             <h3>账号</h3>
-            <input id="b-q" class="bill-input grow" type="search" placeholder="用户名 / 邮箱 / 空间 id（留空看最近注册）" autocomplete="off">
+            <input id="b-q" class="bill-input grow" type="search" placeholder="用户名 / 邮箱 / 空间 id / 备注（留空看最近注册）" autocomplete="off">
+            <button type="button" class="btn mini ghost" id="b-note-only" title="只显示写了备注的账号，快速找到朋友">只看有备注</button>
           </div>
           <div id="b-accounts" class="bill-list"><div class="empty">加载中…</div></div>
         </div>
@@ -710,6 +733,7 @@
       orders: [],
       accounts: [],
       filter: 'open',
+      noteOnly: false,
       error: null,
     };
 
@@ -868,11 +892,13 @@
         ? '<ul class="devices">' + a.deviceList.map(deviceItem).join('') + '</ul>'
         : '<div class="empty" style="padding:14px 0">还没有同步过的设备。</div>';
       const tokens = a.activeTokens + ' 枚活跃 · ' + a.revokedTokens + ' 枚已吊销';
+      const note = String(a.note || '').trim();
       return [
         '<div class="detail-grid">',
         '<div class="detail-block">',
         '<h4>同步空间</h4>',
         '<div class="kv"><span class="k">类型</span><span>' + (a.test ? '测试账号 · 不产生收入，可用命令行清理' : '普通账号') + '</span></div>',
+        '<div class="kv"><span class="k">备注</span><span style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap" title="' + esc(note) + '">' + (note ? esc(note) : '未备注') + '</span><button class="copy" data-bill="note" data-id="' + esc(a.spaceId) + '" type="button">' + (note ? '改' : '加') + '</button></div>',
         '<div class="kv"><span class="k">空间 ID</span><code title="' + esc(a.spaceId) + '">' + esc(a.spaceId) + '</code><button class="copy" data-copy="' + esc(a.spaceId) + '" type="button">复制</button></div>',
         '<div class="kv"><span class="k">创建于</span><span>' + esc(fmtDate(a.spaceCreatedAt || a.createdAt)) + '</span></div>',
         '<div class="kv"><span class="k">记录</span><span>' + fmtNum(a.records) + ' 条（任务 ' + fmtNum(a.tasks) + ' · 专注 ' + fmtNum(a.focus) + ' · 已完成 ' + fmtNum(a.done) + '）</span></div>',
@@ -897,12 +923,16 @@
       const testTag = a.test
         ? '<span class="tag test" title="邮箱是 example 等保留域名，或用户名里带独立的 e2e 段">测试</span>'
         : '';
+      const note = String(a.note || '').trim();
+      const noteTag = note
+        ? '<span class="tag note" title="' + esc(note) + '">' + esc(note) + '</span>'
+        : '';
       return [
         '<div class="account' + (open ? ' open' : '') + '" data-space="' + esc(a.spaceId) + '">',
         '<div class="account-main" role="button" tabindex="0" aria-expanded="' + open + '">',
         '<div class="avatar" style="color:' + barColors[index % barColors.length] + '">' + esc(initial(a.username)) + '</div>',
         '<div class="who">',
-        '<div class="name">' + esc(a.username) + testTag + verified + '</div>',
+        '<div class="name">' + esc(a.username) + noteTag + testTag + verified + '</div>',
         '<div class="meta">' + esc(a.email || '未绑定邮箱') + ' · ' + esc(a.spaceName) + '</div>',
         '</div>',
         '<div class="metric"><b>' + fmtNum(a.records) + '</b><span>记录</span></div>',
@@ -1144,16 +1174,31 @@
     function renderBillAccounts() {
       const host = $('#b-accounts');
       if (bill.error) { host.innerHTML = '<div class="empty">—</div>'; return; }
-      if (!bill.accounts.length) {
-        host.innerHTML = '<div class="empty">没找到账号。</div>';
+      // 搜索框和服务端 /billing/accounts 用同一套口径（备注也能搜）；
+      // 「只看有备注」是本地开关，不打断服务端的 20 条上限。
+      const kw = ($('#b-q').value || '').trim().toUpperCase();
+      const rows = bill.accounts.filter((a) => {
+        const note = String(a.note || '').trim();
+        if (bill.noteOnly && !note) return false;
+        if (!kw) return true;
+        return (a.username || '').toUpperCase().includes(kw)
+          || (a.email || '').toUpperCase().includes(kw)
+          || (a.spaceId || '').toUpperCase().includes(kw)
+          || note.toUpperCase().includes(kw);
+      });
+      if (!rows.length) {
+        host.innerHTML = '<div class="empty">' + (bill.accounts.length ? '没有匹配的账号。' : '没找到账号。') + '</div>';
         return;
       }
-      host.innerHTML = bill.accounts.map((a) => {
+      host.innerHTML = rows.map((a) => {
         const s = a.subscription;
         const expires = s && s.expiresAt ? '到期 ' + fmtDate(s.expiresAt) : '从没开通过';
+        const note = String(a.note || '').trim();
         return [
           '<div class="bill-acct">',
-          '<div class="top"><b>' + esc(a.username) + '</b>' + subBadge(s) + '</div>',
+          '<div class="top"><b>' + esc(a.username) + '</b>' + subBadge(s)
+            + (note ? '<span class="note" title="' + esc(note) + '"><span>' + esc(note) + '</span></span>' : '')
+            + '</div>',
           '<div class="meta">' + esc(a.email || '没绑邮箱') + (a.emailVerified ? ' · 已验证' : '')
             + ' · ' + esc(expires) + ' · 空间 ' + esc(String(a.spaceId).slice(0, 8))
             + (a.source ? ' · 来源 ' + esc(a.source) : '') + '</div>',
@@ -1162,6 +1207,7 @@
           '<button type="button" class="btn mini" data-bill="grant" data-id="' + esc(a.spaceId) + '" data-days="365">+365 天</button>',
           '<button type="button" class="btn mini" data-bill="grant" data-id="' + esc(a.spaceId) + '" data-perm="1">设为永久</button>',
           '<button type="button" class="btn mini" data-bill="grant" data-id="' + esc(a.spaceId) + '" data-days="custom">自定义…</button>',
+          '<button type="button" class="btn mini ghost" data-bill="note" data-id="' + esc(a.spaceId) + '">' + (note ? '改备注' : '加备注') + '</button>',
           '</div>',
           '</div>',
         ].join('');
@@ -1275,6 +1321,31 @@
         await loadBilling();
       } catch (err) {
         flash('开通失败：' + ((err && err.message) || '未知错误'), true);
+      }
+    }
+
+    /**
+     * 给账号写备注。用 prompt 而不是内联输入框：面板主要在手机上用，
+     * 原生输入框能直接调起键盘；而且这个操作很低频，不值得为它重做列表。
+     */
+    async function doSetNote(spaceId) {
+      const account = bill.accounts.find((a) => a.spaceId === spaceId)
+        || ((state.data && state.data.accounts) || []).find((a) => a.spaceId === spaceId);
+      const who = (account && account.username) || spaceId;
+      const current = String((account && account.note) || '');
+      const input = window.prompt(
+        '给「' + who + '」写备注（比如「张三 · 朋友」，方便你以后认出来）：\n留空并确定 = 清除备注。',
+        current,
+      );
+      if (input === null) return;
+      const note = input.trim().slice(0, 200);
+      try {
+        await apiPost('/billing/note', { spaceId, note });
+        flash(note ? '已记下备注' : '已清除备注');
+        await loadBilling();
+        if (currentView() === 'server') await load(false);
+      } catch (err) {
+        flash('保存备注失败：' + ((err && err.message) || '未知错误'), true);
       }
     }
 
@@ -1406,6 +1477,10 @@
           doCancel(id);
           return;
         }
+        if (action === 'note') {
+          doSetNote(id);
+          return;
+        }
         if (action === 'grant') {
           if (billBtn.getAttribute('data-perm')) {
             doGrant(id, 0, true);
@@ -1463,6 +1538,12 @@
     $('#b-q').addEventListener('input', () => {
       clearTimeout(billSearchTimer);
       billSearchTimer = setTimeout(loadBillingAccounts, 300);
+    });
+
+    $('#b-note-only').addEventListener('click', (event) => {
+      bill.noteOnly = !bill.noteOnly;
+      event.currentTarget.classList.toggle('on', bill.noteOnly);
+      renderBillAccounts();
     });
 
     document.querySelectorAll('input[name=b-kind]').forEach((radio) => {

@@ -211,6 +211,85 @@ void main() {
     expect(find.text('用邮箱找回'), findsOneWidget);
   });
 
+  testWidgets('可以用注册邮箱登录：请求带 identifier，并保留 username 兜底', (tester) async {
+    Map<String, String>? kdfQuery;
+    Map<String, dynamic>? loginBody;
+
+    final mock = MockClient((request) async {
+      switch (request.url.path) {
+        case '/account/kdf':
+          kdfQuery = request.url.queryParameters;
+          return _json(<String, dynamic>{
+            'version': 1,
+            'salt': 'c2FsdA==',
+            'iterations': 1,
+            'e2ee': false,
+          });
+        case '/account/login':
+          loginBody = _body(request);
+          return _json(<String, dynamic>{
+            'version': 1,
+            'username': 'alice',
+            'spaceId': 'space-1',
+            'token': 'tok-email-login',
+          });
+        default:
+          return http.Response('not found', 404);
+      }
+    });
+
+    await pumpAccountPage(tester, mock: mock, mode: AccountMode.login);
+
+    final fields = find.byType(TextField);
+    // 登录模式只有一个标识框，这里故意填邮箱而不是用户名。
+    await tester.enterText(fields.at(0), 'alice@example.com');
+    await tester.enterText(fields.at(1), 'password123');
+
+    await tester.ensureVisible(find.text('登录'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('登录'));
+    for (var i = 0; i < 40; i++) {
+      await tester.pump(const Duration(milliseconds: 50));
+      if (find.text('登录账号').evaluate().isEmpty) break;
+    }
+
+    expect(kdfQuery?['identifier'], 'alice@example.com');
+    expect(
+      kdfQuery?['username'],
+      'alice@example.com',
+      reason: '老服务端只认 username，同值再带一份兜底',
+    );
+    expect(loginBody?['identifier'], 'alice@example.com');
+    expect(
+      loginBody?['username'],
+      'alice@example.com',
+      reason: '登录请求也要保留 username，兼容旧 worker',
+    );
+    expect(find.text('登录账号'), findsNothing, reason: '登录成功后页面应关闭');
+  });
+
+  testWidgets('注册时用户名带 @ 会被拦下，并指向邮箱那一栏', (tester) async {
+    final mock = MockClient((request) async {
+      return http.Response('should not be called', 500);
+    });
+
+    await pumpAccountPage(tester, mock: mock);
+
+    final fields = find.byType(TextField);
+    // 用户很容易把邮箱填进「用户名」这一栏。
+    await tester.enterText(fields.at(0), 'alice@example.com');
+    await tester.enterText(fields.at(1), 'password123');
+    await tester.enterText(fields.at(2), 'password123');
+
+    await tester.ensureVisible(find.text('注册'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('注册'));
+    await tester.pump();
+    await tester.pump(const Duration(milliseconds: 200));
+
+    expect(find.text('用户名不能带 @；邮箱请填到下面的「邮箱」一栏'), findsOneWidget);
+  });
+
   testWidgets('绑定账号必须填邮箱', (tester) async {
     SharedPreferences.setMockInitialValues(<String, Object>{
       'sync_base_url': 'https://sync.test',

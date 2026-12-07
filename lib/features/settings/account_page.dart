@@ -157,7 +157,8 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       final config = await store.load();
       final baseUrl = _requireBaseUrl();
 
-      final username = _username.text.trim();
+      // 登录时这一栏是「账号或邮箱」，注册/绑定时是用户名 —— 同一个输入框。
+      final identifier = _username.text.trim();
       final password = _password.text;
       final email = _email.text.trim();
       final deviceId = config.deviceId;
@@ -174,9 +175,12 @@ class _AccountPageState extends ConsumerState<AccountPage> {
       final AccountSession session;
       switch (_mode) {
         case AccountMode.login:
+          if (identifier.isEmpty) {
+            throw const SyncApiException('先填账号或邮箱');
+          }
           client = _newClient(baseUrl, '');
           session = await client.login(
-            username: username,
+            identifier: identifier,
             password: password,
             deviceId: deviceId,
             deviceName: deviceName,
@@ -185,7 +189,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
           _validateRegisterForm();
           client = _newClient(baseUrl, '');
           session = await client.register(
-            username: username,
+            username: identifier,
             password: password,
             deviceId: deviceId,
             deviceName: deviceName,
@@ -210,7 +214,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
           }
           client = _newClient(baseUrl, config.token);
           session = await client.bindAccount(
-            username: username,
+            username: identifier,
             password: password,
             deviceId: deviceId,
             deviceName: deviceName,
@@ -430,9 +434,25 @@ class _AccountPageState extends ConsumerState<AccountPage> {
   bool _looksLikeEmail(String email) =>
       RegExp(r'^[^@\s]+@[^@\s]+\.[^@\s]+$').hasMatch(email);
 
+  /// 和服务端 `USERNAME_RE` 保持同一套规则：3–32 位小写字母、数字、下划线。
+  ///
+  /// 这条规则顺带保证了「用户名不可能含 @」——所以登录时含 @ 的输入
+  /// 只可能是邮箱，不会出现两种标识撞在一起的情况。
+  static final RegExp _usernamePattern = RegExp(r'^[a-z0-9_]{3,32}$');
+
   void _validateRegisterForm() {
-    if (_username.text.trim().length < 3) {
+    final username = _username.text.trim().toLowerCase();
+    if (username.length < 3) {
       throw const SyncApiException('用户名至少 3 位');
+    }
+    // 用户很容易把邮箱填进「用户名」这一栏。服务端会拒绝，但报的是
+    // 「只能用字母、数字和下划线」，用户未必反应过来该填到下面。
+    // 这里直接指出该去哪儿，省一轮试错。
+    if (username.contains('@')) {
+      throw const SyncApiException('用户名不能带 @；邮箱请填到下面的「邮箱」一栏');
+    }
+    if (!_usernamePattern.hasMatch(username)) {
+      throw const SyncApiException('用户名只能用字母、数字和下划线（3–32 位）');
     }
     if (_password.text.length < 8) {
       throw const SyncApiException('密码至少 8 位');
@@ -599,6 +619,7 @@ class _AccountPageState extends ConsumerState<AccountPage> {
     final theme = Theme.of(context);
     final isRegister = _mode == AccountMode.register;
     final isBind = _mode == AccountMode.bind;
+    final isLogin = _mode == AccountMode.login;
     // 注册和绑定都是「给账号设密码」，一律输两次：一次打错，以后就只能
     // 靠邮箱找回，没必要给自己添麻烦。
     final needsConfirm = isRegister || isBind;
@@ -622,17 +643,26 @@ class _AccountPageState extends ConsumerState<AccountPage> {
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text('用户名', style: theme.textTheme.titleSmall),
+                  Text(
+                    isLogin ? '账号或邮箱' : '用户名',
+                    style: theme.textTheme.titleSmall,
+                  ),
                   const SizedBox(height: 6),
                   TextField(
                     controller: _username,
                     autocorrect: false,
                     enableSuggestions: false,
                     textInputAction: TextInputAction.next,
-                    decoration: const InputDecoration(
-                      hintText: '3–32 位字母、数字或下划线',
-                      helperText: '不区分大小写，登录时用同一个',
-                      border: OutlineInputBorder(),
+                    decoration: InputDecoration(
+                      // 登录时同一个框收两种标识：填用户名或邮箱都行。
+                      // 注册/绑定仍然只建用户名，邮箱走下面单独那一栏。
+                      hintText: isLogin
+                          ? '用户名，或注册时填的邮箱'
+                          : '3–32 位字母、数字或下划线',
+                      helperText: isLogin
+                          ? '忘了用户名？直接用注册时填的邮箱登录'
+                          : '不区分大小写，登录时用同一个',
+                      border: const OutlineInputBorder(),
                     ),
                   ),
                   const SizedBox(height: 16),

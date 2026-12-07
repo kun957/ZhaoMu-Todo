@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.30';
+const String kAppVersion = '0.19.31';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 106;
+const int kAppBuild = 107;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,25 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.31',
+    date: '2026-12-07',
+    title: '登录可以用邮箱，忘了用户名也能进',
+    summary: '登录页那一栏改成「账号或邮箱」：用户名记不住时，'
+        '直接填注册时用的邮箱和同一个密码就行。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '登录时可以填用户名，也可以填注册时绑定的邮箱，密码是同一个；'
+        '只记得邮箱、忘了用户名也能直接进来，不用绕去「忘记密码」。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '注册时如果把邮箱填进了「用户名」那一栏，会直接提示改填到下面的'
+        '「邮箱」，不用等服务器报错再猜哪里错了。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.30',
     date: '2026-12-07',

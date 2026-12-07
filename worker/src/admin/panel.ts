@@ -250,16 +250,33 @@ function isTestAccount(username: string, email: string): boolean {
   return /(^|[._-])e2e([._-]|$)/i.test(name);
 }
 
+/**
+ * 读账号行。迁移 0012（accounts.note）还没跑时退化成空备注，
+ * 不让整个看板因为一列还没加就 500。
+ */
+async function loadOverviewAccounts(
+  db: D1Database,
+): Promise<{ results: Record<string, any>[] }> {
+  try {
+    return await db.prepare(
+      `SELECT username, email, email_verified, created_at, space_id, note
+         FROM accounts ORDER BY created_at ASC`,
+    ).all<Record<string, any>>();
+  } catch {
+    return await db.prepare(
+      `SELECT username, email, email_verified, created_at, space_id, NULL AS note
+         FROM accounts ORDER BY created_at ASC`,
+    ).all<Record<string, any>>();
+  }
+}
+
 export async function handleOverview(env: PanelEnv): Promise<Response> {
   const db = env.DB;
   type Row = Record<string, any>;
 
   const [accountRes, spaceRes, recordRes, changeRes, deviceRes, tokenRes, gcRes, deviceDetailRes] =
     await Promise.all([
-      db.prepare(
-        `SELECT username, email, email_verified, created_at, space_id
-           FROM accounts ORDER BY created_at ASC`,
-      ).all<Row>(),
+      loadOverviewAccounts(db),
       db.prepare('SELECT id, name, created_at FROM spaces ORDER BY created_at ASC').all<Row>(),
       db.prepare(
         `SELECT space_id, kind,
@@ -369,6 +386,7 @@ export async function handleOverview(env: PanelEnv): Promise<Response> {
     return {
       username: row.username,
       email: row.email || '',
+      note: String(row.note ?? ''),
       test: isTestAccount(row.username, row.email),
       emailVerified: n(row.email_verified) === 1,
       createdAt: n(row.created_at),
