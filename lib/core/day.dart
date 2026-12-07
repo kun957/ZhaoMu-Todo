@@ -59,11 +59,26 @@ List<DateTime> weekOf(DateTime day) {
 
 /// 某个月的 42 天网格（6 行 × 7 列，周一起始），首尾补上相邻月的日期。
 ///
-/// 固定 42 格的好处是切换月份时高度不跳动。
+/// 固定 42 格的好处是切换月份时高度不跳动；月视图现在改用
+/// [monthWeekCount] 决定要几行，只有批量移动那种要「每个月一样高」的地方
+/// 还按 42 格铺。
 List<DateTime> monthGrid(DateTime month) {
   final firstOfMonth = DateTime(month.year, month.month, 1);
   final start = startOfWeek(firstOfMonth);
   return List.generate(42, (i) => addDays(start, i));
+}
+
+/// 这个月实际要几行：5 行或 6 行（4 行的二月每 28 年才碰上一次）。
+///
+/// 月视图按它决定行数，装得下的月份就不再多挂一行全是灰色的日期——
+/// 十二月要的 5 行排满屏幕，比 6 行挤在一起能多看一条安排。
+int monthWeekCount(DateTime month) {
+  final first = DateTime(month.year, month.month, 1);
+  // 周一起始：1 号是周一时前面不用补格
+  final leading = first.weekday - 1;
+  // 下个月的第 0 天就是这个月的最后一天
+  final daysInMonth = DateTime(month.year, month.month + 1, 0).day;
+  return ((leading + daysInMonth) / 7).ceil();
 }
 
 /// 该日期所在月的 1 号。

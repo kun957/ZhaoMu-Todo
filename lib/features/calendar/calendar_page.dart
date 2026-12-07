@@ -124,7 +124,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
     final today = ref.watch(todayProvider);
     final selected = ref.watch(selectedDateProvider);
     final month = ref.watch(visibleMonthProvider);
-    final filter = ref.watch(calendarFilterProvider);
+    final view = ref.watch(calendarViewFilterProvider);
     final asyncTasks = ref.watch(monthTasksProvider(month));
     final asyncEvents = ref.watch(monthDeviceEventsProvider(month));
     final deviceResult = asyncEvents.valueOrNull;
@@ -142,8 +142,8 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
       });
     });
 
-    final byDay = groupTasksByDay(tasks, filter);
-    final eventsByDay = groupEventsByDay(deviceEvents, filter);
+    final byDay = groupTasksByDay(tasks, view);
+    final eventsByDay = groupEventsByDay(deviceEvents, view);
     final stats = MonthStats.from(
       month: month,
       today: today,
@@ -163,11 +163,31 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                 _CalendarHeader(
                   month: month,
                   loadingEvents: asyncEvents.isLoading,
-                  filter: filter,
-                  onFilter: (next) =>
-                      ref.read(calendarFilterProvider.notifier).state = next,
+                  view: view,
+                  // 「全部」不只是内容档，还是一键复位：点过优先级之后按它
+                  // 就能立刻回到全部待办 + 全部日程，不用先去下拉里找「不限」。
+                  onScope: (next) {
+                    if (next == CalendarScope.all) {
+                      resetCalendarFilter(ref);
+                    } else {
+                      ref.read(calendarScopeProvider.notifier).state = next;
+                    }
+                  },
+                  onPriority: (next) {
+                    // 「日程」这档里根本没有待办可筛，选优先级就自动切到
+                    // 「待办」，否则点了「高优先级」屏幕上还是只有会议。
+                    if (next != CalendarPriority.all &&
+                        ref.read(calendarScopeProvider) ==
+                            CalendarScope.events) {
+                      ref.read(calendarScopeProvider.notifier).state =
+                          CalendarScope.tasks;
+                    }
+                    ref.read(calendarPriorityProvider.notifier).state = next;
+                  },
                   taskCount: tasks.length,
                   eventCount: deviceEvents.map((e) => e.id).toSet().length,
+                  lowCount: tasks.where((t) => t.priority == 0).length,
+                  mediumCount: tasks.where((t) => t.priority == 1).length,
                   highCount: tasks.where((t) => t.priority >= 2).length,
                   onPickMonth: _pickMonth,
                   onToday: _jumpToToday,
@@ -199,7 +219,7 @@ class _CalendarPageState extends ConsumerState<CalendarPage> {
                           month: pageMonth,
                           today: today,
                           selected: selected,
-                          filter: filter,
+                          view: view,
                           onSelectDay: _openDay,
                           onLongPressDay: _addTaskOn,
                         );
@@ -265,10 +285,13 @@ class _CalendarHeader extends StatelessWidget {
   const _CalendarHeader({
     required this.month,
     required this.loadingEvents,
-    required this.filter,
-    required this.onFilter,
+    required this.view,
+    required this.onScope,
+    required this.onPriority,
     required this.taskCount,
     required this.eventCount,
+    required this.lowCount,
+    required this.mediumCount,
     required this.highCount,
     required this.onPickMonth,
     required this.onToday,
@@ -278,10 +301,13 @@ class _CalendarHeader extends StatelessWidget {
 
   final DateTime month;
   final bool loadingEvents;
-  final CalendarFilter filter;
-  final ValueChanged<CalendarFilter> onFilter;
+  final CalendarViewFilter view;
+  final ValueChanged<CalendarScope> onScope;
+  final ValueChanged<CalendarPriority> onPriority;
   final int taskCount;
   final int eventCount;
+  final int lowCount;
+  final int mediumCount;
   final int highCount;
   final VoidCallback onPickMonth;
   final VoidCallback onToday;
@@ -329,22 +355,32 @@ class _CalendarHeader extends StatelessWidget {
             ],
           ),
           const SizedBox(height: 6),
-          // 统计胶囊换成了筛选条：名字后面跟的数字就是这一档有多少条，
-          // 既保留了「这个月有多少事」的一眼可见，又顺手能筛。
-          // 用 Wrap 而不是 Row：系统字体调到 1.5 倍时四个胶囊会超出窄屏，
-          // Row 会直接刷溢出条；Wrap 换行就完了，多出来的高度由网格自己让。
+          // 筛选条是**两件独立的事**：前三个胶囊选「看哪类内容」，永远恰好
+          // 亮一个；第四个下拉选「待办看哪一档优先级」，默认不限。
+          // 优先级不是并排三个胶囊，是因为铺开会挤成两行、吃掉 30dp 网格
+          // 高度（这一版刚把格子高度一格一格抠回来）。
+          // 下拉里第一项就是「不限优先级」，点「全部」也会一并复位，
+          // 所以点过优先级之后随时能一步回到全部待办。
           Wrap(
             spacing: 6,
             runSpacing: 6,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
-              for (final option in CalendarFilter.values)
+              for (final option in CalendarScope.values)
                 _FilterChip(
                   label: option.label,
                   count: _countFor(option),
-                  selected: filter == option,
-                  onTap: () => onFilter(option),
+                  selected: view.scope == option,
+                  onTap: () => onScope(option),
                 ),
+              _PriorityFilterChip(
+                active: view.priority,
+                allCount: taskCount,
+                lowCount: lowCount,
+                mediumCount: mediumCount,
+                highCount: highCount,
+                onPick: onPriority,
+              ),
             ],
           ),
         ],
@@ -352,17 +388,12 @@ class _CalendarHeader extends StatelessWidget {
     );
   }
 
-  int _countFor(CalendarFilter option) {
-    switch (option) {
-      case CalendarFilter.all:
-        return taskCount + eventCount;
-      case CalendarFilter.tasks:
-        return taskCount;
-      case CalendarFilter.events:
-        return eventCount;
-      case CalendarFilter.high:
-        return highCount;
-    }
+  int _countFor(CalendarScope option) {
+    return switch (option) {
+      CalendarScope.all => taskCount + eventCount,
+      CalendarScope.tasks => taskCount,
+      CalendarScope.events => eventCount,
+    };
   }
 }
 
@@ -429,7 +460,8 @@ class _MonthTitleButton extends StatelessWidget {
   }
 }
 
-/// 筛选胶囊：名称 + 条数。「全部 / 待办 / 日程 / 高优先级」四选一。
+/// 筛选胶囊：名称 + 条数。「全部 / 待办 / 日程」三选一，
+/// 优先级另有一个下拉（[_PriorityFilterChip]）。
 class _FilterChip extends StatelessWidget {
   const _FilterChip({
     required this.label,
@@ -494,6 +526,153 @@ class _FilterChip extends StatelessWidget {
               ),
             ],
           ),
+        ),
+      ),
+    );
+  }
+}
+
+/// 优先级筛选：一个胶囊 + 下拉，选「不限 / 低 / 中 / 高优先级」。
+///
+/// 为什么不是并排三个胶囊：筛选条本来只有四档一行放得下，再塞三个
+/// 就会换行，把月历网格挤掉 30dp——这一版刚把格子高度抠回来。
+/// 胶囊上带一个和清单竖线同色的小点，当前是哪一档一眼认得出。
+///
+/// **「不限优先级」必须是菜单里的一项**：以前菜单只有三档优先级，
+/// 用户点进来就只得挑一档，回去看全部待办要摸别的入口，等于被锁在筛选里。
+class _PriorityFilterChip extends StatelessWidget {
+  const _PriorityFilterChip({
+    required this.active,
+    required this.allCount,
+    required this.lowCount,
+    required this.mediumCount,
+    required this.highCount,
+    required this.onPick,
+  });
+
+  /// 当前选中的优先级档；[CalendarPriority.all] 表示不限。
+  final CalendarPriority active;
+  final int allCount;
+  final int lowCount;
+  final int mediumCount;
+  final int highCount;
+  final ValueChanged<CalendarPriority> onPick;
+
+  PopupMenuItem<CalendarPriority> _item(
+    BuildContext context,
+    CalendarPriority option,
+    int count,
+  ) {
+    final scheme = Theme.of(context).colorScheme;
+    final dot = switch (option) {
+      CalendarPriority.low => priorityColor(0),
+      CalendarPriority.medium => priorityColor(1),
+      CalendarPriority.high => priorityColor(2),
+      CalendarPriority.all => null,
+    };
+    return PopupMenuItem<CalendarPriority>(
+      value: option,
+      child: Row(
+        children: [
+          if (dot != null)
+            Container(
+              width: 8,
+              height: 8,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                color: dot,
+              ),
+            )
+          else
+            const SizedBox(width: 8),
+          const SizedBox(width: 8),
+          Text(option.label),
+          const SizedBox(width: 8),
+          Text(
+            '$count',
+            style: TextStyle(
+              fontWeight: FontWeight.w700,
+              color: scheme.onSurfaceVariant.withValues(alpha: 0.7),
+            ),
+          ),
+          if (option == active) ...[
+            const Spacer(),
+            Icon(Icons.check, size: 16, color: scheme.primary),
+          ],
+        ],
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final radius = BorderRadius.circular(999);
+    final on = active != CalendarPriority.all;
+    final label = on ? active.label : '优先级';
+    final dot = switch (active) {
+      CalendarPriority.low => priorityColor(0),
+      CalendarPriority.medium => priorityColor(1),
+      CalendarPriority.high => priorityColor(2),
+      CalendarPriority.all => null,
+    };
+
+    return PopupMenuButton<CalendarPriority>(
+      tooltip: '按优先级筛选',
+      // 再点一次当前这一档 = 取消筛选，和「不限优先级」等价，
+      // 手快的人不必多找一行。
+      onSelected: (next) => onPick(
+        next == active && on ? CalendarPriority.all : next,
+      ),
+      // 菜单里的条数和胶囊上的条数用同一套口径：这一档这个月有多少条。
+      itemBuilder: (context) => [
+        _item(context, CalendarPriority.all, allCount),
+        const PopupMenuDivider(),
+        _item(context, CalendarPriority.low, lowCount),
+        _item(context, CalendarPriority.medium, mediumCount),
+        _item(context, CalendarPriority.high, highCount),
+      ],
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: on
+              ? scheme.primaryContainer.withValues(alpha: 0.75)
+              : scheme.surface,
+          borderRadius: radius,
+          border: Border.all(
+            color: on
+                ? scheme.primary.withValues(alpha: 0.45)
+                : scheme.outlineVariant.withValues(alpha: 0.4),
+          ),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (dot != null) ...[
+              Container(
+                width: 8,
+                height: 8,
+                decoration: BoxDecoration(shape: BoxShape.circle, color: dot),
+              ),
+              const SizedBox(width: 5),
+            ],
+            Text(
+              label,
+              style: TextStyle(
+                fontSize: 12,
+                height: 1.2,
+                fontWeight: on ? FontWeight.w600 : FontWeight.w400,
+                color: on ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
+              ),
+            ),
+            const SizedBox(width: 2),
+            Icon(
+              Icons.expand_more,
+              size: 14,
+              color: on ? scheme.onPrimaryContainer : scheme.onSurfaceVariant,
+            ),
+          ],
         ),
       ),
     );

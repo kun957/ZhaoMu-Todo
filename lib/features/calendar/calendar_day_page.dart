@@ -207,18 +207,18 @@ class _DayAgenda extends ConsumerWidget {
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
-    final filter = ref.watch(calendarFilterProvider);
+    final view = ref.watch(calendarViewFilterProvider);
     final asyncTasks = ref.watch(dayTasksProvider(day));
     final asyncEvents = ref.watch(monthDeviceEventsProvider(startOfMonth(day)));
 
     final tasks = groupTasksByDay(
       asyncTasks.valueOrNull ?? const <Task>[],
-      filter,
+      view,
     )[day] ??
         const <Task>[];
     final events = groupEventsByDay(
       asyncEvents.valueOrNull?.events ?? const <DeviceEvent>[],
-      filter,
+      view,
     )[day] ??
         const <DeviceEvent>[];
 

@@ -389,6 +389,10 @@ class TaskRepository {
   /// 这条任务按时间重新插个位置；新组没拖过就留空，继续按时间排。
   /// 只改日期不动组内位置——用户手动排过的顺序优先。
   ///
+  /// **不碰 `color` 列**：那一列是老版本遗留的自选标记色，现在颜色只按
+  /// 优先级显示（见 `core/theme.dart` 的 `priorityColor`），没有任何入口
+  /// 再写它；老用户已经存下的值留着，同步、备份不用迁就。
+  ///
   /// 返回写完之后的任务快照：自动保存的面板要拿它当「上一次写进去的值」，
   /// 下次判断优先级、日期变没变时看最新的，而不是打开面板那一刻的旧数据。
   /// 标题为空时什么也不写，返回 null。
@@ -399,7 +403,6 @@ class TaskRepository {
     required DateTime? dueAt,
     required int priority,
     required String recurrence,
-    int? color,
   }) async {
     final text = title.trim();
     if (text.isEmpty) return null;
@@ -414,7 +417,6 @@ class TaskRepository {
         notes: Value(notes.trim()),
         dueAt: Value(day),
         priority: Value(priority),
-        color: Value(color),
         priorityRank: Value(rank),
         recurrence: Value(recurrence),
         updatedAt: Value(now),
@@ -425,7 +427,6 @@ class TaskRepository {
       notes: notes.trim(),
       dueAt: Value(day),
       priority: priority,
-      color: Value(color),
       priorityRank: Value(rank),
       recurrence: recurrence,
       updatedAt: now,

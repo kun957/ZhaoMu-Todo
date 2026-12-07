@@ -98,8 +98,9 @@ void main() {
   testWidgets('筛选条四档都在，且默认选中「全部」', (tester) async {
     await pumpAt(tester, const Size(390, 844));
 
-    // 统计胶囊换成了筛选条：名字后面跟着本月的条数
-    for (final label in ['全部', '待办', '日程', '高优先级']) {
+    // 统计胶囊换成了筛选条：名字后面跟着本月的条数。
+    // 优先级收在一个下拉里（不限 / 低 / 中 / 高四档可选），不占一整行。
+    for (final label in ['全部', '待办', '日程', '优先级']) {
       expect(find.text(label), findsOneWidget, reason: '缺少筛选 $label');
     }
   });

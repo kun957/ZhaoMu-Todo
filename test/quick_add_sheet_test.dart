@@ -175,23 +175,12 @@ void main() {
     expect(await h.db.select(h.db.tasks).get(), isEmpty, reason: '取消 = 当作没建过');
   });
 
-  testWidgets('选颜色会随任务存下来，再点同一格就取消', (tester) async {
+  testWidgets('新建面板不显示「颜色」：颜色只按优先级走', (tester) async {
     final h = makeHarness();
     await openSheet(tester, h.container);
 
-    await tester.enterText(titleField(), '交周报');
-    await settleAutosave(tester);
-
-    // 第 6 档是「蓝」；点一下选中，再点一下回到「不指定」
-    await tester.tap(find.byTooltip('蓝'));
-    await settleAutosave(tester);
-    var tasks = await h.db.select(h.db.tasks).get();
-    expect(tasks.single.color, 6, reason: '蓝是第 6 档');
-
-    await tester.tap(find.byTooltip('蓝'));
-    await settleAutosave(tester);
-    tasks = await h.db.select(h.db.tasks).get();
-    expect(tasks.single.color, isNull, reason: '再点一次应该取消标记色');
+    expect(find.text('颜色'), findsNothing, reason: '新建面板保持原来的干净表单');
+    expect(find.byTooltip('蓝'), findsNothing);
   });
 
   testWidgets('打开面板不自动聚焦标题，输入法不弹', (tester) async {

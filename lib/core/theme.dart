@@ -22,6 +22,9 @@ const double kRadius = 14;
 const double kPillRadius = 28;
 
 /// 三档优先级对应的颜色，0 低 / 1 中 / 2 高。
+///
+/// 这是待办**唯一**的颜色体系：不做自选标记色，月历的色条、清单左边的
+/// 竖线、日程条都按优先级取色，三处看到的同一条待办永远是同一个颜色。
 Color priorityColor(int priority) {
   switch (priority) {
     case 2:
@@ -31,60 +34,6 @@ Color priorityColor(int priority) {
     default:
       return const Color(0xFF8A9A94);
   }
-}
-
-/// 待办的标记色（8 档）。
-///
-/// 参照滴答清单「按清单上色」和 Google 日历「按日历上色」的做法：
-/// 颜色不是装饰，是分类——工作一色、生活一色，翻月视图时不用读字就知道
-/// 这个月被什么占满了。这里不预设语义（哪一档是工作），只给一组明度接近、
-/// 在浅色底和深色底上都读得清的中间调；用户自己决定每档代表什么。
-const List<Color> kTaskAccentColors = <Color>[
-  Color(0xFFD9534F), // 珊瑚
-  Color(0xFFE08A2E), // 橙
-  Color(0xFFC2A11E), // 金
-  Color(0xFF3E9C6E), // 绿
-  Color(0xFF2E8B9E), // 青
-  Color(0xFF3C7ABF), // 蓝
-  Color(0xFF7A6AC0), // 紫
-  Color(0xFFC25E86), // 玫红
-];
-
-/// 标记色的名字，和 [kTaskAccentColors] 一一对应。
-///
-/// 只给提示文案（长按/悬停显示）和无障碍读屏用：界面上一排色块就够了，
-/// 不额外标名字，否则第一个要显示中文的色板会挤成两行。
-const List<String> kTaskAccentNames = <String>[
-  '珊瑚',
-  '橙',
-  '金',
-  '绿',
-  '青',
-  '蓝',
-  '紫',
-  '玫红',
-];
-
-/// 标记色的索引上限（1 起，0 / null 表示不指定）。
-int get kTaskAccentCount => kTaskAccentColors.length;
-
-/// 某条待办该用哪个强调色。
-///
-/// 优先级顺序：**用户选的标记色 > 高优先级红 > 主题主色**。
-/// 中/低优先级不强行上橙黄：绝大多数任务都是默认的中优先级，全染成黄色
-/// 会让月视图比现在还糊；不选色时就是干净的主色，选了色才有区分。
-/// 深色模式下把标记色往白里提一点，否则深底上那几档暗色会糊成一团。
-Color taskAccentColor({int? accent, int priority = 1, required ColorScheme scheme}) {
-  if (accent != null && accent >= 1 && accent <= kTaskAccentColors.length) {
-    final base = kTaskAccentColors[accent - 1];
-    return scheme.brightness == Brightness.dark
-        ? Color.lerp(base, Colors.white, 0.34)!
-        : base;
-  }
-  if (priority >= 2) {
-    return priorityColor(2);
-  }
-  return scheme.primary;
 }
 
 /// 全局主题，按 Material 3（含 Dynamic Color）的规范搭。

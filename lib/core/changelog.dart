@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.26';
+const String kAppVersion = '0.19.30';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 102;
+const int kAppBuild = 106;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,80 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.30',
+    date: '2026-12-07',
+    title: '日历筛选随时能回到全部待办',
+    summary: '「全部 / 待办 / 日程」和优先级拆成两件独立的事，'
+        '点过优先级也不必一直挑某一档看。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '日历点过优先级之后看不了全部待办：现在前三个筛选胶囊始终亮着其中一个，'
+        '点「全部」或下拉里的「不限优先级」就立刻回到全部待办，'
+        '再点一次当前优先级档也能取消筛选。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '按优先级筛选不再把系统日程一起藏掉：优先级只管待办，日程照常显示；'
+        '在「日程」里选优先级会自动切到「待办」，不会点了却只剩会议。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.29',
+    date: '2026-12-06',
+    title: '颜色只按优先级，日历筛选能挑级别了',
+    summary: '待办颜色固定三档：低、中、高各一色，不再自选；'
+        '日历上「只看高优先级」扩成低 / 中 / 高随便挑一档。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '颜色不再自选：待办只按优先级显示三种颜色（低灰绿、中橙、高红），'
+        '月历的色条和清单左边的竖线是同一套；新建、编辑面板里的'
+        '「颜色」一排色块都去掉了。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '日历的筛选不再只有「高优先级」：点「优先级」能挑低 / 中 / 高任意一档，'
+        '只看那一档的待办，胶囊后面的数字就是这一档有多少条。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.28',
+    date: '2026-12-06',
+    title: '月历自适应行数，整月刚好铺满',
+    summary: '只要 5 行的月份不再多挂一行灰色日期，省下的高度全给格子，'
+        '一天能多看一条安排。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '月历现在按月份实际需要的行数自适应：5 行就够的月份不再多挂一行'
+        '「4 5 6 7」这样的灰日期，整月正好铺满屏幕；格子分到的高度更多，'
+        '一天能摊开三四条安排。6 行的月份也照常完整显示。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.27',
+    date: '2026-12-06',
+    title: '日历格子再高一点，一天能看三条',
+    summary: '每一行比上一版高，日期下面能排下三条安排；'
+        '格子里的标题也不再被系统字体挤成一两个字。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '月历每行都放高了：一天至少摊得开三条安排，放不下的照旧折成「+N」。'
+        '屏幕矮的机器上整块月历可以上下滚一点，不再为了塞下整月把每天压成一条颜色。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '格子里的标题露出的字数变多了：日期、农历和标题不再跟着系统字体一路放大，'
+        '格子左右留白也收窄，同样一条「整理评审问题清单」现在能看到「整理评…」。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.26',
     date: '2026-12-06',

@@ -29,6 +29,15 @@ void main() {
       expect(grid.last, DateTime(2026, 12, 6));
     });
 
+    test('monthWeekCount 只算这个月真正需要的行数', () {
+      // 12 月 1 日是周二：前面补 1 格，31 天，5 行就够
+      expect(monthWeekCount(DateTime(2026, 12)), 5);
+      // 11 月 1 日是周日：前面补 6 格，30 天，需要 6 行
+      expect(monthWeekCount(DateTime(2026, 11)), 6);
+      // 2021 年 2 月 1 日是周一且只有 28 天：只要 4 行
+      expect(monthWeekCount(DateTime(2021, 2)), 4);
+    });
+
     test('addMonths 处理跨年，startOfMonth 取 1 号', () {
       expect(addMonths(DateTime(2026, 12, 1), 1), DateTime(2027, 1, 1));
       expect(addMonths(DateTime(2026, 1, 1), -1), DateTime(2025, 12, 1));

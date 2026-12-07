@@ -159,4 +159,12 @@ void main() {
     final after = (await h.db.select(h.db.tasks).getSingle()).updatedAt;
     expect(after, before, reason: '没改内容就不该白写一次 updatedAt');
   });
+
+  testWidgets('新建和编辑面板都不显示「颜色」：颜色只按优先级走', (tester) async {
+    final h = makeHarness();
+    await openEditor(tester, h.container, h.db);
+
+    expect(find.text('颜色'), findsNothing, reason: '面板里不给自选颜色');
+    expect(find.byTooltip('蓝'), findsNothing);
+  });
 }

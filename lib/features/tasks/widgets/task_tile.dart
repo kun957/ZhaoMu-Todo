@@ -65,15 +65,11 @@ class TaskTile extends StatelessWidget {
     // 重要程度：0 低 / 1 中 / 2 高。非 0 时在卡片最左侧立一条竖线，
     // 形状对着第三方待办 App 的条目左边框做的（整行一条色带，而不是标题前一个点）。
     //
-    // 选了标记色就用标记色：月视图和清单是同一套颜色，用户在日历上认出的
-    // 那一抹蓝，回到列表里还得是同一抹蓝。
-    final priorityAccent = task.color != null
-        ? taskAccentColor(
-            accent: task.color,
-            priority: task.priority,
-            scheme: theme.colorScheme,
-          )
-        : (task.priority > 0 ? priorityColor(task.priority) : null);
+    // 颜色只按优先级取（低=不画线、中=橙、高=红），和月历色条是同一套：
+    // 不做自选标记色，「工作一色、生活一色」那种分类没有明确需求，
+    // 多一排色块反而把新建面板撑得老长。
+    final priorityAccent =
+        task.priority > 0 ? priorityColor(task.priority) : null;
     // 已完成的条目竖线同样压暗：事情做完了，别再让优先级抢视线。
     final accentColor = priorityAccent == null
         ? null
