@@ -50,7 +50,13 @@ void main() {
   });
 
   /// 造一个「支持图片」的假服务端。
-  AttachmentSync buildSync({bool supportsBlobs = true}) {
+  ///
+  /// [remoteIds] 是云端已经有的图；HEAD 查到不在里面就回 404，
+  /// 用来测 backfill 的「只补没传过的」。
+  AttachmentSync buildSync({
+    bool supportsBlobs = true,
+    Set<String>? remoteIds,
+  }) {
     final mock = MockClient((request) async {
       final path = request.url.path;
       if (request.method == 'GET' && path == '/blob') {
@@ -75,6 +81,10 @@ void main() {
         return http.Response.bytes(Uint8List.fromList(<int>[1, 2, 3, 4]), 200);
       }
       if (request.method == 'HEAD' && path.startsWith('/blob/')) {
+        final id = path.substring('/blob/'.length);
+        if (remoteIds != null && !remoteIds.contains(id)) {
+          return http.Response('', 404);
+        }
         return http.Response(
           '',
           200,
@@ -216,6 +226,76 @@ void main() {
 
     expect(downloaded, <String>[other], reason: '只拉缺的那张');
     expect(progressed, 1);
+  });
+
+  test('ensureLocalAll 每轮都重新问云端：上一轮 404 的图补传后能取回', () async {
+    var hasRemote = false;
+    final mock = MockClient((request) async {
+      if (request.method == 'GET' && request.url.path == '/blob') {
+        return http.Response(jsonEncode(<String, Object>{'blobs': true}), 200);
+      }
+      if (request.method == 'GET' &&
+          request.url.path.startsWith('/blob/')) {
+        if (!hasRemote) return http.Response('', 404);
+        return http.Response.bytes(Uint8List.fromList(<int>[1, 2, 3, 4]), 200);
+      }
+      return http.Response('', 404);
+    });
+    final sync = AttachmentSync(
+      db: db,
+      store: SyncStore(prefs),
+      clientFactory: (baseUrl, token) => AttachmentBlobClient(
+        baseUrl: baseUrl,
+        token: token,
+        client: mock,
+      ),
+      attachmentsDir: () async => dir,
+    );
+    addTearDown(sync.dispose);
+
+    const markdown = '![](attachments/$_imageName)';
+
+    // 第一轮：云端还没有（另一台设备还没补传）。
+    expect(await sync.ensureLocalAll(markdown), <String>{_imageName});
+    expect(await File('${dir.path}/$_imageName').exists(), isFalse);
+
+    // 另一台设备补传之后，重新打开笔记必须再去问一次 —— 不能因为上一轮
+    // 判过「云端没有」就永远不再试，否则用户得重启 App 才看得到图。
+    hasRemote = true;
+    expect(await sync.ensureLocalAll(markdown), isEmpty);
+    expect(await File('${dir.path}/$_imageName').exists(), isTrue);
+  });
+
+  test('backfill：本机有、云端没有的图补传上去', () async {
+    final sync = buildSync(remoteIds: <String>{});
+    addTearDown(sync.dispose);
+
+    await File('${dir.path}/$_imageName').writeAsBytes(<int>[1, 2, 3]);
+
+    expect(await sync.backfill(), 1);
+    expect(uploaded, <String>[_imageId]);
+  });
+
+  test('backfill：云端已经有的图不再重传', () async {
+    final sync = buildSync(remoteIds: <String>{_imageId});
+    addTearDown(sync.dispose);
+
+    await File('${dir.path}/$_imageName').writeAsBytes(<int>[1, 2, 3]);
+
+    expect(await sync.backfill(), 0);
+    expect(uploaded, isEmpty, reason: '云端有就不该白花流量');
+  });
+
+  test('drain 找不到文件时不静默出队（目录写错时曾因此丢图）', () async {
+    final sync = buildSync();
+    addTearDown(sync.dispose);
+
+    // 故意不写文件：模拟「图片其实在另一个目录」。
+    await sync.enqueue(id: _imageId, fileName: _imageName, byteSize: 5);
+
+    final stats = await sync.drain(force: true);
+    expect(stats.pending, 1, reason: '要留在队列里等下次');
+    expect(stats.failed, 1, reason: '记一次失败，别假装传成功');
   });
 
   test('scheduleDelete 只登记、不在本地删任何东西', () async {

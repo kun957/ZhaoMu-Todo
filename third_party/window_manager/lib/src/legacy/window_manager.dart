@@ -796,6 +796,10 @@ class WindowManager {
       case nativeapi.WindowClosedEvent():
       case nativeapi.WindowPropertyChangedEvent():
       case nativeapi.WindowOcclusionChangedEvent():
+      // nativeapi 0.6.2 新增：显示器缩放变化。插拔外接屏 / 改缩放比例时会有，
+      // 但 Flutter 自己会重排，legacy 层不需要额外事件；不处理必须显式列出来，
+      // 否则 switch 不穷尽，整个项目编译不过。
+      case nativeapi.WindowScaleFactorChangedEvent():
         break;
     }
   }

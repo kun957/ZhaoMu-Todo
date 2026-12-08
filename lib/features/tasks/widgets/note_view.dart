@@ -1,4 +1,5 @@
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:markdown/markdown.dart' as md;
 import 'package:material_ui/material_ui.dart';
@@ -433,6 +434,13 @@ class NoteView extends StatelessWidget {
 
   // ---- 图片 ----
 
+  /// 图片在宽屏上的最大显示宽度。
+  ///
+  /// 桌面窗口有一千多逻辑像素宽，如果按整宽铺满，一张 1080 像素的截图会被
+  /// 放大两三倍，字大得没法看（手机屏窄，本来就小于这个值，不受影响）。
+  /// 限制在这个宽度后，超出的部分点一下还能进大图看。
+  static const double _maxImageWidth = 720;
+
   Widget _image(md.Element img, BuildContext context, ColorScheme scheme) {
     final src = img.attributes['src'] ?? '';
     final alt = img.attributes['alt'] ?? '';
@@ -446,8 +454,12 @@ class NoteView extends StatelessWidget {
     final fetching = fileName != null && pendingImages.contains(fileName);
 
     // 按屏幕宽度解码，别让一张 4000px 的原图整张进内存。
+    // 宽屏上图片最多只显示 _maxImageWidth，解码到更大分辨率纯属浪费内存。
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final cacheWidth = (MediaQuery.sizeOf(context).width * dpr).round();
+    final cacheWidth = math.min(
+      (MediaQuery.sizeOf(context).width * dpr).round(),
+      (_maxImageWidth * dpr).round(),
+    );
 
     final Widget child;
     if (fetching) {
@@ -477,31 +489,37 @@ class NoteView extends StatelessWidget {
 
     return Padding(
       padding: const EdgeInsets.only(top: 4, bottom: 8),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          ClipRRect(
-            borderRadius: BorderRadius.circular(10),
-            child: GestureDetector(
-              onTap: (file == null || fetching)
-                  ? null
-                  : () => onTapImage?.call(fileName!),
-              child: child,
-            ),
-          ),
-          if (alt.trim().isNotEmpty)
-            Padding(
-              padding: const EdgeInsets.only(top: 5),
-              child: Text(
-                alt,
-                style: TextStyle(
-                  fontSize: 11,
-                  height: 1.4,
-                  color: scheme.onSurfaceVariant,
+      child: Align(
+        alignment: Alignment.centerLeft,
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: _maxImageWidth),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              ClipRRect(
+                borderRadius: BorderRadius.circular(10),
+                child: GestureDetector(
+                  onTap: (file == null || fetching)
+                      ? null
+                      : () => onTapImage?.call(fileName!),
+                  child: child,
                 ),
               ),
-            ),
-        ],
+              if (alt.trim().isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.only(top: 5),
+                  child: Text(
+                    alt,
+                    style: TextStyle(
+                      fontSize: 11,
+                      height: 1.4,
+                      color: scheme.onSurfaceVariant,
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
       ),
     );
   }

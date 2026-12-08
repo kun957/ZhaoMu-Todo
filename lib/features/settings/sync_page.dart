@@ -179,6 +179,9 @@ class _SyncPageState extends ConsumerState<SyncPage> {
     // 退出登录 = 回到本机空间。账号的数据完整留在它自己的空间里，
     // 下次登录同一个账号会原样接上 —— 不是删数据，只是换回了自己的抽屉。
     await ref.read(activeSpaceProvider.notifier).switchToLocal();
+    // 本机空间若还记着上次用过的「网盘同步」，切过去会直接落到网盘通道上。
+    // 退出登录应该回到干净的本地空间，同步方式复位成官方（凭据仍留着）。
+    await ref.read(syncStoreProvider).saveMode(SyncMode.server);
     if (!mounted) return;
     await _load();
     if (!mounted) return;
@@ -1672,8 +1675,10 @@ class _ImageSyncCardState extends ConsumerState<_ImageSyncCard> {
       );
     }
 
+    // 队列空只说明「没有排着队的」，不等于云端每一张都有 —— 历史上队列被
+    // 清空过的那批图就是这样，界面却写着「已同步到云端」，会让人以为没事。
     final subtitle = pending == 0
-        ? '笔记里的图片已同步到云端'
+        ? '没有待上传的图片'
         : '待上传 $pending 张 · ${_sizeText(bytes)}'
             '${failed > 0 ? ' · $failed 张等待重试' : ''}';
 
@@ -1701,7 +1706,10 @@ class _ImageSyncCardState extends ConsumerState<_ImageSyncCard> {
                 child: CircularProgressIndicator(strokeWidth: 2),
               )
             : TextButton(
-                onPressed: pending == 0 ? null : _uploadNow,
+                // 队列空也要能点：这个按钮不只是「清队列」，还会扫一遍本地
+                // 目录，把「本机有、云端没有」的图补上去 —— 正是这种情况
+                // 队列里什么都没有，用户却需要它。
+                onPressed: _uploadNow,
                 child: const Text('立即上传'),
               ),
       ),

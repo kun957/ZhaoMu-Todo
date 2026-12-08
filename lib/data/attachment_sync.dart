@@ -140,6 +140,62 @@ class AttachmentSync {
     return count;
   }
 
+  /// 把「本机有、云端没有」的图补传上去。
+  ///
+  /// 为什么要单独有这一个：正常路径是「插图时入队 → drain 上传」，可一旦队列
+  /// 行被清掉（老版本目录写错时就是这么丢的），图就永远躺在本地、另一端永远
+  /// 「图片缺失」，而且再也不会有人来传它。这里直接以**本地目录**为准，逐张
+  /// 问一次云端（HEAD），缺的才传 —— 云端本来就有的话只有一次探测，不会重复
+  /// 上传，也就不会白白消耗流量。
+  ///
+  /// 只处理当前空间，并且跳过队列里已经排着的（那些交给 [drain]）。
+  Future<int> backfill() async {
+    final config = await _store.load();
+    if (!config.configured) return 0;
+    if (await probe(config) != BlobSupport.supported) return 0;
+
+    final dir = await _attachmentsDir();
+    if (!await dir.exists()) return 0;
+
+    final transport = _transportFor(config);
+    final encrypted = _store.e2eeEnabled;
+    var uploaded = 0;
+    await for (final entity in dir.list()) {
+      if (entity is! File) continue;
+      final name = entity.path.split(Platform.pathSeparator).last;
+      final id = _idOf(name);
+      if (id == null) continue;
+      if (_missing.contains(id)) continue;
+      if (await _isQueued(id)) continue;
+      try {
+        if (await transport.sizeOf(id) != null) continue;
+        final bytes = await entity.readAsBytes();
+        if (bytes.isEmpty || bytes.length > maxBytes) continue;
+        await transport.upload(
+          id,
+          await _sealAttachment(id, bytes),
+          encrypted: encrypted,
+        );
+        uploaded++;
+      } catch (error) {
+        // 单张失败不拖累其它张：下次启动还会再来一遍。
+        if (error is BlobException &&
+            (error.statusCode == 401 || error.statusCode == 403)) {
+          rethrow;
+        }
+      }
+    }
+    return uploaded;
+  }
+
+  /// 这张图是否已经排在上传队列里。
+  Future<bool> _isQueued(String id) async {
+    final row = await (_db.select(_db.attachmentUploads)
+          ..where((t) => t.id.equals(id)))
+        .getSingleOrNull();
+    return row != null;
+  }
+
   /// 消费上传队列。
   ///
   /// [force] 为 true 时忽略退避（用户点「立即上传」）。网络类型不做判断：
@@ -165,8 +221,15 @@ class AttachmentSync {
       final file = File('${(await _attachmentsDir()).path}/${row.fileName}');
       try {
         if (!await file.exists()) {
-          // 文件已经不在了（用户清理过），行也没意义了。
-          await _dequeue(row.id);
+          // 文件不在就传不上去。**不能直接出队**：曾经有一版把图片目录写死成
+          // 根目录，账号空间的图在 `spaces/<id>` 下，drain 找不到文件就把队列
+          // 行静默删掉 —— 图永远上不了云，另一端满屏「图片缺失」，而且队列里
+          // 连痕迹都不剩。留几次机会；真的没了（用户清理过）才放弃。
+          if (row.attempts >= 4) {
+            await _dequeue(row.id);
+          } else {
+            await _recordFailure(row, '本地文件暂时找不到');
+          }
           continue;
         }
         final bytes = await file.readAsBytes();
@@ -313,6 +376,12 @@ class AttachmentSync {
     final names = NoteAttachments.referencedFiles(markdown);
     if (names.isEmpty) return const <String>{};
 
+    // 每打开一次笔记算一轮新的尝试：上一轮「云端没有」的结论现在可能已经
+    // 不成立了 —— 另一台设备刚把图补传上去。不清这一下的话，这台设备要
+    // 一直等到重启 App 才会再去取，用户眼里就是「图传上去了，这边还是缺失」。
+    // 代价只是每轮每张图多一次请求，一轮之内仍不会重复打。
+    _missing.clear();
+
     final dir = await _attachmentsDir();
     final missing = <String>[];
     for (final name in names) {
@@ -420,6 +489,13 @@ class AttachmentSync {
     } catch (_) {
       return stats();
     }
+    // 先把「本机有、云端没有」的图补上：队列可能已经被清空，图却还在本地
+    // （老版本读错目录的那个 bug 就是这样），只清队列等于什么都没做。
+    try {
+      await backfill();
+    } catch (_) {
+      // 补传失败不挡住队列里的那批，能传多少算多少。
+    }
     return drain(force: true);
   }
 
@@ -474,10 +550,17 @@ class AttachmentSync {
 }
 
 /// 图片同步引擎。
+///
+/// **目录必须跟着空间走**：账号空间的图在 `attachments/spaces/<id>`，本机空间
+/// 在 `attachments/`。这里曾经写死成默认的根目录，结果账号空间里插图时文件写
+/// 在子目录、上传时去根目录找 —— 找不到就出队，图永远上不了云；下载也往根目录
+/// 落，笔记页从子目录读，永远是「图片缺失」。
 final attachmentSyncProvider = Provider<AttachmentSync>((ref) {
+  final space = ref.watch(activeSpaceProvider);
   final sync = AttachmentSync(
     db: ref.watch(databaseProvider),
     store: ref.watch(syncStoreProvider),
+    attachmentsDir: () => NoteAttachments.root(subdir: space.attachmentsSubdir),
   );
   ref.onDispose(sync.dispose);
   return sync;

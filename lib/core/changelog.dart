@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.32';
+const String kAppVersion = '0.19.33';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 108;
+const int kAppBuild = 110;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,56 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.33',
+    date: '2026-12-08',
+    title: '登录账号后笔记图片能正常同步了',
+    summary: '修掉一个登录账号后才出现的图片失踪问题：图在这台设备上好好的，'
+        '同步到服务器、再到另一台设备就变成「图片缺失」。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '登录账号后，笔记里的图片会跟着账号走：在一台设备上插的图，'
+        '另一台设备打开同一条笔记就能看到，不用再自己拷来拷去。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '以前登录账号后插进笔记的图片，既传不上服务器、也取不回来，'
+        '换台设备打开就是「图片缺失」；现在上传和下载都用对了目录。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '以前没传成功的图片，只要这台设备上还留着一份，打开 App 就会自动补传一遍，'
+        '另一台设备重新打开那条笔记就能看到图。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '退出登录后会回到干净的本地空间，不再自动跳到「网盘同步」上；'
+        '想继续用网盘的话，手动切回去一次就行。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '另一台设备刚补传上去的图，这边重新打开笔记就能取到，'
+        '不用再重启 App 才看得到。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '电脑上笔记里的图片不再铺满整个窗口宽度（最多占三分之二左右），'
+        '一张手机截图放大到满屏、字大得没法看的问题没有了；手机上显示不变。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '云同步页不再在图片其实没上云时写「已同步到云端」；'
+        '「立即上传」在队列为空时也能点，会先把本地还没上云的图都找出来传一遍，'
+        '不再只看待上传队列。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '修掉 Windows 端偶发的闪退：托盘图标和窗口事件用的底层库升到新版本，'
+        '之前同一处越界访问在启动几分钟内会让程序直接消失。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.32',
     date: '2026-12-07',

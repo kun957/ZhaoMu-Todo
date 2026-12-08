@@ -14,6 +14,7 @@ import '../../core/day.dart';
 import '../../core/desktop_shell.dart';
 import '../../core/theme_controller.dart';
 import '../../core/version_check.dart';
+import '../../data/attachment_sync.dart';
 import '../../data/auto_backup.dart';
 import '../../data/backup_service.dart';
 import '../../data/home_widget.dart';
@@ -99,6 +100,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
     // 2. 创建时会做一次启动拉取，把这期间另一端新增的任务拉下来 ——
     //    冷启动不会触发 resumed 回调，不在这里建就没有别的时机。
     ref.read(syncControllerProvider);
+    // 笔记图片补传：以本地目录为准，把「本机有、云端没有」的图补上去。
+    // 历史上上传队列被清掉的那批图，只有这一步能找回来。
+    unawaited(_backfillImages());
     // 桌面小组件：建立「数据变化 → 桌面重画」的监听，并取回上一次在桌面上
     // 勾掉的重复任务、以及「从桌面点进来」的那条任务。
     _homeWidget = ref.read(homeWidgetProvider);
@@ -201,6 +205,37 @@ class _HomeShellState extends ConsumerState<HomeShell>
   void _syncFromUserAttention() {
     if (!mounted) return;
     unawaited(ref.read(syncControllerProvider.notifier).syncOnResume());
+    // 顺手补一次图片上传：用户在别的设备上插的图没传成功时，回到这台
+    // 设备就补上（[_backfillImages] 内部有节流）。
+    unawaited(_backfillImages());
+  }
+
+  /// 上次补传图片的时间，用来节流。
+  DateTime? _lastBackfillAt;
+
+  /// 把「本机有、云端没有」的笔记图片补传一遍。
+  ///
+  /// 正常插图会立刻入队上传，但队列有可能被清掉（老版本把图片目录写死成
+  /// 根目录，账号空间的图在 `spaces/<id>` 下，找不到文件就被出队了），
+  /// 那些图只存在于本地，另一端永远是「图片缺失」。以本地目录为准补一次，
+  /// 才救得回来。
+  ///
+  /// 启动和回到前台各触发一次，10 分钟内不重复；未登录 / 断网静默跳过。
+  Future<void> _backfillImages() async {
+    final last = _lastBackfillAt;
+    if (last != null &&
+        DateTime.now().difference(last) < const Duration(minutes: 10)) {
+      return;
+    }
+    _lastBackfillAt = DateTime.now();
+    try {
+      // 让启动时那次文字同步先走：补传可能一次好几 MB，不该和它抢带宽。
+      await Future<void>.delayed(const Duration(seconds: 5));
+      if (!mounted) return;
+      await ref.read(attachmentSyncProvider).backfill();
+    } catch (_) {
+      // 图片是增强功能：没登录、断网都不该影响别的。
+    }
   }
 
   /// App 回到前台时重读系统日历。

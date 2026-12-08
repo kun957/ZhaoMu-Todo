@@ -309,6 +309,10 @@ class _AccountSecurityPageState extends ConsumerState<AccountSecurityPage> {
     await ref.read(syncStoreProvider).clearEndpoint();
     // 和「退出登录」同一条规则：回到本机空间，账号空间的数据留在原处。
     await ref.read(activeSpaceProvider.notifier).switchToLocal();
+    // 退出登录 = 回到干净的本地空间。本机空间若还记着上次用过的「网盘同步」，
+    // 切过去会直接落到网盘通道上，用户会以为退出登录把他带进了网盘。
+    // 这里把同步方式复位成官方；网盘凭据仍留着，想用再切一下就行。
+    await ref.read(syncStoreProvider).saveMode(SyncMode.server);
     await ref.read(syncControllerProvider.notifier).refresh();
     if (!mounted) return;
     Navigator.of(context).pop();
@@ -337,8 +341,10 @@ class _AccountSecurityPageState extends ConsumerState<AccountSecurityPage> {
       await client.deleteAccount(password: secret);
       await ref.read(syncStoreProvider).clearEndpoint();
       // 账号已注销，但这个空间里的本地数据还留着（只是不再同步），
-      // 回本机空间继续用本机数据。
+      // 回本机空间继续用本机数据。同步方式一并复位成官方，别让本机空间
+      // 还记着上次的网盘通道。
       await ref.read(activeSpaceProvider.notifier).switchToLocal();
+      await ref.read(syncStoreProvider).saveMode(SyncMode.server);
       await ref.read(syncControllerProvider.notifier).refresh();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
