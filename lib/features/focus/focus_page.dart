@@ -70,8 +70,8 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                 final dial = width < 360
                     ? 180.0
                     : math
-                        .min(width * 0.68, math.min(height * 0.42, 300.0))
-                        .clamp(180.0, 300.0);
+                        .min(width * 0.68, math.min(height * 0.45, 320.0))
+                        .clamp(180.0, 320.0);
 
                 return SingleChildScrollView(
                   padding: const EdgeInsets.fromLTRB(20, 20, 20, 16),
@@ -79,23 +79,36 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                     constraints: BoxConstraints(
                       minHeight: math.max(0, height - 36),
                     ),
+                    // 三段用 spaceBetween 摊开：头部贴顶、统计贴底，
+                    // 剩余空间都给中间的圆环和按钮，不再堆在页面底部。
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.stretch,
+                      mainAxisAlignment: MainAxisAlignment.spaceBetween,
                       children: [
-                        _Header(state: state),
-                        const SizedBox(height: 10),
-                        _EventPicker(state: state),
-                        const SizedBox(height: 22),
-                        _Dial(
-                          state: state,
-                          size: dial,
-                          onTapClock: state.isInProgress
-                              ? null
-                              : () => showFocusDurationDialog(context, ref),
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: CrossAxisAlignment.stretch,
+                          children: [
+                            _Header(state: state),
+                            const SizedBox(height: 10),
+                            _EventPicker(state: state),
+                          ],
                         ),
-                        const SizedBox(height: 26),
-                        _Controls(state: state),
-                        const SizedBox(height: 26),
+                        Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            _Dial(
+                              state: state,
+                              size: dial,
+                              onTapClock: state.isInProgress
+                                  ? null
+                                  : () =>
+                                      showFocusDurationDialog(context, ref),
+                            ),
+                            const SizedBox(height: 26),
+                            _Controls(state: state),
+                          ],
+                        ),
                         _StatsCard(stats: stats),
                       ],
                     ),
@@ -394,7 +407,7 @@ class _Controls extends ConsumerWidget {
 
     if (state.isRunning) {
       return Row(
-        mainAxisSize: MainAxisSize.min,
+        mainAxisAlignment: MainAxisAlignment.center,
         children: [
           OutlinedButton.icon(
             onPressed: controller.pause,

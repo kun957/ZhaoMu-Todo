@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.33';
+const String kAppVersion = '0.19.34';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 110;
+const int kAppBuild = 111;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,24 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.34',
+    date: '2026-12-09',
+    title: '专注页排版更舒展了',
+    summary: '专注页的内容重新排布：计时器更居中、更大气，页面底部不再留一大片空白。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '专注页的内容随屏幕高度均匀摊开：标题和关联事件贴顶、今日统计贴底，'
+        '计时器和按钮落在页面中间，底部不再堆一大片空白。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '计时圆环稍微放大了一档；专注中「暂停」和「放弃」改到页面正中，'
+        '不再偏向左边。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.33',
     date: '2026-12-08',
