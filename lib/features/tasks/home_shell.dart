@@ -32,6 +32,7 @@ import '../update/update_install_dialog.dart';
 import 'day_page.dart';
 import 'floating_card.dart';
 import 'task_providers.dart';
+import 'widgets/task_tile.dart' show openTaskEditor;
 import 'widgets/update_banner.dart';
 
 /// 应用外壳：窄屏用底部导航，宽屏自动切成左侧导航栏。
@@ -105,8 +106,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
     unawaited(_backfillImages());
     // 桌面小组件：建立「数据变化 → 桌面重画」的监听，并取回上一次在桌面上
     // 勾掉的重复任务、以及「从桌面点进来」的那条任务。
-    _homeWidget = ref.read(homeWidgetProvider);
-    unawaited(_homeWidget!.onAppResumed());
+    _resumeHomeWidget();
     _scheduleMidnightRefresh();
     // 版本检查：晚几秒再问，别和启动时的同步抢带宽、也别拖慢首屏。
     // 控制器内部有 6 小时一次的节流，失败静默，所以这里不用管结果。
@@ -238,6 +238,19 @@ class _HomeShellState extends ConsumerState<HomeShell>
     }
   }
 
+  /// 切空间后 controller 可能已经重建。冷启动也要等首页可用再弹详情。
+  void _resumeHomeWidget() {
+    final controller = ref.read(homeWidgetProvider);
+    _homeWidget = controller;
+    unawaited(controller.onAppResumed(openDetails: (task) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted || ref.read(homeWidgetProvider) != controller) return;
+        unawaited(openTaskEditor(context, task));
+      });
+      WidgetsBinding.instance.ensureVisualUpdate();
+    }));
+  }
+
   /// App 回到前台时重读系统日历。
   ///
   /// 典型场景：用户在系统日历 App 里加了日程，再切回本 App——
@@ -252,7 +265,7 @@ class _HomeShellState extends ConsumerState<HomeShell>
       _syncFromUserAttention();
       // 桌面小组件是在原生侧直接读写库的：回到前台时补生成重复任务的
       // 「下一次」，并让 drift 知道这些行变了（否则界面还是旧的完成状态）。
-      unawaited(_homeWidget?.onAppResumed() ?? Future<void>.value());
+      _resumeHomeWidget();
     }
     if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {

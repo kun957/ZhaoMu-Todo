@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.34';
+const String kAppVersion = '0.19.36';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 111;
+const int kAppBuild = 113;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,46 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.36',
+    date: '2026-12-14',
+    title: '桌面小组件可以写图文笔记了',
+    summary: '点备注旁的「记笔记」，就能在独立小窗里排版、插图和预览。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '在桌面新建或编辑待办时，可以用和应用内一样的 Markdown 工具栏写笔记，'
+        '拍照或从相册插入图片，预览后点「完成」，再随待办一起保存。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.35',
+    date: '2026-12-14',
+    title: '在桌面上就能新建待办、改期和撤销完成',
+    summary: 'Android 桌面小组件支持切换清单，今天的安排和收件箱可以分开放。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '点桌面小组件的＋新建待办，标题下方就能写备注和多行笔记，支持 Markdown。'
+        '点任务标题可以继续编辑，也能改日期、调优先级。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '点左上角切换今天（含逾期）、明天、未来 7 天、逾期、收件箱、高优先级、'
+        '全部待办或今天已完成。每张卡片都能记住自己的选择。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '勾错了可以切到「今天已完成」，再点一下对勾就能恢复待办。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '从明天、收件箱或高优先级卡片新建时，自动带上相应的日期或优先级。'
+        '同一张卡片里有多天的待办时，右侧会标出日期。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.34',
     date: '2026-12-09',

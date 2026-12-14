@@ -5,6 +5,7 @@ import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import java.io.File
 import java.util.Calendar
+import java.util.UUID
 
 /**
  * 桌面小组件的数据读写。
@@ -20,7 +21,7 @@ import java.util.Calendar
  * * 库文件名 = 当前空间名 + `.sqlite`，目录是 `getApplicationDocumentsDirectory()`
  *   在 Android 上的落地位置 —— 也就是 `context.getDir("flutter", MODE_PRIVATE)`。
  *
- * 写入（在桌面上勾选完成）也走这里。写完后 sync_queue 触发器会自动把这一行
+ * 写入（新建、编辑、完成和撤销）也走这里。写完后 sync_queue 触发器会自动把这一行
  * 记成待同步，App 回到前台时补一次推送即可；重复任务的「下一次」由 Dart 侧
  * 补生成（见 lib/data/home_widget.dart），原生这边只负责把该任务记进回执队列。
  */
@@ -30,6 +31,7 @@ object TodoWidgetData {
     private const val PREFS_NAME = "todo_widget"
     private const val KEY_DB_NAME = "db_name"
     private const val KEY_PENDING_COMPLETED = "pending_completed"
+    private const val KEY_SPACE_REVISION = "space_revision"
 
     /** 当前排序方式（[SortMode.key]）和「桌面上刚选好、等 App 来取」的那一个。 */
     private const val KEY_SORT_MODE = "sort_mode"
@@ -74,17 +76,62 @@ object TodoWidgetData {
         }
     }
 
-    /** 一次读进内存的一条待办。 */
-    class WidgetTask(
+    /** 每张卡片独立选范围，排序仍跟 App 共用。时间区间按本地自然日左闭右开。 */
+    enum class Scope(val label: Int, val empty: Int) {
+        TODAY(R.string.widget_today, R.string.widget_empty),
+        TOMORROW(R.string.widget_tomorrow, R.string.widget_empty_tomorrow),
+        WEEK(R.string.widget_week, R.string.widget_empty_week),
+        OVERDUE(R.string.widget_overdue_label, R.string.widget_empty_overdue),
+        INBOX(R.string.widget_inbox, R.string.widget_empty_inbox),
+        HIGH(R.string.widget_high, R.string.widget_empty_high),
+        ALL(R.string.widget_all, R.string.widget_empty_all),
+        DONE(R.string.widget_done, R.string.widget_empty_done);
+
+        fun initialDate(): Long? = when (this) {
+            INBOX -> null
+            TOMORROW -> startOfDay(1) / 1000
+            else -> startOfDay() / 1000
+        }
+
+        fun where(): String {
+            val today = startOfDay() / 1000
+            val tomorrow = startOfDay(1) / 1000
+            val filter = when (this) {
+                TODAY -> "due_at < $tomorrow"
+                TOMORROW -> "due_at >= $tomorrow AND due_at < ${startOfDay(2) / 1000}"
+                WEEK -> "due_at >= $today AND due_at < ${startOfDay(7) / 1000}"
+                OVERDUE -> "due_at < $today"
+                INBOX -> "due_at IS NULL"
+                HIGH -> "priority = 2"
+                ALL -> "1"
+                DONE -> return "deleted = 0 AND done = 1 AND completed_at >= $today AND completed_at < $tomorrow"
+            }
+            return "deleted = 0 AND done = 0 AND $filter"
+        }
+    }
+
+    fun scope(context: Context, id: Int): Scope {
+        val key = prefs(context).getString("scope_$id", null)
+        return Scope.values().firstOrNull { it.name == key } ?: Scope.TODAY
+    }
+
+    fun setScope(context: Context, id: Int, scope: Scope) {
+        prefs(context).edit().putString("scope_$id", scope.name).apply()
+    }
+
+    data class WidgetTask(
         val id: String,
         val title: String,
-        /** unix 秒；调用方已保证非空。 */
-        val dueAt: Long,
+        val dueAt: Long?,
         val priority: Int,
+        val done: Boolean,
+        val createdAt: Long,
+        val updatedAt: Long,
+        val notes: String = "",
+        val markdown: String? = null,
     )
 
-    /** 刷新一次小组件要用到的全部数据。 */
-    class Snapshot(val tasks: List<WidgetTask>, val total: Int)
+    fun spaceRevision(context: Context): Int = prefs(context).getInt(KEY_SPACE_REVISION, 0)
 
     // ------------------------------------------------------------ 库位置
 
@@ -114,10 +161,12 @@ object TodoWidgetData {
      *
      * 只记名字，不动文件；下一次刷新就会读这个库。
      */
+    @Synchronized
     fun setDbName(context: Context, name: String) {
         val value = name.trim()
         if (value.isEmpty() || value == dbName(context)) return
-        prefs(context).edit().putString(KEY_DB_NAME, value).apply()
+        prefs(context).edit().putString(KEY_DB_NAME, value)
+            .putInt(KEY_SPACE_REVISION, spaceRevision(context) + 1).apply()
     }
 
     // ------------------------------------------------------------ 时间
@@ -146,67 +195,40 @@ object TodoWidgetData {
 
     // ------------------------------------------------------------ 读
 
-    /**
-     * 读「今天 + 逾期」的未完成待办，按 [mode] 排好序。
-     *
-     * 返回 null 表示**读失败**（库被锁、文件损坏等），调用方要保留上一次的画面，
-     * 而不是显示成「今天没有待办」——那会让用户以为数据没了。
-     */
-    fun loadToday(context: Context, limit: Int, mode: SortMode): Snapshot? {
-        val file = databaseFile(context) ?: return Snapshot(emptyList(), 0)
-        val db = openOrNull(file, writable = false) ?: return null
-        return try {
-            // 只算到「今天结束」：明天及以后的事不该占小组件的位置。
-            val beforeSeconds = startOfDay(1) / 1000
-            val total = countOpen(db, beforeSeconds)
-            val tasks = if (total == 0) emptyList() else queryOpen(db, beforeSeconds, limit, mode)
-            Snapshot(tasks, total)
-        } catch (e: Exception) {
-            android.util.Log.d(TAG, "读取小组件数据失败：${e.message}")
-            null
-        } finally {
-            runCatching { db.close() }
+    private const val COLUMNS = "id, title, due_at, priority, done, created_at, updated_at"
+
+    private fun android.database.Cursor.task() = WidgetTask(
+        getString(0), getString(1).orEmpty(), if (isNull(2)) null else getLong(2),
+        getInt(3), getInt(4) != 0, getLong(5), getLong(6),
+    )
+
+    // 外壳只要总数，列表只要行。两处共用同一个筛选条件，避免每次重画查两遍。
+    fun count(context: Context, scope: Scope): Int? = withDb(context) { db ->
+        db.rawQuery("SELECT COUNT(*) FROM tasks WHERE ${scope.where()}", null).use {
+            it.moveToFirst()
+            it.getInt(0)
         }
     }
 
-    private fun countOpen(db: SQLiteDatabase, beforeSeconds: Long): Int {
-        db.rawQuery(
-            "SELECT COUNT(*) FROM tasks " +
-                "WHERE deleted = 0 AND done = 0 AND due_at IS NOT NULL AND due_at < ?",
-            arrayOf(beforeSeconds.toString()),
-        ).use { cursor ->
-            return if (cursor.moveToFirst()) cursor.getInt(0) else 0
+    fun load(context: Context, scope: Scope): List<WidgetTask> = withDb(context) { db ->
+        val order = if (scope == Scope.DONE) "ORDER BY completed_at DESC, id ASC"
+            else orderBy(sortMode(context))
+        val sql = "SELECT $COLUMNS FROM tasks WHERE ${scope.where()} $order LIMIT ${TodoWidgetRenderer.MAX_ITEMS}"
+        db.rawQuery(sql, null).use { cursor ->
+            buildList { while (cursor.moveToNext()) add(cursor.task()) }
         }
+    }.orEmpty()
+
+    private fun find(db: SQLiteDatabase, id: String): WidgetTask? = db.rawQuery(
+        // 正文只在编辑时加载，避免把长笔记放进桌面列表或点击 Intent。
+        "SELECT $COLUMNS, notes, note_markdown FROM tasks WHERE id = ? AND deleted = 0", arrayOf(id),
+    ).use { cursor ->
+        if (!cursor.moveToFirst()) null else cursor.task().copy(
+            notes = cursor.getString(7).orEmpty(), markdown = cursor.getString(8),
+        )
     }
 
-    private fun queryOpen(
-        db: SQLiteDatabase,
-        beforeSeconds: Long,
-        limit: Int,
-        mode: SortMode,
-    ): List<WidgetTask> {
-        val safeLimit = limit.coerceIn(1, 50)
-        val tasks = mutableListOf<WidgetTask>()
-        // LIMIT 直接拼字符串：safeLimit 是内部算出来的整数，不存在注入面。
-        db.rawQuery(
-            "SELECT id, title, due_at, priority FROM tasks " +
-                "WHERE deleted = 0 AND done = 0 AND due_at IS NOT NULL AND due_at < ? " +
-                "${orderBy(mode)} LIMIT $safeLimit",
-            arrayOf(beforeSeconds.toString()),
-        ).use { cursor ->
-            while (cursor.moveToNext()) {
-                tasks.add(
-                    WidgetTask(
-                        id = cursor.getString(0) ?: continue,
-                        title = cursor.getString(1).orEmpty(),
-                        dueAt = cursor.getLong(2),
-                        priority = cursor.getInt(3),
-                    ),
-                )
-            }
-        }
-        return tasks
-    }
+    fun find(context: Context, id: String): WidgetTask? = withDb(context) { find(it, id) }
 
     /**
      * 三种排序对应的 ORDER BY，逐字对齐 App 里 `sortedTasks` 的规则：
@@ -220,80 +242,146 @@ object TodoWidgetData {
      * 都换一下位置。
      */
     private fun orderBy(mode: SortMode): String = when (mode) {
-        SortMode.DUE_DATE -> "ORDER BY due_at ASC, created_at ASC, sort_order ASC, id ASC"
+        SortMode.DUE_DATE -> "ORDER BY due_at IS NULL, due_at ASC, created_at ASC, sort_order ASC, id ASC"
         SortMode.PRIORITY -> "ORDER BY priority DESC, priority_rank IS NULL, " +
-            "priority_rank ASC, due_at ASC, created_at ASC, id ASC"
+            "priority_rank ASC, due_at IS NULL, due_at ASC, created_at ASC, id ASC"
         SortMode.CUSTOM -> "ORDER BY sort_order ASC, created_at ASC, id ASC"
     }
 
-    // ------------------------------------------------------------ 写（勾选完成）
+    // ------------------------------------------------------------ 桌面写入
 
-    /**
-     * 在桌面上把一条待办勾成完成。
-     *
-     * 只更新 `done` / `completed_at` / `updated_at` 三列，其他字段一律不碰，
-     * 和 Dart 侧 TaskRepository.toggle() 写入的内容保持一致。重复任务这里
-     * **不生成下一次**：那套规则（含「同一天已有实例就不重复创建」）在 Dart 里，
-     * 这里只把 id 记进回执，App 下次回到前台时补上。
-     *
-     * 回执**不管有没有重复规则都要记**：App 回到前台时靠它知道「这条是在桌面
-     * 上勾的」，否则 drift 不知道库被另一个连接改过，界面和自动备份都会停在
-     * 勾选前的状态。
-     *
-     * 返回 true 表示真的写成了一行（任务已删、已完成、id 不存在都会返回 false）。
-     */
-    fun complete(context: Context, taskId: String): Boolean {
-        if (taskId.isBlank()) return false
-        val file = databaseFile(context) ?: return false
-        val db = openOrNull(file, writable = true) ?: return false
-        return try {
-            val nowSeconds = System.currentTimeMillis() / 1000
+    /** 完成和还原是两条明确指令。旧画面上连点两下不会把刚完成的任务再反选。 */
+    fun setDone(context: Context, revision: Int, id: String, done: Boolean): Boolean =
+        write(context, revision, if (done) id else null) { db ->
+            val now = System.currentTimeMillis() / 1000
             val values = ContentValues().apply {
-                put("done", 1)
-                put("completed_at", nowSeconds)
-                put("updated_at", nowSeconds)
+                put("done", if (done) 1 else 0)
+                if (done) put("completed_at", now) else putNull("completed_at")
+                put("updated_at", now)
             }
-            val rows = db.update(
-                "tasks",
-                values,
-                "id = ? AND done = 0 AND deleted = 0",
-                arrayOf(taskId),
-            )
-            if (rows <= 0) return false
+            db.update("tasks", values, "id = ? AND done = ? AND deleted = 0",
+                arrayOf(id, if (done) "0" else "1")) == 1
+        }
 
-            rememberCompletedTask(context, taskId)
-            true
+    /** 只写桌面表单里的字段。编辑期间任务被删除、完成或在别处改过时不覆盖。 */
+    fun save(
+        context: Context, revision: Int, original: WidgetTask?, title: String,
+        dueAt: Long?, priority: Int, notes: String, draft: WidgetNoteDraft,
+    ): Boolean = write(context, revision) { db ->
+        val markdown = draft.text
+        val taskId = original?.id ?: UUID.randomUUID().toString()
+        val text = title.trim()
+        if (text.length !in 1..300 || priority !in 0..2) return@write false
+        if (original != null && (original.done || find(db, original.id) != original)) return@write false
+        val now = System.currentTimeMillis() / 1000
+        val values = ContentValues().apply {
+            put("title", text)
+            // 与 TaskRepository 一致，备注是纯文本，清空笔记存 NULL。
+            // 只改时间或优先级时，旧笔记的换行和缩进原样保留。
+            if (original == null || notes != original.notes) put("notes", notes.trim())
+            if (markdown != original?.markdown.orEmpty()) {
+                val body = markdown.trim()
+                if (body.isEmpty()) putNull("note_markdown") else put("note_markdown", body)
+            }
+            put("due_at", dueAt)
+            put("priority", priority)
+            put("updated_at", now)
+            if (original == null || original.priority != priority) {
+                put("priority_rank", rankFor(db, priority, dueAt, original?.createdAt ?: now))
+            }
+        }
+        val saved = if (original == null) {
+            val day = if (dueAt == null) "due_at IS NULL" else "due_at = $dueAt"
+            val order = db.rawQuery(
+                "SELECT MAX(sort_order) FROM tasks WHERE deleted = 0 AND $day", null,
+            ).use { it.moveToFirst(); it.getDouble(0) + 1000.0 }
+            values.put("id", taskId)
+            values.put("created_at", now)
+            values.put("sort_order", order)
+            db.insertOrThrow("tasks", null, values) != -1L
+        } else {
+            db.update("tasks", values, "id = ? AND deleted = 0 AND done = 0", arrayOf(original.id)) == 1
+        }
+        if (saved && markdown != original?.markdown.orEmpty()) {
+            draft.attach(db, taskId, original?.markdown.orEmpty(), now)
+        }
+        saved
+    }.also { draft.finishWrite(it) }
+
+    /** 对齐 TaskRepository._priorityRankFor，拖过的分组按相邻位置的中值插入。 */
+    private fun rankFor(db: SQLiteDatabase, priority: Int, dueAt: Long?, createdAt: Long): Double? {
+        var previous: Double? = null
+        db.rawQuery(
+            "SELECT priority_rank, due_at, created_at FROM tasks WHERE deleted = 0 " +
+                "AND priority = ? AND priority_rank IS NOT NULL ORDER BY priority_rank",
+            arrayOf(priority.toString()),
+        ).use { rows ->
+            while (rows.moveToNext()) {
+                val rank = rows.getDouble(0)
+                val day = if (rows.isNull(1)) Long.MAX_VALUE else rows.getLong(1)
+                val target = dueAt ?: Long.MAX_VALUE
+                if (day > target || (day == target && rows.getLong(2) > createdAt)) {
+                    return previous?.let { (it + rank) / 2 } ?: (rank - 1000)
+                }
+                previous = rank
+            }
+        }
+        return previous?.plus(1000.0)
+    }
+
+    private fun <T> withDb(context: Context, writable: Boolean = false, block: (SQLiteDatabase) -> T): T? {
+        val file = databaseFile(context) ?: return null
+        val db = openOrNull(file, writable) ?: return null
+        return try {
+            db.use(block)
         } catch (e: Exception) {
-            android.util.Log.d(TAG, "勾选待办失败：${e.message}")
-            false
-        } finally {
-            runCatching { db.close() }
+            android.util.Log.w(TAG, "小组件数据库操作失败", e)
+            null
         }
     }
 
-    /**
-     * 取出「在桌面上勾掉的任务」id 列表，并清空回执。
-     *
-     * Dart 侧拿它补生成重复任务的「下一次」，同时通知 drift 这些行变了。
-     * 先取后清：即使这次处理中途失败，任务本身也已经完成了，不会退回未完成。
-     */
-    fun takeCompletedTaskIds(context: Context): List<String> {
+    // 切换空间后，旧卡片和未关闭的表单不能把内容写到另一个库。
+    @Synchronized
+    private fun write(
+        context: Context, revision: Int, completedId: String? = null,
+        block: (SQLiteDatabase) -> Boolean,
+    ): Boolean {
+        if (revision != spaceRevision(context)) return false
+        val success = withDb(context, writable = true) { db ->
+            db.beginTransactionNonExclusive()
+            try {
+                block(db).also { if (it) db.setTransactionSuccessful() }
+            } finally {
+                db.endTransaction()
+            }
+        } == true
+        if (!success) return false
         val prefs = prefs(context)
-        val raw = prefs.getStringSet(KEY_PENDING_COMPLETED, null) ?: return emptyList()
-        val ids = raw.toList()
-        if (ids.isNotEmpty()) {
-            prefs.edit().remove(KEY_PENDING_COMPLETED).apply()
+        val name = dbName(context)
+        val editor = prefs.edit().putBoolean("changed_$name", true)
+        if (completedId != null) {
+            val key = "completed_$name"
+            val ids = prefs.getStringSet(key, null).orEmpty() + completedId
+            editor.putStringSet(key, ids)
         }
-        return ids
+        editor.apply()
+        return true
     }
 
-    private fun rememberCompletedTask(context: Context, taskId: String) {
+    /** 按空间领取回执，旧版未消费的完成记录也保留。 */
+    @Synchronized
+    fun takeChanges(context: Context, name: String): Map<String, Any> {
         val prefs = prefs(context)
-        val current = prefs.getStringSet(KEY_PENDING_COMPLETED, null)?.toMutableSet()
-            ?: mutableSetOf()
-        current.add(taskId)
-        // 必须传副本：直接传 current 再改会让 SharedPreferences 的 set 处于不一致状态。
-        prefs.edit().putStringSet(KEY_PENDING_COMPLETED, HashSet(current)).apply()
+        val key = "completed_$name"
+        val ids = prefs.getStringSet(key, null).orEmpty().toMutableSet()
+        val editor = prefs.edit().remove(key).remove("changed_$name")
+        if (name == dbName(context)) {
+            ids.addAll(prefs.getStringSet(KEY_PENDING_COMPLETED, null).orEmpty())
+            editor.remove(KEY_PENDING_COMPLETED)
+        }
+        val changed = ids.isNotEmpty() || prefs.getBoolean("changed_$name", false)
+        if (changed) editor.apply()
+        return mapOf("changed" to changed, "completed" to ids.toList())
     }
 
     // ------------------------------------------------------------ 排序方式
@@ -362,8 +450,8 @@ object TodoWidgetData {
     }
 
     /** 小组件被移除时清掉，免得以后再添加时误判成「和上次一样」。 */
-    fun forgetSignature(context: Context, appWidgetId: Int) {
-        prefs(context).edit().remove(signatureKey(appWidgetId)).apply()
+    fun forgetWidget(context: Context, appWidgetId: Int) {
+        prefs(context).edit().remove(signatureKey(appWidgetId)).remove("scope_$appWidgetId").apply()
     }
 
     private fun signatureKey(appWidgetId: Int) = "signature_$appWidgetId"
@@ -389,7 +477,7 @@ object TodoWidgetData {
             SQLiteDatabase.openDatabase(file.path, null, flags).also { db ->
                 // App 正在写库时会短暂锁住文件，等一会儿比直接失败好。
                 runCatching {
-                    db.rawQuery("PRAGMA busy_timeout=$BUSY_TIMEOUT_MS", null).use { }
+                    db.rawQuery("PRAGMA busy_timeout=$BUSY_TIMEOUT_MS", null).use { it.moveToFirst() }
                 }
             }
         } catch (e: Exception) {

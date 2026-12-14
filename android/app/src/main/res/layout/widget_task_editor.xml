@@ -1,0 +1,80 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:paddingStart="18dp"
+    android:paddingEnd="18dp">
+
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:orientation="vertical"
+        android:focusable="true"
+        android:focusableInTouchMode="true"
+        android:paddingTop="8dp"
+        android:paddingBottom="10dp">
+
+        <EditText
+            android:id="@+id/editor_title"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="48dp"
+            android:maxLength="300"
+            android:hint="@string/widget_title_hint"
+            android:inputType="textCapSentences"
+            android:imeOptions="actionNext|flagNoExtractUi"
+            android:nextFocusForward="@+id/editor_notes"
+            android:singleLine="true"
+            android:textColor="@color/widget_title"
+            android:textSize="17sp" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <TextView
+                style="@style/WidgetTextLabel"
+                android:labelFor="@+id/editor_notes"
+                android:text="@string/widget_notes" />
+            <EditText
+                android:id="@id/editor_notes"
+                style="@style/WidgetTextInput"
+                android:hint="@string/widget_notes_hint" />
+            <Button
+                android:id="@+id/editor_note_button"
+                android:layout_width="wrap_content"
+                android:layout_height="42dp"
+                android:minWidth="76dp"
+                android:layout_marginStart="8dp"
+                android:layout_gravity="center_vertical"
+                android:paddingHorizontal="10dp"
+                android:background="@drawable/widget_chip_bg"
+                android:text="@string/widget_write_note"
+                android:textColor="@color/widget_accent"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <TextView android:id="@+id/editor_date_label" style="@style/WidgetFieldLabel" />
+        <RadioGroup
+            android:id="@+id/editor_dates"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <RadioButton android:id="@+id/editor_today" style="@style/WidgetChoice" android:text="@string/widget_today" />
+            <RadioButton android:id="@+id/editor_tomorrow" style="@style/WidgetChoice" android:text="@string/widget_tomorrow" />
+            <RadioButton android:id="@+id/editor_pick" style="@style/WidgetChoice" android:text="@string/widget_pick_date" />
+            <RadioButton android:id="@+id/editor_inbox" style="@style/WidgetChoice" android:text="@string/widget_inbox" />
+        </RadioGroup>
+
+        <TextView style="@style/WidgetFieldLabel" android:text="@string/widget_priority" />
+        <RadioGroup
+            android:id="@+id/editor_priorities"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="horizontal">
+            <RadioButton android:id="@+id/editor_low" style="@style/WidgetChoice" android:text="@string/widget_level_low" />
+            <RadioButton android:id="@+id/editor_mid" style="@style/WidgetChoice" android:text="@string/widget_level_mid" />
+            <RadioButton android:id="@+id/editor_high" style="@style/WidgetChoice" android:text="@string/widget_level_high" />
+        </RadioGroup>
+    </LinearLayout>
+</ScrollView>

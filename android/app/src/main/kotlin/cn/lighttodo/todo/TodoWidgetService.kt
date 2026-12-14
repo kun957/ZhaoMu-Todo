@@ -1,10 +1,13 @@
 package cn.lighttodo.todo
 
+import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
+import java.util.Calendar
+import cn.lighttodo.todo.TodoWidgetData.Scope
 
 /**
  * 桌面小组件里那张「可滑动的待办列表」的数据源。
@@ -20,7 +23,9 @@ import android.widget.RemoteViewsService
 class TodoWidgetService : RemoteViewsService() {
 
     override fun onGetViewFactory(intent: Intent): RemoteViewsFactory =
-        TodoWidgetFactory(applicationContext)
+        TodoWidgetFactory(applicationContext, intent.getIntExtra(
+            AppWidgetManager.EXTRA_APPWIDGET_ID, AppWidgetManager.INVALID_APPWIDGET_ID,
+        ))
 }
 
 /**
@@ -29,59 +34,69 @@ class TodoWidgetService : RemoteViewsService() {
  * 实例由系统（桌面）创建和销毁，生命周期不可控，所以每次
  * [onDataSetChanged] 都重新读库，不依赖构造时的那份快照。
  */
-class TodoWidgetFactory(private val context: Context) : RemoteViewsService.RemoteViewsFactory {
+class TodoWidgetFactory(private val context: Context, private val widgetId: Int) : RemoteViewsService.RemoteViewsFactory {
 
     private var tasks: List<TodoWidgetData.WidgetTask> = emptyList()
 
-    /** 「逾期」的判断基准：今天 00:00。一次刷新算一次，跨零点由外层触发重读。 */
-    private var todayStartSeconds = TodoWidgetData.startOfDay(0) / 1000
+    private var today = 0L
+    private var tomorrow = 0L
+    private var revision = 0
+    private var scope = Scope.TODAY
 
     override fun onCreate() = reload()
-
     override fun onDataSetChanged() = reload()
-
-    override fun onDestroy() {
-        tasks = emptyList()
-    }
+    override fun onDestroy() { tasks = emptyList() }
 
     private fun reload() {
-        todayStartSeconds = TodoWidgetData.startOfDay(0) / 1000
-        // 排序方式每次重读：用户在桌面上切了排序（或者 App 里改了）之后，
-        // 系统会通知列表重读数据，这一次就得按新的顺序取。
-        tasks = TodoWidgetData
-            .loadToday(
-                context,
-                TodoWidgetRenderer.MAX_ITEMS,
-                TodoWidgetData.sortMode(context),
-            )
-            ?.tasks
-            .orEmpty()
+        today = TodoWidgetData.startOfDay() / 1000
+        tomorrow = TodoWidgetData.startOfDay(1) / 1000
+        revision = TodoWidgetData.spaceRevision(context)
+        scope = TodoWidgetData.scope(context, widgetId)
+        tasks = TodoWidgetData.load(context, scope)
     }
 
     override fun getCount(): Int = tasks.size
 
     override fun getViewAt(position: Int): RemoteViews {
-        val task = tasks.getOrNull(position)
-            // 越界不该发生，但宁可给一行空白也不能让系统拿到 null 直接崩掉整个列表。
-            ?: return RemoteViews(context.packageName, R.layout.widget_todo_row)
-
         val row = RemoteViews(context.packageName, R.layout.widget_todo_row)
-        row.setTextViewText(R.id.row_title, task.title)
-        row.setImageViewResource(R.id.row_check, TodoWidgetRenderer.ringFor(task.priority))
-
-        if (task.dueAt < todayStartSeconds) {
-            // 逾期：标题染成警示色，右侧补「逾期」标签。
-            row.setTextColor(R.id.row_title, context.getColor(R.color.widget_overdue))
-            row.setViewVisibility(R.id.row_tag, View.VISIBLE)
-        } else {
-            row.setTextColor(R.id.row_title, context.getColor(R.color.widget_text))
-            row.setViewVisibility(R.id.row_tag, View.GONE)
+        val task = tasks.getOrNull(position) ?: return row
+        val due = task.dueAt
+        val overdue = !task.done && due != null && due < today
+        val tag = when {
+            task.done -> ""
+            overdue -> context.getString(R.string.widget_overdue_label)
+            scope == Scope.TODAY || scope == Scope.TOMORROW || scope == Scope.INBOX -> ""
+            due == null -> context.getString(R.string.widget_inbox)
+            due < tomorrow -> context.getString(R.string.widget_today)
+            due == tomorrow -> context.getString(R.string.widget_tomorrow)
+            else -> Calendar.getInstance().apply { timeInMillis = due * 1000 }.let {
+                "${it.get(Calendar.MONTH) + 1}/${it.get(Calendar.DAY_OF_MONTH)}"
+            }
         }
+        row.setTextViewText(R.id.row_title, task.title)
+        row.setTextColor(R.id.row_title, context.getColor(when {
+            task.done -> R.color.widget_muted
+            overdue -> R.color.widget_overdue
+            else -> R.color.widget_text
+        }))
+        row.setImageViewResource(R.id.row_check, if (task.done) R.drawable.widget_checked
+            else TodoWidgetRenderer.ringFor(task.priority))
+        row.setContentDescription(R.id.row_check, context.getString(
+            if (task.done) R.string.widget_restore_action else R.string.widget_complete_action, task.title,
+        ))
+        row.setTextViewText(R.id.row_tag, tag)
+        row.setTextColor(R.id.row_tag, context.getColor(if (overdue) R.color.widget_overdue else R.color.widget_muted))
+        row.setViewVisibility(R.id.row_tag, if (tag.isEmpty()) View.GONE else View.VISIBLE)
 
-        // 集合视图里不能给每行单独设 PendingIntent，只能给父列表一个模板、
-        // 每行用 fillInIntent 说明自己要做什么（详见 TodoWidgetActionReceiver）。
-        row.setOnClickFillInIntent(R.id.row_root, TodoWidgetRenderer.openRowIntent(task.id))
-        row.setOnClickFillInIntent(R.id.row_check, TodoWidgetRenderer.completeRowIntent(task.id))
+        fun action(kind: String) = Intent().apply {
+            putExtra(WidgetActionActivity.TASK_ID, task.id)
+            putExtra(WidgetActionActivity.ROW_ACTION, kind)
+            putExtra(WidgetActionActivity.ROW_REVISION, revision)
+        }
+        row.setOnClickFillInIntent(R.id.row_root, action(WidgetActionActivity.EDIT))
+        row.setOnClickFillInIntent(R.id.row_check, action(
+            if (task.done) WidgetActionActivity.RESTORE else WidgetActionActivity.COMPLETE,
+        ))
         return row
     }
 

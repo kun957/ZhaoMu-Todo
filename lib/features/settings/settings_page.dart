@@ -1341,8 +1341,9 @@ class _HomeWidgetTileState extends State<_HomeWidgetTile> {
           '$headline'
           '长按桌面空白处 → 小组件 → 找到「朝暮Todo」→ '
           '把「今日待办」拖到桌面上。\n\n'
-          '卡片会显示今天和逾期的待办：点左侧圆圈直接完成，'
-          '点标题打开对应日期。',
+          '点左上角切换清单，每张卡片可以选不同的范围。点＋新建，点备注旁的「记笔记」可插图和预览，'
+          '点任务标题改日期或优先级，点圆圈完成。勾错了就切到「今天已完成」，'
+          '再点一次对勾。',
         ),
         actions: [
           FilledButton(
@@ -1359,7 +1360,7 @@ class _HomeWidgetTileState extends State<_HomeWidgetTile> {
     return ListTile(
       leading: const Icon(Icons.widgets_outlined),
       title: const Text('桌面小组件'),
-      subtitle: const Text('在桌面看今天和逾期的待办，点圆圈即可完成'),
+      subtitle: const Text('在桌面新建、改期、完成待办，每张卡片可单独选清单'),
       trailing: _busy
           ? const SizedBox(
               width: 18,

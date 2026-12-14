@@ -19,46 +19,40 @@
     android:layout_height="match_parent"
     android:background="@drawable/widget_bg"
     android:orientation="vertical"
-    android:paddingStart="14dp"
-    android:paddingTop="8dp"
-    android:paddingEnd="10dp"
-    android:paddingBottom="6dp">
+    android:paddingStart="8dp"
+    android:paddingTop="2dp"
+    android:paddingEnd="6dp"
+    android:paddingBottom="2dp">
 
-    <!-- 标题行：圆点 + 「今天」 + 右侧「日期 · 共 N 条」 -->
     <LinearLayout
         android:id="@+id/widget_header"
         android:layout_width="match_parent"
-        android:layout_height="22dp"
+        android:layout_height="40dp"
         android:gravity="center_vertical"
         android:orientation="horizontal">
-
-        <ImageView
-            android:layout_width="7dp"
-            android:layout_height="7dp"
-            android:contentDescription="@null"
-            android:src="@drawable/widget_dot" />
 
         <TextView
             android:id="@+id/widget_title"
             android:layout_width="wrap_content"
-            android:layout_height="wrap_content"
-            android:layout_marginStart="6dp"
+            android:layout_height="match_parent"
+            android:paddingStart="6dp"
+            android:paddingEnd="6dp"
+            android:gravity="center_vertical"
+            android:background="@drawable/widget_row_bg"
             android:fontFamily="sans-serif-medium"
-            android:text="@string/widget_today"
+            android:maxLines="1"
+            android:maxWidth="104dp"
+            android:ellipsize="end"
+            android:text="@string/widget_preview_title"
             android:textColor="@color/widget_title"
-            android:textSize="13sp" />
+            android:textSize="15sp" />
 
-        <!--
-          排序胶囊：上面写着当前用的是哪种排序，点一下换下一种
-          （时间 → 紧急 → 自定义 → 时间）。文案由 TodoWidgetRenderer 填。
-          胶囊在标题行里，而标题行整个挂着「打开 App」——子 View 有自己的
-          点击意图，所以点胶囊不会顺带打开 App。
-        -->
         <TextView
             android:id="@+id/widget_sort"
             android:layout_width="wrap_content"
-            android:layout_height="20dp"
-            android:layout_marginStart="8dp"
+            android:layout_height="30dp"
+            android:minWidth="44dp"
+            android:layout_marginStart="2dp"
             android:background="@drawable/widget_chip_bg"
             android:contentDescription="@string/widget_sort_action"
             android:gravity="center"
@@ -67,18 +61,28 @@
             android:paddingEnd="6dp"
             android:text="@string/widget_sort_time"
             android:textColor="@color/widget_accent"
-            android:textSize="9.5sp" />
+            android:textSize="11sp" />
 
         <TextView
             android:id="@+id/widget_date"
             android:layout_width="0dp"
-            android:layout_height="wrap_content"
+            android:layout_height="match_parent"
+            android:layout_marginStart="5dp"
             android:layout_weight="1"
             android:ellipsize="end"
-            android:gravity="end"
+            android:gravity="center_vertical|end"
             android:maxLines="1"
             android:textColor="@color/widget_muted"
-            android:textSize="10.5sp" />
+            android:textSize="11sp" />
+
+        <ImageView
+            android:id="@+id/widget_add"
+            android:layout_width="40dp"
+            android:layout_height="40dp"
+            android:padding="7dp"
+            android:background="@drawable/widget_row_bg"
+            android:contentDescription="@string/widget_add_action"
+            android:src="@drawable/widget_add" />
     </LinearLayout>
 
     <!--
@@ -89,7 +93,6 @@
         android:id="@+id/widget_list"
         android:layout_width="match_parent"
         android:layout_height="0dp"
-        android:layout_marginTop="2dp"
         android:layout_weight="1"
         android:cacheColorHint="@android:color/transparent"
         android:clipToPadding="false"
@@ -106,8 +109,11 @@
     <TextView
         android:id="@+id/widget_message"
         android:layout_width="match_parent"
-        android:layout_height="wrap_content"
-        android:paddingTop="8dp"
+        android:layout_height="0dp"
+        android:layout_weight="1"
+        android:gravity="center"
+        android:padding="8dp"
+        android:background="@drawable/widget_row_bg"
         android:textColor="@color/widget_muted"
         android:textSize="11.5sp"
         android:visibility="gone" />

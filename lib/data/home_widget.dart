@@ -10,13 +10,13 @@
 ///    防抖后发一次刷新（原生每次刷新都会重新读库）；
 /// 3. 接管两个「从桌面发起」的动作：
 ///    * 在桌面上勾掉的**重复任务**，要在回到前台时补生成下一次；
-///    * 点某条任务打开 App 时，跳到那条任务所在的日期。
+///    * 点「打开详情」时，由首页打开具体任务。
 ///
 /// 另外还同步「排序方式」：它全局只有一份（见 `core/task_sort.dart`），
 /// App 里改了推给原生，在桌面上点了排序按钮则由 App 采纳 —— 两边的顺序
 /// 始终一致，不会出现「桌面按紧急、列表按时间」。
 ///
-/// 原生勾选是**另一个连接**写的库，drift 感知不到这笔改动。所以处理完回执后
+/// 原生写入是**另一个连接**写的库，drift 感知不到这笔改动。所以处理完回执后
 /// 要调用 [AppDatabase.markTablesUpdated]，否则界面、自动备份、自动同步都
 /// 还以为那一条没动过。
 library;
@@ -95,16 +95,19 @@ class HomeWidgetBridge {
     return id;
   }
 
-  /// 在桌面上勾掉的待办 id 列表（原生只记回执，补「下一次」由 Dart 做）。
-  ///
-  /// 不管有没有重复规则都会记：非重复任务也要让 drift 知道库被改过。
-  Future<List<String>> takeCompletedTaskIds() async {
-    final raw = await _call<List<Object?>>('takeCompletedTaskIds');
-    if (raw == null) return const <String>[];
-    return <String>[
-      for (final item in raw)
-        if (item != null && '$item'.isNotEmpty) '$item',
-    ];
+  /// 桌面新增、编辑、撤销都要刷新界面。只有完成操作需要补生成重复任务。
+  Future<({bool changed, List<String> completed})> takeChanges(
+    String database,
+  ) async {
+    final raw = await _call<Map<Object?, Object?>>(
+      'takeWidgetChanges',
+      <String, Object?>{'name': database},
+    );
+    final ids = raw?['completed'];
+    return (
+      changed: raw?['changed'] == true,
+      completed: ids is List ? ids.whereType<String>().toList() : <String>[],
+    );
   }
 
   /// 统一吞掉「插件不存在 / 平台不支持」的异常：小组件是锦上添花，
@@ -221,18 +224,19 @@ class HomeWidgetController {
   /// 顺序有讲究：先把桌面勾选的重复任务补生成，再通知 drift 这些表变了，
   /// 再采纳桌面上选的排序方式，最后才处理「点击的是哪条任务」——否则跳过去
   /// 看到的是旧的完成状态。
-  Future<void> onAppResumed() async {
+  Future<void> onAppResumed({void Function(Task)? openDetails}) async {
     if (!_started) return;
 
-    final completed = await _bridge.takeCompletedTaskIds();
-    if (completed.isNotEmpty) {
-      for (final id in completed) {
+    final changes = await _bridge.takeChanges(_space.dbName);
+    if (!_started) return;
+    if (changes.changed || changes.completed.isNotEmpty) {
+      for (final id in changes.completed) {
         // 非重复任务在这里会被直接跳过，只剩「通知 drift」这一件事要做。
         await _repository.spawnNextAfterCompletion(id);
       }
       // 原生是另一个数据库连接，drift 不会自己知道。补一条表变更通知：
       // 首页列表、回收站、自动备份、自动同步都会据此重算。
-      _db.markTablesUpdated([_db.tasks]);
+      _db.markTablesUpdated([_db.tasks, _db.attachments, _db.attachmentUploads]);
     }
 
     // 桌面上点过排序按钮的话，把那边选的排序方式也切到 App 里。
@@ -244,27 +248,26 @@ class HomeWidgetController {
     }
 
     final taskId = await _bridge.takeLaunchTaskId();
-    if (taskId != null) {
-      await _openTask(taskId);
+    if (taskId != null && _started) {
+      await _openTask(taskId, openDetails);
     }
 
     // 用户可能刚在桌面勾了几条，回到 App 时桌面还停在上一次的画面。
     unawaited(_bridge.refresh());
   }
 
-  /// 跳到某条任务所在的日期。
-  ///
-  /// 只做「导航」而不是直接弹编辑面板：小组件可能停在很久以前的逾期条目上，
-  /// 先把用户带到那一天的列表，比强行打开一个弹层更不容易出错。
-  Future<void> _openTask(String taskId) async {
+  /// 打开前重读当前空间，不用卡片缓存的旧标题、日期或已删除的任务。
+  Future<void> _openTask(String taskId, void Function(Task)? openDetails) async {
     final task = await (_db.select(_db.tasks)
           ..where((t) => t.id.equals(taskId) & t.deleted.equals(false)))
         .getSingleOrNull();
-    if (task == null) return;
+    if (task == null || !_started) return;
     _openDay(task.dueAt ?? DateTime.now());
+    openDetails?.call(task);
   }
 
   void dispose() {
+    _started = false;
     _updates?.cancel();
     _updates = null;
     _timer?.cancel();

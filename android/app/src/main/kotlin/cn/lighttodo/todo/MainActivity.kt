@@ -142,10 +142,10 @@ class MainActivity : FlutterActivity() {
 
                     "requestPinWidget" -> result.success(requestPinWidget())
 
-                    // 在桌面上勾掉的任务：Dart 侧据此补生成重复任务的「下一次」，
-                    // 并让 drift 知道这些行变了。
-                    "takeCompletedTaskIds" ->
-                        result.success(TodoWidgetData.takeCompletedTaskIds(this))
+                    // 只有完成的任务要补重复实例，其余桌面改动只通知 drift 重读。
+                    "takeWidgetChanges" -> result.success(
+                        TodoWidgetData.takeChanges(this, call.argument<String>("name").orEmpty()),
+                    )
 
                     // 排序方式全局一份：App 里改了推过来，桌面按这个顺序排。
                     // 变了才重画，没变就当无事发生（Dart 侧每次启动都会推一次）。

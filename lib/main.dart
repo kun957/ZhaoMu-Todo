@@ -8,6 +8,10 @@ import 'core/desktop_shell.dart';
 import 'core/notification_service.dart';
 import 'core/theme_controller.dart';
 import 'data/space_store.dart';
+import 'features/tasks/widget_note_dialog.dart';
+
+@pragma('vm:entry-point')
+Future<void> widgetNoteMain() => runWidgetNote();
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();

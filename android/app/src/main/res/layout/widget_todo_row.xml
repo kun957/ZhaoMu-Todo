@@ -1,27 +1,19 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!--
-  可滑动列表里的一行待办：左侧空心圆（点它 = 完成）+ 标题 +「逾期」小标签。
-  点标题 / 行空白处打开 App 并跳到这条任务所在的日期。
-
-  整行和圆圈各自带一个「填充意图」（fillInIntent），由父列表的模板
-  PendingIntent 合并后发给 TodoWidgetActionReceiver —— 集合视图里不能直接
-  给每个子 View 设 PendingIntent，这是系统的限制。
--->
+<!-- 圆圈单独响应完成或撤销，余下区域进入编辑，右侧在跨日期清单显示日期。 -->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/row_root"
     android:layout_width="match_parent"
-    android:layout_height="30dp"
+    android:layout_height="33dp"
     android:background="@drawable/widget_row_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal">
 
-    <!-- 26dp 的可点区域，里面画 17dp 的空心圆：手指更容易点中 -->
     <ImageView
         android:id="@+id/row_check"
-        android:layout_width="26dp"
-        android:layout_height="26dp"
-        android:contentDescription="@string/widget_complete_action"
-        android:padding="4.5dp"
+        android:layout_width="33dp"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:padding="7.5dp"
         android:src="@drawable/widget_ring_low" />
 
     <TextView
@@ -33,7 +25,7 @@
         android:ellipsize="end"
         android:maxLines="1"
         android:textColor="@color/widget_text"
-        android:textSize="12.5sp" />
+        android:textSize="13.5sp" />
 
     <TextView
         android:id="@+id/row_tag"
@@ -42,6 +34,7 @@
         android:layout_marginStart="6dp"
         android:text="@string/widget_overdue_label"
         android:textColor="@color/widget_overdue"
-        android:textSize="10sp"
+        android:layout_marginEnd="8dp"
+        android:textSize="11sp"
         android:visibility="gone" />
 </LinearLayout>

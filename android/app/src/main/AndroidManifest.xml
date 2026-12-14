@@ -94,10 +94,23 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/widget_todo_info"/>
         </receiver>
-        <!--
-          小组件上的点击动作（勾选完成 / 打开 App）。只接受本 App 构造的显式
-          PendingIntent，所以不需要 export；导出去反而给了外部应用改数据的机会。
-        -->
+        <!-- 桌面操作只显示原生对话框，不进最近任务，也不把后台 Flutter 页面带上来。 -->
+        <activity
+            android:name=".WidgetActionActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="cn.lighttodo.todo.widget"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+        <activity
+            android:name=".WidgetNoteActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="cn.lighttodo.todo.widget"
+            android:configChanges="orientation|keyboard|keyboardHidden|screenSize|smallestScreenSize|locale|layoutDirection|fontScale|density|uiMode|screenLayout"
+            android:hardwareAccelerated="true"
+            android:windowSoftInputMode="adjustResize"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
         <receiver
             android:name=".TodoWidgetActionReceiver"
             android:exported="false"/>

@@ -2,16 +2,57 @@
 <resources>
     <!-- 桌面小组件在「小组件选择器」里显示的名字 -->
     <string name="widget_label">今日待办</string>
-    <string name="widget_description">在桌面直接查看今天和逾期的待办：列表可以上下滑动，点左侧圆圈即可完成，点标题旁的排序按钮能换成按紧急程度或自定义排序</string>
+    <string name="widget_description">点左上角切换清单，点＋新建，点任务改期或调整优先级。每张卡片可以显示不同的清单。</string>
 
-    <!-- 小组件上的几处文案 -->
     <string name="widget_today">今天</string>
+    <string name="widget_tomorrow">明天</string>
+    <string name="widget_week">未来7天</string>
     <string name="widget_overdue_label">逾期</string>
-    <string name="widget_empty">今天没有待办</string>
+    <string name="widget_inbox">收件箱</string>
+    <string name="widget_high">高优先级</string>
+    <string name="widget_all">全部待办</string>
+    <string name="widget_done">今日完成</string>
+    <string name="widget_today_inclusive">今天（含逾期）</string>
+    <string name="widget_week_inclusive">未来 7 天（含今天）</string>
+    <string name="widget_completed_today">今天已完成</string>
+    <string name="widget_pick_scope">这张卡片显示什么？</string>
+    <string name="widget_scope_button">%1$s ▾</string>
+    <string name="widget_switch">当前显示%1$s，点按切换清单</string>
+    <string name="widget_empty">今天的待办都清空了，点这里再记一条</string>
+    <string name="widget_empty_tomorrow">明天还没有安排，点这里添加</string>
+    <string name="widget_empty_week">未来 7 天没有待办，点这里添加</string>
+    <string name="widget_empty_overdue">没有逾期的待办</string>
+    <string name="widget_empty_inbox">收件箱是空的，点这里记一条</string>
+    <string name="widget_empty_high">没有高优先级待办，点这里添加</string>
+    <string name="widget_empty_all">没有待办，点这里添加</string>
+    <string name="widget_empty_done">今天完成的任务会出现在这里</string>
     <string name="widget_read_failed">暂时读不到待办，点一下打开应用</string>
-    <!-- 标题右侧：日期 + 一共多少条（列表能滑动以后，用总数告诉用户「不止看到的这些」） -->
-    <string name="widget_date_with_count">%1$s · 共 %2$d 条</string>
-    <string name="widget_complete_action">完成</string>
+    <string name="widget_count">%1$d 条</string>
+    <string name="widget_limit">前 %1$d / %2$d 条</string>
+    <string name="widget_complete_action">完成「%1$s」</string>
+    <string name="widget_restore_action">撤销完成「%1$s」</string>
+    <string name="widget_add_action">新建待办</string>
+    <string name="widget_edit">编辑待办</string>
+    <string name="widget_details">打开详情</string>
+    <string name="widget_save">保存</string>
+    <string name="widget_cancel">取消</string>
+    <string name="widget_notes">备注</string>
+    <string name="widget_notes_hint">补充说明（可选）</string>
+    <string name="widget_write_note">记笔记</string>
+    <string name="widget_has_note">编辑笔记</string>
+    <string name="widget_saved">已添加待办</string>
+    <string name="widget_saved_inbox">已放入收件箱</string>
+    <string name="widget_stale">任务状态已变化，请刷新后重试</string>
+    <string name="widget_save_failed">未能保存，请检查任务是否已变更</string>
+    <string name="widget_title_hint">要做什么？</string>
+    <string name="widget_title_required">请填写待办标题</string>
+    <string name="widget_due_label">日期　%1$d 年 %2$d 月 %3$d 日</string>
+    <string name="widget_undated">日期　暂不安排</string>
+    <string name="widget_pick_date">选日期</string>
+    <string name="widget_priority">优先级</string>
+    <string name="widget_level_low">低</string>
+    <string name="widget_level_mid">中</string>
+    <string name="widget_level_high">高</string>
 
     <!--
       标题行里的排序胶囊：显示当前用的是哪种排序，点一下换下一种（时间 → 紧急 → 自定义）。
@@ -25,8 +66,9 @@
     <string name="widget_sort_changed">已按%1$s排序</string>
 
     <!-- 小组件选择器里的预览（见 layout/widget_todo_preview.xml） -->
-    <string name="widget_preview_date">11月16日 周日</string>
-    <string name="widget_preview_row_one">今天要做的事都列在这里</string>
-    <string name="widget_preview_row_two">逾期的事项会标红</string>
-    <string name="widget_preview_row_three">点圆圈就能直接完成</string>
+    <string name="widget_preview_title">今天 ▾</string>
+    <string name="widget_preview_date">3 条 · 11月16日 周日</string>
+    <string name="widget_preview_row_one">点标题编辑待办或改期</string>
+    <string name="widget_preview_row_two">点左上角切换清单</string>
+    <string name="widget_preview_row_three">点圆圈完成，点＋新建</string>
 </resources>

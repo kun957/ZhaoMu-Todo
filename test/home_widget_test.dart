@@ -19,6 +19,8 @@ class _FakeBridge extends HomeWidgetBridge {
   int refreshCount = 0;
   String? lastDatabase;
   List<String> completedTaskIds = const <String>[];
+  bool edited = false;
+  String? receiptDatabase;
   String? launchTaskId;
   String? lastSortMode;
 
@@ -52,10 +54,15 @@ class _FakeBridge extends HomeWidgetBridge {
   }
 
   @override
-  Future<List<String>> takeCompletedTaskIds() async {
+  Future<({bool changed, List<String> completed})> takeChanges(
+    String database,
+  ) async {
+    receiptDatabase = database;
     final ids = completedTaskIds;
+    final changed = edited || ids.isNotEmpty;
+    edited = false;
     completedTaskIds = const <String>[];
-    return ids;
+    return (changed: changed, completed: ids);
   }
 
   @override
@@ -272,6 +279,48 @@ void main() {
       await Future<void>.delayed(const Duration(milliseconds: 30));
 
       expect(notified, greaterThan(0), reason: '应该发一次表变更通知');
+    });
+
+    test('桌面新建或改期只通知当前空间重读，回执只消费一次', () async {
+      controller.start();
+      bridge.edited = true;
+      var notified = 0;
+      final subscription = db.tableUpdates().listen((_) => notified++);
+      addTearDown(subscription.cancel);
+      await controller.onAppResumed();
+      await Future<void>.delayed(Duration.zero);
+      expect(bridge.receiptDatabase, Space.local.dbName);
+      expect(notified, 1);
+      await controller.onAppResumed();
+      await Future<void>.delayed(Duration.zero);
+      expect(notified, 1);
+    });
+
+    test('桌面完成后又撤销，回到前台不补第二条重复任务', () async {
+      final task = await repository.create(
+        title: '喝水',
+        dueAt: DateTime(2026, 12, 5),
+        recurrence: 'daily',
+      );
+      await completeLikeNative(task!.id);
+      bridge.completedTaskIds = [task.id];
+      await (db.update(db.tasks)..where((t) => t.id.equals(task.id))).write(
+        const TasksCompanion(done: Value(false), completedAt: Value(null)),
+      );
+      controller.start();
+      await controller.onAppResumed();
+      expect((await openTasks()).single.id, task.id);
+    });
+
+    test('从收件箱卡片打开详情时传递准确任务，重复回前台不会再弹', () async {
+      final task = await repository.create(title: '稍后安排');
+      bridge.launchTaskId = task!.id;
+      final details = <Task>[];
+      controller.start();
+      await controller.onAppResumed(openDetails: details.add);
+      await controller.onAppResumed(openDetails: details.add);
+      expect(details.single.id, task.id);
+      expect(details.single.dueAt, isNull);
     });
 
     test('从桌面点某条任务时跳到它所在的那一天', () async {

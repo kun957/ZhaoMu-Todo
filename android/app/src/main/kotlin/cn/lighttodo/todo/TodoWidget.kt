@@ -10,14 +10,14 @@ import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
-import android.util.Log
+import android.view.View
 import android.widget.RemoteViews
 import android.widget.Toast
 
 /**
  * 桌面小组件「今日待办」。
  *
- * 只做三件事：把今天和逾期的待办画成一张卡片、点圆圈勾选完成、点标题进 App。
+ * 每张卡片独立选范围，快捷操作由 WidgetActionActivity 处理。
  * 数据读取在 [TodoWidgetData] 里（直接读本地 SQLite），所以 App 没启动时
  * 也能显示，不依赖 Flutter 进程；列表行由 [TodoWidgetService] 提供，
  * 所以超出一屏的待办可以用手指滑出来（RemoteViews 不支持 ScrollView，
@@ -61,7 +61,7 @@ class TodoWidgetProvider : AppWidgetProvider() {
     /** 小组件被移除：顺手清掉记下来的文案指纹，免得以后再添加时误判成「没变化」。 */
     override fun onDeleted(context: Context, appWidgetIds: IntArray) {
         for (appWidgetId in appWidgetIds) {
-            TodoWidgetData.forgetSignature(context, appWidgetId)
+            TodoWidgetData.forgetWidget(context, appWidgetId)
         }
     }
 
@@ -90,58 +90,18 @@ class TodoWidgetProvider : AppWidgetProvider() {
     }
 }
 
-/**
- * 小组件上的点击动作。
- *
- * 集合视图（ListView）里没法给每一行单独挂 PendingIntent，只能给整个列表挂一个
- * 「模板」，每行再用 fillInIntent 说「我是完成 / 我是打开」。所以完成和打开都
- * 汇总到这里，靠 intent 的 action 区分。
- */
+/** 排序不需要界面，直接在桌面切换。 */
 class TodoWidgetActionReceiver : BroadcastReceiver() {
-
     override fun onReceive(context: Context, intent: Intent) {
-        // 优先看 fillInIntent 里带的动作，再退回到 intent 自身的 action：
-        // 不同启动器合并 fillInIntent 的细节略有差别，两条路都留着才不会
-        // 出现「点了圆圈却打开了 App」这种错位。
-        val action = intent.getStringExtra(EXTRA_ACTION) ?: intent.action
-        when (action) {
-            ACTION_COMPLETE -> {
-                val taskId = intent.getStringExtra(EXTRA_TASK_ID).orEmpty()
-                if (taskId.isNotEmpty() && TodoWidgetData.complete(context, taskId)) {
-                    // 勾完立刻重画：这一行会消失，剩下的往上补。
-                    TodoWidgetProvider.refreshAll(context)
-                }
-            }
-            // 点标题行里那颗排序胶囊：换下一种排序方式，卡片当场重排。
-            // 弹一个 toast 说明现在是哪种 —— 胶囊上的字很小，光看列表顺序
-            // 未必能立刻反应过来「刚才切到哪儿了」。
-            ACTION_SORT -> {
-                val mode = TodoWidgetData.cycleSortMode(context)
-                TodoWidgetProvider.refreshAll(context)
-                val label = context.getString(TodoWidgetRenderer.sortLabelRes(mode))
-                Toast.makeText(
-                    context,
-                    context.getString(R.string.widget_sort_changed, label),
-                    Toast.LENGTH_SHORT,
-                ).show()
-            }
-            // 点某一行 = 打开 App 并跳到那条任务所在的日期；
-            // 点列表空白处（模板本身）= 打开 App 首页。
-            ACTION_OPEN, ACTION_CLICK -> {
-                TodoWidgetRenderer.openApp(context, intent.getStringExtra(EXTRA_TASK_ID))
-            }
-        }
+        if (intent.action != ACTION_SORT) return
+        val mode = TodoWidgetData.cycleSortMode(context)
+        TodoWidgetProvider.refreshAll(context)
+        val label = context.getString(TodoWidgetRenderer.sortLabelRes(mode))
+        Toast.makeText(context, context.getString(R.string.widget_sort_changed, label), Toast.LENGTH_SHORT).show()
     }
 
     companion object {
-        const val ACTION_COMPLETE = "cn.lighttodo.todo.widget.COMPLETE"
-        const val ACTION_OPEN = "cn.lighttodo.todo.widget.OPEN"
-        const val ACTION_CLICK = "cn.lighttodo.todo.widget.CLICK"
         const val ACTION_SORT = "cn.lighttodo.todo.widget.SORT"
-        const val EXTRA_TASK_ID = "task_id"
-
-        /** 行内动作：complete / open。见 [TodoWidgetRenderer.openRowIntent]。 */
-        const val EXTRA_ACTION = "widget_action"
     }
 }
 
@@ -158,9 +118,7 @@ object TodoWidgetRenderer {
 
     /** requestCode 用，避免和「打开 App」的 0 撞。 */
     private const val REQUEST_OPEN_APP = 4100
-    private const val REQUEST_LIST_CLICK = 4200
     private const val REQUEST_SORT = 4300
-    private const val TAG = "TodoWidget"
 
     fun updateAll(context: Context) {
         val manager = AppWidgetManager.getInstance(context) ?: return
@@ -176,7 +134,7 @@ object TodoWidgetRenderer {
      * 刷新一个小组件。
      *
      * [force] 为 true 时无条件重建外壳（标题、日期、空状态、列表绑定）。
-     * 为 false 时只在文案变了才重建，其余情况只通知列表重读数据 ——
+     * 为 false 时旧系统只在文案变了才重建，其余情况只通知列表重读数据 ——
      * 这样普通的「改了一条任务」不会把用户滑到的位置重置回顶部。
      *
      * 排序方式也算在「文案」里：用户在桌面上切了排序，外壳（胶囊上的字）
@@ -189,31 +147,56 @@ object TodoWidgetRenderer {
         force: Boolean,
     ) {
         val mode = TodoWidgetData.sortMode(context)
-        val snapshot = TodoWidgetData.loadToday(context, MAX_ITEMS, mode)
-        val messageText = context.getString(
-            if (snapshot == null) R.string.widget_read_failed else R.string.widget_empty,
-        )
-        val dateText = dateText(context, snapshot)
-        // 文案指纹：这几样都不变就不用碰 RemoteViews（见上面的注释）。
-        val signature = "$dateText\n$messageText\n${mode.key}"
+        val scope = TodoWidgetData.scope(context, appWidgetId)
+        val total = TodoWidgetData.count(context, scope)
+        val messageText = context.getString(if (total == null) R.string.widget_read_failed else scope.empty)
+        val width = manager.getAppWidgetOptions(appWidgetId).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+        val date = TodoWidgetData.dateLabel()
+        val count = if (total == null) "" else context.getString(R.string.widget_count, total)
+        val dateText = when {
+            total == null -> date
+            total > MAX_ITEMS -> context.getString(R.string.widget_limit, MAX_ITEMS, total)
+            width >= 310 -> "$count · $date"
+            else -> count
+        }
+        val revision = TodoWidgetData.spaceRevision(context)
+        val signature = "$date|$dateText|$messageText|$mode|$scope|$revision"
 
-        if (force || TodoWidgetData.signature(context, appWidgetId) != signature) {
+        // Android 12+ 把行和表头一次提交。新版系统会异步转换旧适配器，
+        // 紧跟 notify 时旧表头可能反过来覆盖新表头和计数。
+        val inlineRows = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+        if (inlineRows || force || TodoWidgetData.signature(context, appWidgetId) != signature) {
             val views = RemoteViews(context.packageName, R.layout.widget_todo)
+            val title = context.getString(scope.label)
+            views.setTextViewText(R.id.widget_title, context.getString(R.string.widget_scope_button, title))
+            views.setContentDescription(R.id.widget_title, context.getString(R.string.widget_switch, title))
+            views.setOnClickPendingIntent(R.id.widget_title, actionIntent(context, appWidgetId, WidgetActionActivity.SCOPE))
+            val add = actionIntent(context, appWidgetId, WidgetActionActivity.ADD)
+            views.setOnClickPendingIntent(R.id.widget_add, add)
             views.setTextViewText(R.id.widget_date, dateText)
             views.setTextViewText(R.id.widget_message, messageText)
-            // 排序胶囊：上面写当前用的是哪种，点一下换下一种。
+            views.setViewVisibility(R.id.widget_sort, if (scope == TodoWidgetData.Scope.DONE) View.GONE else View.VISIBLE)
             views.setTextViewText(R.id.widget_sort, context.getString(sortLabelRes(mode)))
             views.setOnClickPendingIntent(R.id.widget_sort, sortPendingIntent(context, appWidgetId))
 
             val openApp = openAppPendingIntent(context)
-            // 点标题行、点空列表时的提示文字都直接进 App。
-            views.setOnClickPendingIntent(R.id.widget_header, openApp)
-            views.setOnClickPendingIntent(R.id.widget_message, openApp)
+            views.setOnClickPendingIntent(R.id.widget_date, openApp)
+            views.setOnClickPendingIntent(R.id.widget_message, if (total == null) openApp else add)
 
-            views.setRemoteAdapter(R.id.widget_list, listIntent(context, appWidgetId))
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+                val factory = TodoWidgetFactory(context, appWidgetId)
+                factory.onDataSetChanged()
+                val rows = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(1)
+                for (position in 0 until factory.getCount()) {
+                    rows.addItem(factory.getItemId(position), factory.getViewAt(position))
+                }
+                views.setRemoteAdapter(R.id.widget_list, rows.build())
+            } else {
+                views.setRemoteAdapter(R.id.widget_list, listIntent(context, appWidgetId))
+            }
             views.setPendingIntentTemplate(
                 R.id.widget_list,
-                listClickTemplate(context, appWidgetId),
+                actionIntent(context, appWidgetId, WidgetActionActivity.ROW),
             )
             // 列表没内容时自动显示提示文字（读不到数据也走这里，文案不同）。
             views.setEmptyView(R.id.widget_list, R.id.widget_message)
@@ -222,24 +205,7 @@ object TodoWidgetRenderer {
             TodoWidgetData.rememberSignature(context, appWidgetId, signature)
         }
 
-        // 外壳之外，列表内容（标题、勾选状态、条数）也可能是新的，让它重读一次。
-        manager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_list)
-    }
-
-    /**
-     * 标题右侧的文案：「11月16日 周日」，有待办时补「· 共 N 条」。
-     *
-     * 卡片一屏只放得下两三行，光看行数容易被误会成「今天只有两条」；
-     * 带上总数，用户就知道下面还有、可以滑。
-     */
-    private fun dateText(context: Context, snapshot: TodoWidgetData.Snapshot?): String {
-        val date = TodoWidgetData.dateLabel()
-        val total = snapshot?.total ?: 0
-        return if (total > 0) {
-            context.getString(R.string.widget_date_with_count, date, total)
-        } else {
-            date
-        }
+        if (!inlineRows) manager.notifyAppWidgetViewDataChanged(appWidgetId, R.id.widget_list)
     }
 
     /**
@@ -254,37 +220,24 @@ object TodoWidgetRenderer {
             data = Uri.parse(toUri(Intent.URI_INTENT_SCHEME))
         }
 
-    /**
-     * 列表的点击模板。
-     *
-     * Android 12 起必须是 mutable：系统要把每一行的 fillInIntent（完成 / 打开）
-     * 合并进来。写成 immutable 的话点击会完全没反应，这是 12 上最容易踩的坑。
-     */
-    private fun listClickTemplate(context: Context, appWidgetId: Int): PendingIntent {
-        val intent = Intent(context, TodoWidgetActionReceiver::class.java).apply {
-            action = TodoWidgetActionReceiver.ACTION_CLICK
-            data = Uri.parse("lighttodo://widget/click/$appWidgetId")
+    /** 列表必须允许桌面填入行信息。其他按钮只接收创建时确定的参数。 */
+    private fun actionIntent(context: Context, id: Int, kind: String): PendingIntent {
+        val revision = TodoWidgetData.spaceRevision(context)
+        val intent = Intent(context, WidgetActionActivity::class.java).apply {
+            action = kind
+            data = Uri.parse("lighttodo://widget/$kind/$id/$revision")
+            putExtra(AppWidgetManager.EXTRA_APPWIDGET_ID, id)
+            putExtra(WidgetActionActivity.REVISION, revision)
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
         }
-        val mutability = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-            PendingIntent.FLAG_MUTABLE
-        } else {
-            0
+        val mutability = when {
+            kind != WidgetActionActivity.ROW -> PendingIntent.FLAG_IMMUTABLE
+            Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> PendingIntent.FLAG_MUTABLE
+            else -> 0
         }
-        return PendingIntent.getBroadcast(
-            context,
-            REQUEST_LIST_CLICK + appWidgetId,
-            intent,
-            PendingIntent.FLAG_UPDATE_CURRENT or mutability,
-        )
+        return PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or mutability)
     }
 
-    /**
-     * 排序胶囊的点击动作：换下一种排序。
-     *
-     * 这颗胶囊在标题行里（标题行本身挂了「打开 App」），所以它必须有自己的
-     * PendingIntent —— 子 View 有自己的点击意图时，点它不会冒出父容器的动作。
-     * 不需要 fillInIntent：它只在列表外面，不是集合视图里的一行。
-     */
     private fun sortPendingIntent(context: Context, appWidgetId: Int): PendingIntent {
         val intent = Intent(context, TodoWidgetActionReceiver::class.java).apply {
             action = TodoWidgetActionReceiver.ACTION_SORT
@@ -299,49 +252,16 @@ object TodoWidgetRenderer {
         )
     }
 
-    /**
-     * 排序胶囊上的字：时间 / 紧急 / 自定义。
-     *
-     * 刻意用短名字（「紧急」而不是「紧急程度」）：标题行一共就 22dp 高，
-     * 右边还要留位置给「11月16日 周日 · 共 5 条」。
-     */
     fun sortLabelRes(mode: TodoWidgetData.SortMode): Int = when (mode) {
         TodoWidgetData.SortMode.DUE_DATE -> R.string.widget_sort_time
         TodoWidgetData.SortMode.PRIORITY -> R.string.widget_sort_priority
         TodoWidgetData.SortMode.CUSTOM -> R.string.widget_sort_custom
     }
 
-    /** 点一行标题（或行空白处）：打开 App 并跳到这条任务所在的日期。 */
-    fun openRowIntent(taskId: String): Intent = Intent().apply {
-        action = TodoWidgetActionReceiver.ACTION_OPEN
-        putExtra(TodoWidgetActionReceiver.EXTRA_ACTION, TodoWidgetActionReceiver.ACTION_OPEN)
-        putExtra(TodoWidgetActionReceiver.EXTRA_TASK_ID, taskId)
-    }
-
-    /** 点一行左侧的圆圈：直接标记完成。 */
-    fun completeRowIntent(taskId: String): Intent = Intent().apply {
-        action = TodoWidgetActionReceiver.ACTION_COMPLETE
-        putExtra(TodoWidgetActionReceiver.EXTRA_ACTION, TodoWidgetActionReceiver.ACTION_COMPLETE)
-        putExtra(TodoWidgetActionReceiver.EXTRA_TASK_ID, taskId)
-    }
-
-    /** 打开 App；[taskId] 非空时由 MainActivity 跳到那条任务所在的日期。 */
-    fun openApp(context: Context, taskId: String?) {
-        runCatching { context.startActivity(appIntent(context, taskId)) }
-            .onFailure { Log.d(TAG, "从小组件打开应用失败：${it.message}") }
-    }
-
-    /**
-     * `FLAG_ACTIVITY_NEW_TASK` 让桌面点击回到已有的任务栈（activity 是
-     * singleTop + taskAffinity=""，所以会走 onNewIntent，不会叠出第二个实例）。
-     * 从广播接收器启动 Activity 时这个 flag 也是必需的。
-     */
-    private fun appIntent(context: Context, taskId: String?): Intent =
+    fun appIntent(context: Context, taskId: String? = null): Intent =
         Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
-            if (!taskId.isNullOrEmpty()) {
-                putExtra(MainActivity.EXTRA_WIDGET_TASK_ID, taskId)
-            }
+            if (taskId != null) putExtra(MainActivity.EXTRA_WIDGET_TASK_ID, taskId)
         }
 
     private fun openAppPendingIntent(context: Context): PendingIntent =
