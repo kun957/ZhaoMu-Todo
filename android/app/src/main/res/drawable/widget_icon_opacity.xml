@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- 小组件外观面板的行图标：单色，颜色由 WidgetSettingsActivity 按当前配色 tint。 -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <path
+        android:fillColor="@color/widget_muted"
+        android:pathData="M12,2C8.5,6 5,9.6 5,13.5C5,17.4 8.13,20 12,20s7,-2.6 7,-6.5C19,9.6 15.5,6 12,2z" />
+</vector>

@@ -458,7 +458,8 @@ object TodoWidgetData {
 
     // ------------------------------------------------------------ 内部
 
-    private fun prefs(context: Context) =
+    /** 小组件自己的偏好（库名、排序、外观都在这里）；[WidgetAppearance] 也用这一份。 */
+    internal fun prefs(context: Context) =
         context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
 
     /**

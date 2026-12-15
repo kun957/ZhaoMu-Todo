@@ -1,0 +1,452 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  点卡片右上角齿轮弹出的「小组件外观」底部面板（WidgetSettingsActivity）。
+
+  和 App 里「设置 → 桌面小组件」那一页是同一套内容、同一套视觉：
+  预览卡片 + 分组圆角卡片 + 图标 / 标题 / 副标题 / 右侧当前值 + 强调色滑块。
+  差别只在入口和形态：
+  * 不用离开桌面、不用等 Flutter 起来，改完立刻刷新桌面卡片；
+  * 面板贴底弹出、只占屏幕下半截，上方露出桌面上的小组件 —— 拖不透明度
+    滑块时能直接看到真实卡片在变，不会被一整屏的设置页挡住；
+  * 顶部把手可以上下拖动改面板高度，点一下收起成一条。
+
+  窗口背景（顶部圆角、颜色）由代码设置；这里的 @color / @drawable 只是
+  还没上色时的兜底，所有文字颜色由 WidgetPopup.tint 按当前外观统一着色。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/panel_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:orientation="vertical">
+
+    <!-- 顶部把手：拖动改高度，点一下收起 / 展开 -->
+    <FrameLayout
+        android:id="@+id/panel_grab"
+        android:layout_width="match_parent"
+        android:layout_height="34dp"
+        android:contentDescription="@string/widget_panel_grab">
+
+        <View
+            android:id="@+id/panel_grab_bar"
+            android:layout_width="40dp"
+            android:layout_height="4dp"
+            android:layout_gravity="center"
+            android:background="@color/widget_divider" />
+    </FrameLayout>
+
+    <!-- 标题栏：标题 + 副标题在左，「完成」胶囊在右 -->
+    <LinearLayout
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:gravity="center_vertical"
+        android:orientation="horizontal"
+        android:paddingStart="20dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="16dp"
+        android:paddingBottom="10dp">
+
+        <LinearLayout
+            android:layout_width="0dp"
+            android:layout_height="wrap_content"
+            android:layout_weight="1"
+            android:orientation="vertical">
+
+            <TextView
+                android:id="@+id/panel_title"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:fontFamily="sans-serif-medium"
+                android:tag="title"
+                android:text="@string/widget_panel_title"
+                android:textColor="@color/widget_title"
+                android:textSize="18sp" />
+
+            <TextView
+                android:id="@+id/panel_hint"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="2dp"
+                android:tag="muted"
+                android:text="@string/widget_panel_hint"
+                android:textColor="@color/widget_muted"
+                android:textSize="12sp" />
+        </LinearLayout>
+
+        <TextView
+            android:id="@+id/panel_done"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="12dp"
+            android:fontFamily="sans-serif-medium"
+            android:gravity="center"
+            android:includeFontPadding="false"
+            android:minHeight="34dp"
+            android:paddingStart="16dp"
+            android:paddingEnd="16dp"
+            android:paddingTop="8dp"
+            android:paddingBottom="8dp"
+            android:tag="self-painted"
+            android:text="@string/widget_panel_done"
+            android:textColor="@color/widget_bg"
+            android:textSize="13sp" />
+    </LinearLayout>
+
+    <!-- 滚动区：高度由代码按屏幕算（默认占下半屏，可拖把手改小） -->
+    <ScrollView
+        android:id="@+id/panel_scroll"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:clipToPadding="false"
+        android:overScrollMode="never"
+        android:scrollbars="none">
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:paddingStart="18dp"
+            android:paddingEnd="18dp"
+            android:paddingBottom="10dp">
+
+            <!-- 预览：模拟壁纸渐变 + 按当前透明度压在上面的迷你卡片 -->
+            <FrameLayout
+                android:id="@+id/panel_preview"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:tag="self-painted">
+
+                <LinearLayout
+                    android:id="@+id/panel_preview_card"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:orientation="vertical"
+                    android:paddingStart="12dp"
+                    android:paddingTop="10dp"
+                    android:paddingEnd="10dp"
+                    android:paddingBottom="10dp">
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <TextView
+                            android:id="@+id/panel_preview_scope"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:fontFamily="sans-serif-medium"
+                            android:maxLines="1"
+                            android:text="@string/widget_panel_preview_title"
+                            android:textColor="@color/widget_title"
+                            android:textSize="14sp" />
+
+                        <TextView
+                            android:id="@+id/panel_preview_sort"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="5dp"
+                            android:maxLines="1"
+                            android:paddingStart="6dp"
+                            android:paddingTop="2dp"
+                            android:paddingEnd="6dp"
+                            android:paddingBottom="2dp"
+                            android:text="@string/widget_panel_preview_sort"
+                            android:textColor="@color/widget_accent"
+                            android:textSize="11sp" />
+
+                        <Space
+                            android:layout_width="0dp"
+                            android:layout_height="1dp"
+                            android:layout_weight="1" />
+
+                        <TextView
+                            android:id="@+id/panel_preview_date"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:maxLines="1"
+                            android:text="@string/widget_panel_preview_date"
+                            android:textColor="@color/widget_muted"
+                            android:textSize="10.5sp" />
+
+                        <ImageView
+                            android:id="@+id/panel_preview_settings"
+                            android:layout_width="26dp"
+                            android:layout_height="26dp"
+                            android:layout_marginStart="2dp"
+                            android:contentDescription="@null"
+                            android:padding="6dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/widget_settings" />
+
+                        <ImageView
+                            android:id="@+id/panel_preview_add"
+                            android:layout_width="26dp"
+                            android:layout_height="26dp"
+                            android:contentDescription="@null"
+                            android:padding="5dp"
+                            android:scaleType="fitCenter"
+                            android:src="@drawable/widget_icon_add" />
+                    </LinearLayout>
+
+                    <LinearLayout
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="8dp"
+                        android:gravity="center_vertical"
+                        android:orientation="horizontal">
+
+                        <View
+                            android:id="@+id/panel_preview_dot"
+                            android:layout_width="12dp"
+                            android:layout_height="12dp" />
+
+                        <TextView
+                            android:id="@+id/panel_preview_row"
+                            android:layout_width="0dp"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="7dp"
+                            android:layout_weight="1"
+                            android:ellipsize="end"
+                            android:maxLines="1"
+                            android:text="@string/widget_panel_preview_row"
+                            android:textColor="@color/widget_text"
+                            android:textSize="13sp" />
+
+                        <TextView
+                            android:id="@+id/panel_preview_tag"
+                            android:layout_width="wrap_content"
+                            android:layout_height="wrap_content"
+                            android:layout_marginStart="8dp"
+                            android:text="@string/widget_panel_preview_tag"
+                            android:textColor="@color/widget_accent"
+                            android:textSize="10.5sp" />
+                    </LinearLayout>
+                </LinearLayout>
+            </FrameLayout>
+
+            <TextView
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:gravity="center"
+                android:tag="muted"
+                android:text="@string/widget_panel_preview_hint"
+                android:textColor="@color/widget_muted"
+                android:textSize="11.5sp" />
+
+            <!-- ===================== 卡片外观 ===================== -->
+            <TextView
+                style="@style/WidgetPanelSection"
+                android:layout_marginTop="18dp"
+                android:tag="muted"
+                android:text="@string/widget_panel_look" />
+
+            <LinearLayout
+                android:id="@+id/panel_look_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical">
+
+                <!-- 卡片底色 -->
+                <LinearLayout style="@style/WidgetPanelRow">
+
+                    <ImageView
+                        style="@style/WidgetPanelIcon"
+                        android:src="@drawable/widget_icon_palette" />
+
+                    <LinearLayout style="@style/WidgetPanelText">
+
+                        <TextView
+                            style="@style/WidgetPanelRowTitle"
+                            android:text="@string/widget_panel_card" />
+
+                        <TextView
+                            android:id="@+id/panel_card_value"
+                            style="@style/WidgetPanelRowSubtitle"
+                            android:tag="muted"
+                            android:text="@string/widget_panel_card_auto_hint" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clipToPadding="false"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/panel_card_colors"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:tag="self-painted" />
+                </HorizontalScrollView>
+
+                <View style="@style/WidgetPanelDivider" />
+
+                <!-- 不透明度 -->
+                <LinearLayout style="@style/WidgetPanelRow">
+
+                    <ImageView
+                        style="@style/WidgetPanelIcon"
+                        android:src="@drawable/widget_icon_opacity" />
+
+                    <LinearLayout style="@style/WidgetPanelText">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                style="@style/WidgetPanelRowTitle"
+                                android:layout_width="0dp"
+                                android:layout_weight="1"
+                                android:text="@string/widget_panel_opacity" />
+
+                            <TextView
+                                android:id="@+id/panel_opacity_value"
+                                style="@style/WidgetPanelValue"
+                                android:tag="accent" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/panel_opacity_hint"
+                            style="@style/WidgetPanelRowSubtitle"
+                            android:tag="muted"
+                            android:text="@string/widget_panel_opacity_full" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <SeekBar
+                    android:id="@+id/panel_opacity"
+                    style="@style/WidgetPanelSeek"
+                    android:max="100" />
+
+                <View style="@style/WidgetPanelDivider" />
+
+                <!-- 文字大小 -->
+                <LinearLayout style="@style/WidgetPanelRow">
+
+                    <ImageView
+                        style="@style/WidgetPanelIcon"
+                        android:src="@drawable/widget_icon_font" />
+
+                    <LinearLayout style="@style/WidgetPanelText">
+
+                        <LinearLayout
+                            android:layout_width="match_parent"
+                            android:layout_height="wrap_content"
+                            android:gravity="center_vertical"
+                            android:orientation="horizontal">
+
+                            <TextView
+                                style="@style/WidgetPanelRowTitle"
+                                android:layout_width="0dp"
+                                android:layout_weight="1"
+                                android:text="@string/widget_panel_font" />
+
+                            <TextView
+                                android:id="@+id/panel_font_value"
+                                style="@style/WidgetPanelValue"
+                                android:tag="accent" />
+                        </LinearLayout>
+
+                        <TextView
+                            android:id="@+id/panel_font_hint"
+                            style="@style/WidgetPanelRowSubtitle"
+                            android:tag="muted"
+                            android:text="@string/widget_panel_font_normal" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <SeekBar
+                    android:id="@+id/panel_font"
+                    style="@style/WidgetPanelSeek"
+                    android:max="9" />
+
+                <View style="@style/WidgetPanelDivider" />
+
+                <!-- 强调色 -->
+                <LinearLayout style="@style/WidgetPanelRow">
+
+                    <ImageView
+                        style="@style/WidgetPanelIcon"
+                        android:src="@drawable/widget_icon_accent" />
+
+                    <LinearLayout style="@style/WidgetPanelText">
+
+                        <TextView
+                            style="@style/WidgetPanelRowTitle"
+                            android:text="@string/widget_panel_accent" />
+
+                        <TextView
+                            android:id="@+id/panel_accent_value"
+                            style="@style/WidgetPanelRowSubtitle"
+                            android:tag="muted"
+                            android:text="@string/widget_panel_accent_auto_hint" />
+                    </LinearLayout>
+                </LinearLayout>
+
+                <HorizontalScrollView
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:clipToPadding="false"
+                    android:paddingStart="10dp"
+                    android:paddingEnd="10dp"
+                    android:paddingBottom="4dp"
+                    android:scrollbars="none">
+
+                    <LinearLayout
+                        android:id="@+id/panel_accent_colors"
+                        android:layout_width="wrap_content"
+                        android:layout_height="wrap_content"
+                        android:orientation="horizontal"
+                        android:tag="self-painted" />
+                </HorizontalScrollView>
+            </LinearLayout>
+
+            <!-- ===================== 显示内容 ===================== -->
+            <TextView
+                style="@style/WidgetPanelSection"
+                android:tag="muted"
+                android:text="@string/widget_panel_show" />
+
+            <LinearLayout
+                android:id="@+id/panel_show_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <!-- ===================== 点开后 ===================== -->
+            <TextView
+                style="@style/WidgetPanelSection"
+                android:tag="muted"
+                android:text="@string/widget_panel_popup" />
+
+            <LinearLayout
+                android:id="@+id/panel_popup_card"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:orientation="vertical" />
+
+            <TextView
+                android:id="@+id/panel_reset"
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="16dp"
+                android:background="?android:attr/selectableItemBackground"
+                android:gravity="center"
+                android:minHeight="42dp"
+                android:padding="10dp"
+                android:tag="muted"
+                android:text="@string/widget_panel_reset"
+                android:textColor="@color/widget_muted"
+                android:textSize="13sp" />
+        </LinearLayout>
+    </ScrollView>
+</LinearLayout>

@@ -1,16 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
-<selector xmlns:android="http://schemas.android.com/apk/res/android">
-    <item android:state_checked="true">
-        <shape>
-            <solid android:color="@color/widget_chip_bg" />
-            <stroke android:width="1dp" android:color="@color/widget_accent" />
-            <corners android:radius="10dp" />
-        </shape>
-    </item>
-    <item>
-        <shape>
-            <solid android:color="@color/widget_chip_bg" />
-            <corners android:radius="10dp" />
-        </shape>
-    </item>
-</selector>
+<!--
+  分段选项本身（日期 / 优先级里的每一格）。
+
+  形状是白色，实际颜色全部交给 backgroundTint：选中 = 强调色 22%，
+  未选中 = 透明。不做 state selector 是因为选中色要跟着用户自定义的
+  强调色走，只有 ColorStateList 才能在代码里按当前配色重新生成。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#FFFFFFFF" />
+    <corners android:radius="9dp" />
+</shape>

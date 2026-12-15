@@ -13,4 +13,6 @@
     <color name="widget_row_ripple">#335CC7A8</color>
     <!-- 深色下胶囊要更亮一档才看得见轮廓（深底上叠淡绿几乎等于没有） -->
     <color name="widget_chip_bg">#265CC7A8</color>
+    <!-- 分隔线在深底上用浅色叠一层，见 values/colors.xml -->
+    <color name="widget_divider">#26DCE6E2</color>
 </resources>

@@ -5,9 +5,13 @@ import android.app.AlertDialog
 import android.app.DatePickerDialog
 import android.appwidget.AppWidgetManager
 import android.content.Intent
-import android.content.res.Configuration
+import android.graphics.drawable.Drawable
 import android.os.Bundle
+import android.text.SpannableString
+import android.text.Spanned
+import android.text.style.ImageSpan
 import android.view.LayoutInflater
+import android.view.View
 import android.view.WindowManager
 import android.widget.EditText
 import android.widget.RadioButton
@@ -85,16 +89,15 @@ class WidgetActionActivity : Activity() {
         }
     }
 
-    private fun builder(): AlertDialog.Builder {
-        val dark = resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
-        return AlertDialog.Builder(this, if (dark) R.style.WidgetDialogDark else R.style.WidgetDialogLight)
-    }
+    private fun builder(): AlertDialog.Builder = WidgetPopup.builder(this)
 
     private fun show(builder: AlertDialog.Builder): AlertDialog {
         val current = builder.create()
         dialog = current
         current.setOnDismissListener { finish() }
         current.show()
+        // 弹窗底色 / 文字 / 强调色来自外观设置（默认跟随卡片配色）。
+        WidgetPopup.style(current)
         return current
     }
 
@@ -148,6 +151,33 @@ class WidgetActionActivity : Activity() {
         val priority = task?.priority ?: if (scope == Scope.HIGH) 2 else 1
         priorities.check(priorityIds[priority.coerceIn(0, 2)])
 
+        // 圆点做成文字的一部分（ImageSpan），而不是 drawableStart：
+        // WidgetChoice 是 gravity=center，drawableStart 会被钉在格子最左、文字却在
+        // 剩余区域居中，两者之间裂开一大段空白。拼进文字后整段一起居中，圆点和
+        // 「低 / 中 / 高」紧挨着。ImageSpan 画的是 drawable，tint 改文字颜色不影响它。
+        val dotRes = intArrayOf(R.drawable.widget_dot_low, R.drawable.widget_dot_mid,
+            R.drawable.widget_dot_high)
+        for (i in priorityIds.indices) {
+            val button = view.findViewById<RadioButton>(priorityIds[i])
+            val label = button.text.toString()
+            val dot = resources.getDrawable(dotRes[i], theme)
+            val size = (8 * resources.displayMetrics.density).toInt()
+            dot.setBounds(0, 0, size, size)
+            // 圆点后面跟一个普通空格当间距，整段作为文字被 gravity=center 居中。
+            val text = SpannableString("  $label")
+            text.setSpan(ImageSpan(dot, ImageSpan.ALIGN_CENTER), 0, 1,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            button.text = text
+        }
+
+        // 新建和编辑用同一张表单，只换顶部那句标题 / 说明。
+        view.findViewById<TextView>(R.id.editor_heading).setText(
+            if (task == null) R.string.widget_add_action else R.string.widget_edit,
+        )
+        view.findViewById<TextView>(R.id.editor_hint).setText(
+            if (task == null) R.string.widget_create_hint else R.string.widget_edit_hint,
+        )
+
         fun displayDate() {
             val selected = due
             dates.check(when (selected) {
@@ -159,7 +189,7 @@ class WidgetActionActivity : Activity() {
             dateLabel.text = if (selected == null) getString(R.string.widget_undated) else {
                 val day = Calendar.getInstance().apply { timeInMillis = selected * 1000 }
                 getString(R.string.widget_due_label, day.get(Calendar.YEAR), day.get(Calendar.MONTH) + 1,
-                    day.get(Calendar.DAY_OF_MONTH))
+                    day.get(Calendar.DAY_OF_MONTH), WEEKDAYS[day.get(Calendar.DAY_OF_WEEK) - 1])
             }
         }
         displayDate()
@@ -181,12 +211,11 @@ class WidgetActionActivity : Activity() {
             }, day.get(Calendar.YEAR), day.get(Calendar.MONTH), day.get(Calendar.DAY_OF_MONTH))
                 .apply { setOnDismissListener { displayDate() } }.show()
         }
-        builder.setTitle(if (task == null) R.string.widget_add_action else R.string.widget_edit)
-            .setView(view)
-            .setNegativeButton(R.string.widget_cancel, null)
-            .setPositiveButton(R.string.widget_save, null)
-        if (task != null) builder.setNeutralButton(R.string.widget_details, null)
+        // 底部按钮做在表单里（打开详情 / 取消 / 保存），不用系统按钮区：
+        // 系统那排按钮字号和正文一样大，和上面的表单对不齐。
+        builder.setView(view)
         val current = show(builder)
+        WidgetPopup.flush(current, view)
         fun save(details: Boolean) {
             val text = title.text.toString().trim()
             if (text.isEmpty()) {
@@ -207,8 +236,10 @@ class WidgetActionActivity : Activity() {
                 TodoWidgetData.save(applicationContext, revision, task, text, chosen, level, remark, draft)
             }
         }
-        current.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { save(false) }
-        if (task != null) current.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener { save(true) }
+        current.findViewById<View>(R.id.editor_save).setOnClickListener { save(false) }
+        current.findViewById<View>(R.id.editor_cancel).setOnClickListener { finish() }
+        val details = current.findViewById<View>(R.id.editor_details)
+        if (task != null) details.setOnClickListener { save(true) } else details.visibility = View.GONE
         if (task == null) {
             title.requestFocus()
             current.window?.setSoftInputMode(WindowManager.LayoutParams.SOFT_INPUT_STATE_ALWAYS_VISIBLE)
@@ -255,6 +286,9 @@ class WidgetActionActivity : Activity() {
     companion object {
         private val io = Executors.newSingleThreadExecutor()
         private const val NOTE_REQUEST = 100
+
+        /** 和卡片标题行的 dateLabel 同一套写法（周日在前，和 Calendar 的下标对齐）。 */
+        private val WEEKDAYS = arrayOf("周日", "周一", "周二", "周三", "周四", "周五", "周六")
         const val SCOPE = "scope"
         const val ADD = "add"
         const val ROW = "row"

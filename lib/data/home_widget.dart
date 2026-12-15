@@ -35,6 +35,7 @@ import '../features/tasks/task_providers.dart';
 import 'database.dart';
 import 'space.dart';
 import 'task_repository.dart';
+import 'widget_appearance.dart';
 
 /// 和原生 `cn.lighttodo.todo/widget` 通道对话的瘦封装。
 ///
@@ -81,6 +82,19 @@ class HomeWidgetBridge {
     await _call<bool>('refreshWidgets');
   }
 
+  /// 读取小组件外观设置；平台不支持或原生没实现时给默认值。
+  Future<WidgetAppearance> loadAppearance() async {
+    final raw = await _call<Map<Object?, Object?>>('getWidgetAppearance');
+    return WidgetAppearance.fromMap(raw);
+  }
+
+  /// 写入外观设置。返回 true 表示真的变了 —— 原生那边已经顺手重画了桌面。
+  ///
+  /// 注意这里不 await 之后又调 [refresh]：原生写完会自己刷新一次，
+  /// 再发一条只是让桌面白重画。
+  Future<bool> saveAppearance(WidgetAppearance appearance) async =>
+      await _call<bool>('setWidgetAppearance', appearance.toMap()) ?? false;
+
   /// 当前启动器是否支持「一键把小组件钉到桌面」（Android 8.0+）。
   Future<bool> canPin() async => await _call<bool>('canPinWidget') ?? false;
 
@@ -94,6 +108,10 @@ class HomeWidgetBridge {
     if (id == null || id.isEmpty) return null;
     return id;
   }
+
+  /// 这次进 App 是不是因为点了卡片上的齿轮（要打开外观设置页）。取一次就清空。
+  Future<bool> takeLaunchSettings() async =>
+      await _call<bool>('takeLaunchSettings') ?? false;
 
   /// 桌面新增、编辑、撤销都要刷新界面。只有完成操作需要补生成重复任务。
   Future<({bool changed, List<String> completed})> takeChanges(
@@ -224,7 +242,14 @@ class HomeWidgetController {
   /// 顺序有讲究：先把桌面勾选的重复任务补生成，再通知 drift 这些表变了，
   /// 再采纳桌面上选的排序方式，最后才处理「点击的是哪条任务」——否则跳过去
   /// 看到的是旧的完成状态。
-  Future<void> onAppResumed({void Function(Task)? openDetails}) async {
+  ///
+  /// [openWidgetSettings] 对应卡片右上角的齿轮：用户在桌面上想调外观，
+  /// 单靠原生做不出 Flutter 那套设置页，只能回到 App 再推过去。它和
+  /// 「点某条任务」互斥 —— 齿轮的 Intent 不带任务 id，这里只做保险。
+  Future<void> onAppResumed({
+    void Function(Task)? openDetails,
+    void Function()? openWidgetSettings,
+  }) async {
     if (!_started) return;
 
     final changes = await _bridge.takeChanges(_space.dbName);
@@ -247,9 +272,15 @@ class HomeWidgetController {
       await updateSortMode(widgetSort);
     }
 
-    final taskId = await _bridge.takeLaunchTaskId();
-    if (taskId != null && _started) {
-      await _openTask(taskId, openDetails);
+    final wantsSettings = await _bridge.takeLaunchSettings();
+    if (!_started) return;
+    if (wantsSettings) {
+      openWidgetSettings?.call();
+    } else {
+      final taskId = await _bridge.takeLaunchTaskId();
+      if (taskId != null && _started) {
+        await _openTask(taskId, openDetails);
+      }
     }
 
     // 用户可能刚在桌面勾了几条，回到 App 时桌面还停在上一次的画面。

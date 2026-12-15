@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  弹窗里的「分段选项」底（日期 / 优先级那一组）。
+
+  形状本身是白色，实际颜色由 backgroundTint 覆盖（浅一档的强调色）：
+  这样用户把强调色改成别的颜色时，整组的底色也跟着换，
+  而不是留在品牌绿上。没有 tint 时（静态预览）白色会被 style 里的
+  backgroundTint 再盖一次，见 values/widget_styles.xml。
+-->
+<shape xmlns:android="http://schemas.android.com/apk/res/android"
+    android:shape="rectangle">
+    <solid android:color="#FFFFFFFF" />
+    <corners android:radius="12dp" />
+</shape>

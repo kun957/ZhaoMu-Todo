@@ -170,12 +170,35 @@ class MainActivity : FlutterActivity() {
                         result.success(id)
                     }
 
+                    // 卡片上点了齿轮：让 Dart 把外观设置页推到最前面。取一次就清。
+                    "takeLaunchSettings" -> {
+                        val wanted = pendingWidgetSettings
+                        pendingWidgetSettings = false
+                        result.success(wanted)
+                    }
+
+                    // 外观设置：读出来给 Flutter 的设置页显示，写回去之后桌面上
+                    // 所有卡片立刻重画（颜色、字号、显示内容都变了）。
+                    "getWidgetAppearance" ->
+                        result.success(WidgetAppearance.of(this).toMap())
+
+                    "setWidgetAppearance" -> {
+                        val changed = WidgetAppearance.store(
+                            this,
+                            WidgetAppearance.fromMap(call.arguments as? Map<*, *>),
+                        )
+                        if (changed) TodoWidgetProvider.refreshAll(this)
+                        result.success(changed)
+                    }
+
                     else -> result.notImplemented()
                 }
             }
 
         // 冷启动（App 没在跑）时，intent 里可能已经带着「要看哪条任务」。
         readWidgetTask(intent)
+        // 也可能是点了卡片上的齿轮：进 App 后直接打开外观设置页。
+        readWidgetSettings(intent)
 
         // App 级操作：打开链接、拉起微信扫码、安装更新包。
         //
@@ -237,21 +260,37 @@ class MainActivity : FlutterActivity() {
      */
     private var pendingWidgetTaskId: String? = null
 
+    /**
+     * 卡片上点了齿轮：Dart 起来后要把外观设置页推到最前面。
+     *
+     * 和任务 id 一样是「取一次就清」——从设置页返回桌面、再随便切回 App，
+     * 不该又弹一次设置页。
+     */
+    private var pendingWidgetSettings = false
+
     /** app 已在后台时点小组件：activity 是 singleTop，走这里而不是重建。 */
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         readWidgetTask(intent)
+        readWidgetSettings(intent)
         setIntent(intent)
     }
 
     /** 从 intent 里取出小组件带来的任务 id，取完就清掉标记。 */
-    private fun readWidgetTask(intent: Intent?) {
-        val source = intent ?: return
+    private fun readWidgetTask(intent: Intent?) {        val source = intent ?: return
         val taskId = source.getStringExtra(EXTRA_WIDGET_TASK_ID)?.trim().orEmpty()
         if (taskId.isEmpty()) return
         pendingWidgetTaskId = taskId
         // 清掉 extra：同一份 intent 被复用（比如从后台恢复）时不该重复跳转。
         source.removeExtra(EXTRA_WIDGET_TASK_ID)
+    }
+
+    /** 卡片上的齿轮点进来时会带 `EXTRA_WIDGET_SETTINGS`，同样取完就清。 */
+    private fun readWidgetSettings(intent: Intent?) {
+        val source = intent ?: return
+        if (!source.getBooleanExtra(EXTRA_WIDGET_SETTINGS, false)) return
+        pendingWidgetSettings = true
+        source.removeExtra(EXTRA_WIDGET_SETTINGS)
     }
 
     /**
@@ -1407,6 +1446,13 @@ class MainActivity : FlutterActivity() {
          * 必须是公开常量：TodoWidgetRenderer 拼 Intent 时要用同一个 key。
          */
         const val EXTRA_WIDGET_TASK_ID = "cn.lighttodo.todo.widget.TASK_ID"
+
+        /**
+         * 小组件上的齿轮被点中时带过来的标记，见 [readWidgetSettings]。
+         *
+         * 同样是公开常量：TodoWidgetRenderer 拼 Intent 时要用同一个 key。
+         */
+        const val EXTRA_WIDGET_SETTINGS = "cn.lighttodo.todo.widget.SETTINGS"
 
         private const val FOLDER = "朝暮Todo"
 

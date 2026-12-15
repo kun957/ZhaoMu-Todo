@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  分段选项的文字色：选中用强调色，其余用正文色。
+
+  静态预览（没有代码接管配色时）靠它；弹窗真正显示时
+  WidgetPopup 会按用户自定义的强调色再生成一份同样的 ColorStateList。
+-->
+<selector xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:state_checked="true" android:color="@color/widget_accent" />
+    <item android:color="@color/widget_text" />
+</selector>

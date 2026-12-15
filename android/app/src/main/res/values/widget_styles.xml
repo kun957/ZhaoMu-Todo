@@ -8,20 +8,65 @@
         <item name="android:colorAccent">@color/widget_accent</item>
         <item name="android:windowBackground">@drawable/widget_bg</item>
     </style>
+
+    <!--
+      齿轮弹出的外观面板：贴底的小面板（Dialog），高度由代码按屏幕算。
+      窗口本身透明、不要系统默认的内边距和标题；背景由代码设成顶部圆角、
+      底部直角的色块，这样面板外面能完整看到桌面上的小组件。
+    -->
+    <style name="WidgetSheetLight" parent="@android:style/Theme.Material.Light.Dialog">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@style/WidgetSheetAnimation</item>
+        <item name="android:windowMinWidthMajor">100%</item>
+        <item name="android:windowMinWidthMinor">100%</item>
+        <item name="android:colorAccent">@color/widget_accent</item>
+        <item name="android:colorControlActivated">@color/widget_accent</item>
+    </style>
+
+    <style name="WidgetSheetDark" parent="@android:style/Theme.Material.Dialog">
+        <item name="android:windowNoTitle">true</item>
+        <item name="android:windowIsFloating">true</item>
+        <item name="android:windowBackground">@android:color/transparent</item>
+        <item name="android:backgroundDimEnabled">false</item>
+        <item name="android:windowAnimationStyle">@style/WidgetSheetAnimation</item>
+        <item name="android:windowMinWidthMajor">100%</item>
+        <item name="android:windowMinWidthMinor">100%</item>
+        <item name="android:colorAccent">@color/widget_accent</item>
+        <item name="android:colorControlActivated">@color/widget_accent</item>
+    </style>
+
+    <style name="WidgetSheetAnimation">
+        <item name="android:windowEnterAnimation">@anim/widget_sheet_in</item>
+        <item name="android:windowExitAnimation">@anim/widget_sheet_out</item>
+    </style>
+
+    <!--
+      分段选项（日期 / 优先级里的每一格）。
+
+      以前是「浅绿底 + 1dp 绿描边」，四格挤在一起分不出选中的是哪格；
+      现在底色交给 state list（选中 = 浅强调色），文字跟着换成强调色，
+      一组放进 @drawable/widget_segment_bg 的圆角容器里，像一枚分段控件。
+    -->
     <style name="WidgetChoice">
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:minHeight">44dp</item>
+        <item name="android:minHeight">40dp</item>
         <item name="android:layout_weight">1</item>
         <item name="android:layout_marginStart">2dp</item>
         <item name="android:layout_marginEnd">2dp</item>
         <item name="android:button">@null</item>
         <item name="android:gravity">center</item>
         <item name="android:background">@drawable/widget_choice</item>
+        <item name="android:backgroundTint">@color/widget_choice_bg</item>
+        <item name="android:paddingStart">4dp</item>
+        <item name="android:paddingEnd">4dp</item>
         <item name="android:textSize">13sp</item>
-        <item name="android:textColor">@color/widget_text</item>
-        <item name="android:padding">2dp</item>
+        <item name="android:textColor">@color/widget_choice_text</item>
     </style>
+
     <style name="WidgetTextLabel">
         <item name="android:layout_width">wrap_content</item>
         <item name="android:layout_height">wrap_content</item>
@@ -30,6 +75,7 @@
         <item name="android:textColor">@color/widget_accent</item>
         <item name="android:textSize">13sp</item>
     </style>
+
     <style name="WidgetTextInput">
         <item name="android:layout_width">0dp</item>
         <item name="android:layout_height">wrap_content</item>
@@ -41,13 +87,141 @@
         <item name="android:textSize">15sp</item>
         <item name="android:textColor">@color/widget_text</item>
     </style>
+
+    <!--
+      表单小标题：用次要文字色而不是强调色。
+
+      整页都是绿字会看不出重点（哪个是标题、哪个是选中态），
+      强调色只留给「当前选中的一档」和「保存」。
+    -->
     <style name="WidgetFieldLabel">
         <item name="android:layout_width">match_parent</item>
         <item name="android:layout_height">wrap_content</item>
-        <item name="android:layout_marginTop">14dp</item>
-        <item name="android:layout_marginBottom">8dp</item>
+        <item name="android:layout_marginTop">16dp</item>
+        <item name="android:layout_marginBottom">7dp</item>
         <item name="android:layout_marginStart">4dp</item>
+        <item name="android:letterSpacing">0.04</item>
+        <item name="android:textColor">@color/widget_muted</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
+    <!-- ===================================================== 外观设置面板 -->
+
+    <style name="WidgetPanelLabel">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">18dp</item>
+        <item name="android:layout_marginBottom">6dp</item>
+        <item name="android:layout_marginStart">2dp</item>
+        <item name="android:letterSpacing">0.04</item>
+        <item name="android:textColor">@color/widget_muted</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
+    <!-- 右端显示的当前值（「72%」「大」）：强调色，等宽数字更稳 -->
+    <style name="WidgetPanelValue">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFeatureSettings">tnum</item>
         <item name="android:textColor">@color/widget_accent</item>
         <item name="android:textSize">13sp</item>
+    </style>
+
+    <!-- 显示内容的两列开关：热区至少 38dp -->
+    <style name="WidgetPanelCheck">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:minHeight">38dp</item>
+        <item name="android:paddingStart">0dp</item>
+        <item name="android:paddingEnd">0dp</item>
+        <item name="android:buttonTint">@color/widget_accent</item>
+        <item name="android:textColor">@color/widget_text</item>
+        <item name="android:textSize">13sp</item>
+    </style>
+
+    <style name="WidgetPanelAction">
+        <item name="android:layout_width">wrap_content</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:paddingStart">12dp</item>
+        <item name="android:paddingEnd">12dp</item>
+        <item name="android:paddingTop">10dp</item>
+        <item name="android:paddingBottom">10dp</item>
+        <item name="android:textColor">@color/widget_muted</item>
+        <item name="android:textSize">14sp</item>
+    </style>
+
+    <!-- 底部外观面板（对齐 App 内「桌面小组件」页的分组卡片样式） -->
+
+    <style name="WidgetPanelSection">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">16dp</item>
+        <item name="android:layout_marginBottom">8dp</item>
+        <item name="android:layout_marginStart">4dp</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:letterSpacing">0.04</item>
+        <item name="android:textColor">@color/widget_muted</item>
+        <item name="android:textSize">12sp</item>
+    </style>
+
+    <style name="WidgetPanelRow">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:minHeight">52dp</item>
+        <item name="android:gravity">center_vertical</item>
+        <item name="android:orientation">horizontal</item>
+        <item name="android:paddingStart">14dp</item>
+        <item name="android:paddingEnd">14dp</item>
+        <item name="android:paddingTop">9dp</item>
+        <item name="android:paddingBottom">9dp</item>
+    </style>
+
+    <style name="WidgetPanelIcon">
+        <item name="android:layout_width">22dp</item>
+        <item name="android:layout_height">22dp</item>
+        <item name="android:contentDescription">@null</item>
+        <item name="android:scaleType">fitCenter</item>
+    </style>
+
+    <style name="WidgetPanelText">
+        <item name="android:layout_width">0dp</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_weight">1</item>
+        <item name="android:layout_marginStart">12dp</item>
+        <item name="android:orientation">vertical</item>
+    </style>
+
+    <style name="WidgetPanelRowTitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:fontFamily">sans-serif-medium</item>
+        <item name="android:textColor">@color/widget_text</item>
+        <item name="android:textSize">15sp</item>
+    </style>
+
+    <style name="WidgetPanelRowSubtitle">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginTop">1dp</item>
+        <item name="android:textColor">@color/widget_muted</item>
+        <item name="android:textSize">11.5sp</item>
+    </style>
+
+    <style name="WidgetPanelSeek">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">wrap_content</item>
+        <item name="android:layout_marginStart">42dp</item>
+        <item name="android:layout_marginEnd">10dp</item>
+        <item name="android:paddingTop">4dp</item>
+        <item name="android:paddingBottom">8dp</item>
+    </style>
+
+    <style name="WidgetPanelDivider">
+        <item name="android:layout_width">match_parent</item>
+        <item name="android:layout_height">1dp</item>
+        <item name="android:layout_marginStart">48dp</item>
+        <item name="android:layout_marginEnd">14dp</item>
+        <item name="android:background">@color/widget_divider</item>
     </style>
 </resources>

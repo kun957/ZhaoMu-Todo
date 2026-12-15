@@ -26,4 +26,6 @@
     <color name="widget_row_ripple">#1A2E8B75</color>
     <!-- 排序胶囊的底色：品牌绿再淡一点，看起来像可点的按钮又不抢行内容 -->
     <color name="widget_chip_bg">#142E8B75</color>
+    <!-- 弹窗里的细分隔线（标题输入框下面那条）：正文色的 10%，别抢内容 -->
+    <color name="widget_divider">#1A263A34</color>
 </resources>

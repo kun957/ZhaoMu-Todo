@@ -1,9 +1,15 @@
 <?xml version="1.0" encoding="utf-8"?>
-<!-- 圆圈单独响应完成或撤销，余下区域进入编辑，右侧在跨日期清单显示日期。 -->
+<!--
+  圆圈单独响应完成或撤销，余下区域进入编辑，右侧在跨日期清单显示日期。
+
+  行高用 wrap_content + minHeight：字号是可以调的（外观设置里 0.85–1.30 倍），
+  写死 33dp 时选「大」会把上下笔画裁掉。圆圈保持 33dp 不跟着拉伸。
+-->
 <LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/row_root"
     android:layout_width="match_parent"
-    android:layout_height="33dp"
+    android:layout_height="wrap_content"
+    android:minHeight="33dp"
     android:background="@drawable/widget_row_bg"
     android:gravity="center_vertical"
     android:orientation="horizontal">
@@ -11,7 +17,8 @@
     <ImageView
         android:id="@+id/row_check"
         android:layout_width="33dp"
-        android:layout_height="match_parent"
+        android:layout_height="33dp"
+        android:layout_gravity="center_vertical"
         android:contentDescription="@null"
         android:padding="7.5dp"
         android:src="@drawable/widget_ring_low" />
@@ -24,6 +31,8 @@
         android:layout_weight="1"
         android:ellipsize="end"
         android:maxLines="1"
+        android:paddingTop="3dp"
+        android:paddingBottom="3dp"
         android:textColor="@color/widget_text"
         android:textSize="13.5sp" />
 

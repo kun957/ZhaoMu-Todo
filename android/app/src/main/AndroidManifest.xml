@@ -102,6 +102,17 @@
             android:taskAffinity="cn.lighttodo.todo.widget"
             android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize"
             android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
+        <!--
+          桌面卡片齿轮弹出的「小组件外观」面板。
+          和改期弹窗一样：透明 Activity + 原生对话框，不进最近任务、不拉起 Flutter。
+        -->
+        <activity
+            android:name=".WidgetSettingsActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="cn.lighttodo.todo.widget"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar"/>
         <activity
             android:name=".WidgetNoteActivity"
             android:exported="false"

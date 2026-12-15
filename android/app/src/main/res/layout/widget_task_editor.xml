@@ -1,9 +1,26 @@
 <?xml version="1.0" encoding="utf-8"?>
+<!--
+  桌面小组件的「新建 / 编辑待办」表单。
+
+  以前是系统 AlertDialog 的标题 + 一串下划线输入框 + 四个灰胶囊：
+  标题和正文一样大、日期标签和值挤成一行，看不出层级。这次重排成：
+
+    标题（大号）
+    ────────────────────
+    备注（浅底圆角输入 + 右侧「记笔记」）
+    日期   [ 今天 ][ 明天 ][ 选日期 ][ 收件箱 ]   ← 分段控件
+           2026 年 12 月 15 日 周二
+    优先级 [ ● 低 ][ ● 中 ][ ● 高 ]
+    ────────────────────
+    打开详情                       取消   保存
+
+  对话框本身用 `setView(view, 0, 0, 0, 0)` 去掉系统 content padding，
+  左右留白由这里自己给，才能让标题和分隔线顶到同一条视觉边。
+-->
 <ScrollView xmlns:android="http://schemas.android.com/apk/res/android"
     android:layout_width="match_parent"
     android:layout_height="wrap_content"
-    android:paddingStart="18dp"
-    android:paddingEnd="18dp">
+    android:fadeScrollbars="false">
 
     <LinearLayout
         android:layout_width="match_parent"
@@ -11,70 +28,242 @@
         android:orientation="vertical"
         android:focusable="true"
         android:focusableInTouchMode="true"
-        android:paddingTop="8dp"
+        android:paddingStart="22dp"
+        android:paddingEnd="22dp"
+        android:paddingTop="20dp"
         android:paddingBottom="10dp">
 
+        <TextView
+            android:id="@+id/editor_heading"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:tag="title"
+            android:text="@string/widget_edit"
+            android:textColor="@color/widget_title"
+            android:textSize="18sp"
+            android:textStyle="bold" />
+
+        <TextView
+            android:id="@+id/editor_hint"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="3dp"
+            android:tag="muted"
+            android:text="@string/widget_edit_hint"
+            android:textColor="@color/widget_muted"
+            android:textSize="11.5sp" />
+
+        <!-- 标题：去掉系统下划线，改成下面一条细分隔线，字号比正文大一档 -->
         <EditText
             android:id="@+id/editor_title"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:minHeight="48dp"
-            android:maxLength="300"
+            android:layout_marginTop="14dp"
+            android:background="@null"
             android:hint="@string/widget_title_hint"
-            android:inputType="textCapSentences"
             android:imeOptions="actionNext|flagNoExtractUi"
+            android:inputType="textCapSentences"
+            android:maxLength="300"
+            android:minHeight="46dp"
             android:nextFocusForward="@+id/editor_notes"
+            android:paddingStart="0dp"
+            android:paddingEnd="0dp"
+            android:paddingTop="4dp"
+            android:paddingBottom="10dp"
             android:singleLine="true"
-            android:textColor="@color/widget_title"
-            android:textSize="17sp" />
+            android:textColor="@color/widget_text"
+            android:textSize="19sp" />
 
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:background="@color/widget_divider" />
+
+        <!-- 备注：浅底圆角输入框，和标题明显分开 -->
         <LinearLayout
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
-            <TextView
-                style="@style/WidgetTextLabel"
-                android:labelFor="@+id/editor_notes"
-                android:text="@string/widget_notes" />
+            android:layout_marginTop="14dp"
+            android:background="@drawable/widget_field_bg"
+            android:gravity="center_vertical"
+            android:minHeight="46dp"
+            android:orientation="horizontal"
+            android:paddingStart="12dp"
+            android:paddingEnd="6dp">
+
             <EditText
                 android:id="@id/editor_notes"
-                style="@style/WidgetTextInput"
-                android:hint="@string/widget_notes_hint" />
-            <Button
+                android:layout_width="0dp"
+                android:layout_height="wrap_content"
+                android:layout_weight="1"
+                android:background="@null"
+                android:hint="@string/widget_notes_hint"
+                android:imeOptions="flagNoExtractUi"
+                android:inputType="textCapSentences|textMultiLine"
+                android:maxLines="3"
+                android:minHeight="44dp"
+                android:paddingStart="0dp"
+                android:paddingEnd="6dp"
+                android:paddingTop="8dp"
+                android:paddingBottom="8dp"
+                android:textColor="@color/widget_text"
+                android:textSize="14sp" />
+
+            <TextView
                 android:id="@+id/editor_note_button"
                 android:layout_width="wrap_content"
-                android:layout_height="42dp"
-                android:minWidth="76dp"
-                android:layout_marginStart="8dp"
-                android:layout_gravity="center_vertical"
-                android:paddingHorizontal="10dp"
+                android:layout_height="32dp"
                 android:background="@drawable/widget_chip_bg"
+                android:gravity="center"
+                android:minWidth="64dp"
+                android:paddingStart="10dp"
+                android:paddingEnd="10dp"
+                android:tag="accent"
                 android:text="@string/widget_write_note"
                 android:textColor="@color/widget_accent"
-                android:textSize="14sp" />
+                android:textSize="13sp" />
         </LinearLayout>
 
-        <TextView android:id="@+id/editor_date_label" style="@style/WidgetFieldLabel" />
+        <TextView
+            style="@style/WidgetFieldLabel"
+            android:layout_marginStart="2dp"
+            android:text="@string/widget_pick_date_label" />
+
+        <!-- 日期：一组分段选项，选中的一格用浅强调色填上 -->
         <RadioGroup
             android:id="@+id/editor_dates"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
-            <RadioButton android:id="@+id/editor_today" style="@style/WidgetChoice" android:text="@string/widget_today" />
-            <RadioButton android:id="@+id/editor_tomorrow" style="@style/WidgetChoice" android:text="@string/widget_tomorrow" />
-            <RadioButton android:id="@+id/editor_pick" style="@style/WidgetChoice" android:text="@string/widget_pick_date" />
-            <RadioButton android:id="@+id/editor_inbox" style="@style/WidgetChoice" android:text="@string/widget_inbox" />
+            android:background="@drawable/widget_segment_bg"
+            android:orientation="horizontal"
+            android:padding="3dp"
+            android:tag="segment">
+
+            <RadioButton
+                android:id="@+id/editor_today"
+                style="@style/WidgetChoice"
+                android:text="@string/widget_today" />
+
+            <RadioButton
+                android:id="@+id/editor_tomorrow"
+                style="@style/WidgetChoice"
+                android:text="@string/widget_tomorrow" />
+
+            <RadioButton
+                android:id="@+id/editor_pick"
+                style="@style/WidgetChoice"
+                android:text="@string/widget_pick_date" />
+
+            <RadioButton
+                android:id="@+id/editor_inbox"
+                style="@style/WidgetChoice"
+                android:text="@string/widget_inbox" />
         </RadioGroup>
 
-        <TextView style="@style/WidgetFieldLabel" android:text="@string/widget_priority" />
+        <TextView
+            android:id="@+id/editor_date_label"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginStart="6dp"
+            android:layout_marginTop="7dp"
+            android:tag="muted"
+            android:textColor="@color/widget_muted"
+            android:textSize="12sp" />
+
+        <TextView
+            style="@style/WidgetFieldLabel"
+            android:layout_marginStart="2dp"
+            android:text="@string/widget_priority" />
+
+        <!-- 优先级：带色点，颜色和卡片上未完成圆圈一致（高红 / 中橙 / 低灰绿） -->
         <RadioGroup
             android:id="@+id/editor_priorities"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:orientation="horizontal">
-            <RadioButton android:id="@+id/editor_low" style="@style/WidgetChoice" android:text="@string/widget_level_low" />
-            <RadioButton android:id="@+id/editor_mid" style="@style/WidgetChoice" android:text="@string/widget_level_mid" />
-            <RadioButton android:id="@+id/editor_high" style="@style/WidgetChoice" android:text="@string/widget_level_high" />
+            android:background="@drawable/widget_segment_bg"
+            android:orientation="horizontal"
+            android:padding="3dp"
+            android:tag="segment">
+
+            <!--
+              圆点不能当 drawableStart：WidgetChoice 是 gravity=center，TextView 会把
+              drawable 钉在格子最左边、文字却在剩余区域居中，中间裂出一大段空白。
+              改成在代码里用 ImageSpan 把圆点拼进文字开头，整段作为文字一起居中，
+              圆点和「低 / 中 / 高」才会紧挨着（见 WidgetActionActivity.edit）。
+            -->
+            <RadioButton
+                android:id="@+id/editor_low"
+                style="@style/WidgetChoice"
+                android:text="@string/widget_level_low" />
+
+            <RadioButton
+                android:id="@+id/editor_mid"
+                style="@style/WidgetChoice"
+                android:text="@string/widget_level_mid" />
+
+            <RadioButton
+                android:id="@+id/editor_high"
+                style="@style/WidgetChoice"
+                android:text="@string/widget_level_high" />
         </RadioGroup>
+
+        <View
+            android:layout_width="match_parent"
+            android:layout_height="1dp"
+            android:layout_marginTop="20dp"
+            android:background="@color/widget_divider" />
+
+        <LinearLayout
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="4dp"
+            android:gravity="center_vertical"
+            android:orientation="horizontal">
+
+            <TextView
+                android:id="@+id/editor_details"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingStart="2dp"
+                android:paddingEnd="12dp"
+                android:paddingTop="12dp"
+                android:paddingBottom="12dp"
+                android:tag="muted"
+                android:text="@string/widget_details"
+                android:textColor="@color/widget_muted"
+                android:textSize="13sp" />
+
+            <Space
+                android:layout_width="0dp"
+                android:layout_height="1dp"
+                android:layout_weight="1" />
+
+            <TextView
+                android:id="@+id/editor_cancel"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingStart="14dp"
+                android:paddingEnd="14dp"
+                android:paddingTop="12dp"
+                android:paddingBottom="12dp"
+                android:tag="muted"
+                android:text="@string/widget_cancel"
+                android:textColor="@color/widget_muted"
+                android:textSize="14sp" />
+
+            <TextView
+                android:id="@+id/editor_save"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:paddingStart="14dp"
+                android:paddingEnd="4dp"
+                android:paddingTop="12dp"
+                android:paddingBottom="12dp"
+                android:tag="accent"
+                android:text="@string/widget_save"
+                android:textColor="@color/widget_accent"
+                android:textSize="14sp"
+                android:textStyle="bold" />
+        </LinearLayout>
     </LinearLayout>
 </ScrollView>

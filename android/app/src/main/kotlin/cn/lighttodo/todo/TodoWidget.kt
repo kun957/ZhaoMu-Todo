@@ -7,9 +7,11 @@ import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
 import android.net.Uri
 import android.os.Build
 import android.os.Bundle
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.Toast
@@ -120,6 +122,16 @@ object TodoWidgetRenderer {
     private const val REQUEST_OPEN_APP = 4100
     private const val REQUEST_SORT = 4300
 
+    /**
+     * 齿轮专用的 requestCode。
+     *
+     * 不能和 [REQUEST_OPEN_APP] 共用：`PendingIntent` 按 requestCode + Intent
+     * 的 action / data 判重，同一个 requestCode 只差一个 extra 时，系统会
+     * 直接复用之前那个（extra 被 FLAG_UPDATE_CURRENT 覆盖掉不算，但不带这个
+     * flag 时根本不会更新），点齿轮可能只是打开 App 而不进设置页。
+     */
+    private const val REQUEST_SETTINGS = 4400
+
     fun updateAll(context: Context) {
         val manager = AppWidgetManager.getInstance(context) ?: return
         val component = ComponentName(context, TodoWidgetProvider::class.java)
@@ -146,11 +158,16 @@ object TodoWidgetRenderer {
         appWidgetId: Int,
         force: Boolean,
     ) {
+        val appearance = WidgetAppearance.of(context)
+        val look = WidgetLook.of(context, appearance)
+        val scale = appearance.fontScale
         val mode = TodoWidgetData.sortMode(context)
         val scope = TodoWidgetData.scope(context, appWidgetId)
         val total = TodoWidgetData.count(context, scope)
         val messageText = context.getString(if (total == null) R.string.widget_read_failed else scope.empty)
-        val width = manager.getAppWidgetOptions(appWidgetId).getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+        val options = manager.getAppWidgetOptions(appWidgetId)
+        val width = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+        val height = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
         val date = TodoWidgetData.dateLabel()
         val count = if (total == null) "" else context.getString(R.string.widget_count, total)
         val dateText = when {
@@ -160,28 +177,96 @@ object TodoWidgetRenderer {
             else -> count
         }
         val revision = TodoWidgetData.spaceRevision(context)
-        val signature = "$date|$dateText|$messageText|$mode|$scope|$revision"
+        // 外观也进指纹：改了颜色 / 字号 / 显示项，光通知列表重读数据是画不出来的。
+        val signature = "$date|$dateText|$messageText|$mode|$scope|$revision|" +
+            "${appearance.signature()}|$width|$height"
 
         // Android 12+ 把行和表头一次提交。新版系统会异步转换旧适配器，
         // 紧跟 notify 时旧表头可能反过来覆盖新表头和计数。
         val inlineRows = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
         if (inlineRows || force || TodoWidgetData.signature(context, appWidgetId) != signature) {
             val views = RemoteViews(context.packageName, R.layout.widget_todo)
+
+            // 卡片底色：圆角矩形按用户的颜色 + 不透明度画成位图（见 WidgetArt 的说明）。
+            views.setImageViewBitmap(
+                R.id.widget_card,
+                cardBitmap(context, options, look.card),
+            )
+
             val title = context.getString(scope.label)
-            views.setTextViewText(R.id.widget_title, context.getString(R.string.widget_scope_button, title))
-            views.setContentDescription(R.id.widget_title, context.getString(R.string.widget_switch, title))
-            views.setOnClickPendingIntent(R.id.widget_title, actionIntent(context, appWidgetId, WidgetActionActivity.SCOPE))
-            val add = actionIntent(context, appWidgetId, WidgetActionActivity.ADD)
-            views.setOnClickPendingIntent(R.id.widget_add, add)
+            val titleVisible = appearance.showTitle
+            views.setViewVisibility(
+                R.id.widget_title,
+                if (titleVisible) View.VISIBLE else View.GONE,
+            )
+            if (titleVisible) {
+                views.setTextViewText(R.id.widget_title, context.getString(R.string.widget_scope_button, title))
+                views.setContentDescription(R.id.widget_title, context.getString(R.string.widget_switch, title))
+                views.setOnClickPendingIntent(R.id.widget_title, actionIntent(context, appWidgetId, WidgetActionActivity.SCOPE))
+            }
+            views.setTextColor(R.id.widget_title, look.title)
+            views.setTextViewTextSize(R.id.widget_title, TypedValue.COMPLEX_UNIT_SP, 15f * scale)
+
+            val sortVisible = appearance.showSort && scope != TodoWidgetData.Scope.DONE
+            views.setViewVisibility(R.id.widget_sort, if (sortVisible) View.VISIBLE else View.GONE)
+            if (sortVisible) {
+                views.setImageViewBitmap(R.id.widget_sort_bg, WidgetArt.chip(context, 56, 30, look.chip))
+                views.setTextViewText(R.id.widget_sort_label, context.getString(sortLabelRes(mode)))
+                views.setTextColor(R.id.widget_sort_label, look.accent)
+                views.setTextViewTextSize(R.id.widget_sort_label, TypedValue.COMPLEX_UNIT_SP, 11f * scale)
+                views.setOnClickPendingIntent(R.id.widget_sort, sortPendingIntent(context, appWidgetId))
+            }
+
+            val countVisible = appearance.showCount
+            views.setViewVisibility(R.id.widget_date, if (countVisible) View.VISIBLE else View.GONE)
             views.setTextViewText(R.id.widget_date, dateText)
+            views.setTextColor(R.id.widget_date, look.muted)
+            views.setTextViewTextSize(R.id.widget_date, TypedValue.COMPLEX_UNIT_SP, 11f * scale)
+
+            // 齿轮：在桌面上弹出外观设置面板（不打开 App）。用次要色，别和＋号抢。
+            val settingsVisible = appearance.showSettings
+            views.setViewVisibility(
+                R.id.widget_settings,
+                if (settingsVisible) View.VISIBLE else View.GONE,
+            )
+            if (settingsVisible) {
+                settingsIcon(context, look.muted)?.let {
+                    views.setImageViewBitmap(R.id.widget_settings, it)
+                }
+                views.setOnClickPendingIntent(
+                    R.id.widget_settings,
+                    settingsPendingIntent(context),
+                )
+            }
+
+            val addVisible = appearance.showAdd
+            views.setViewVisibility(R.id.widget_add, if (addVisible) View.VISIBLE else View.GONE)
+            if (addVisible) {
+                // ＋号也是可变色的：ImageView.setColorFilter 没有远程调用注解，
+                // 只能换成一张已经染过色的位图。
+                addIcon(context, look.accent)?.let { views.setImageViewBitmap(R.id.widget_add, it) }
+                val add = actionIntent(context, appWidgetId, WidgetActionActivity.ADD)
+                views.setOnClickPendingIntent(R.id.widget_add, add)
+                views.setOnClickPendingIntent(R.id.widget_message, if (total == null) openAppPendingIntent(context) else add)
+            } else {
+                views.setOnClickPendingIntent(R.id.widget_message, openAppPendingIntent(context))
+            }
+
+            // 全关时整行收掉，别在顶上留一条 40dp 的空白。
+            val headerVisible =
+                titleVisible || sortVisible || countVisible || addVisible ||
+                    settingsVisible
+            views.setViewVisibility(
+                R.id.widget_header,
+                if (headerVisible) View.VISIBLE else View.GONE,
+            )
+
             views.setTextViewText(R.id.widget_message, messageText)
-            views.setViewVisibility(R.id.widget_sort, if (scope == TodoWidgetData.Scope.DONE) View.GONE else View.VISIBLE)
-            views.setTextViewText(R.id.widget_sort, context.getString(sortLabelRes(mode)))
-            views.setOnClickPendingIntent(R.id.widget_sort, sortPendingIntent(context, appWidgetId))
+            views.setTextColor(R.id.widget_message, look.muted)
+            views.setTextViewTextSize(R.id.widget_message, TypedValue.COMPLEX_UNIT_SP, 11.5f * scale)
 
             val openApp = openAppPendingIntent(context)
             views.setOnClickPendingIntent(R.id.widget_date, openApp)
-            views.setOnClickPendingIntent(R.id.widget_message, if (total == null) openApp else add)
 
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val factory = TodoWidgetFactory(context, appWidgetId)
@@ -199,7 +284,8 @@ object TodoWidgetRenderer {
                 actionIntent(context, appWidgetId, WidgetActionActivity.ROW),
             )
             // 列表没内容时自动显示提示文字（读不到数据也走这里，文案不同）。
-            views.setEmptyView(R.id.widget_list, R.id.widget_message)
+            // 用户把提示关掉时干脆不挂 empty view，列表空着就空着。
+            if (appearance.showMessage) views.setEmptyView(R.id.widget_list, R.id.widget_message)
 
             manager.updateAppWidget(appWidgetId, views)
             TodoWidgetData.rememberSignature(context, appWidgetId, signature)
@@ -238,6 +324,27 @@ object TodoWidgetRenderer {
         return PendingIntent.getActivity(context, id, intent, PendingIntent.FLAG_UPDATE_CURRENT or mutability)
     }
 
+    /**
+     * 齿轮按钮：在桌面上直接弹出外观设置面板。
+     *
+     * 以前走的是「打开 App + 一个 extra」，让 Dart 侧把设置页推到最前面：
+     * 改个颜色要等 Flutter 启动、找页面、再退回桌面。现在外观是纯原生偏好，
+     * 设置面板也不需要读业务数据，直接起一个透明 Activity 弹 [WidgetSettingsActivity]，
+     * 全程不离开桌面，改完卡片当场重画。
+     */
+    private fun settingsPendingIntent(context: Context): PendingIntent {
+        val intent = Intent(context, WidgetSettingsActivity::class.java).apply {
+            data = Uri.parse("lighttodo://widget/settings")
+            flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION
+        }
+        return PendingIntent.getActivity(
+            context,
+            REQUEST_SETTINGS,
+            intent,
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
+        )
+    }
+
     private fun sortPendingIntent(context: Context, appWidgetId: Int): PendingIntent {
         val intent = Intent(context, TodoWidgetActionReceiver::class.java).apply {
             action = TodoWidgetActionReceiver.ACTION_SORT
@@ -256,6 +363,71 @@ object TodoWidgetRenderer {
         TodoWidgetData.SortMode.DUE_DATE -> R.string.widget_sort_time
         TodoWidgetData.SortMode.PRIORITY -> R.string.widget_sort_priority
         TodoWidgetData.SortMode.CUSTOM -> R.string.widget_sort_custom
+    }
+
+    // ------------------------------------------------------------ 位图缓存
+
+    /**
+     * 卡片底色位图。
+     *
+     * Android 12+ 每次刷新都会重建整份 RemoteViews（行要重新生成），一张
+     * 250dp 级的位图如果每次都新建，拖动排序时就会不停产生垃圾。外观全局
+     * 一份，所以同一张位图可以给所有卡片共用 —— 尺寸或颜色变了才重画。
+     */
+    private var cardCache: Bitmap? = null
+    private var cardKey: String? = null
+
+    @Synchronized
+    private fun cardBitmap(context: Context, options: Bundle, color: Int): Bitmap {
+        val minWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_WIDTH)
+        val minHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MIN_HEIGHT)
+        val maxWidth = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_WIDTH)
+        val maxHeight = options.getInt(AppWidgetManager.OPTION_APPWIDGET_MAX_HEIGHT)
+        // 取用户能把卡片拉到的最小 / 最大尺寸的中点：位图拉伸得越少，圆角越不变形。
+        val width = (if (maxWidth > minWidth) (minWidth + maxWidth) / 2 else minWidth)
+            .coerceAtLeast(250)
+        val height = (if (maxHeight > minHeight) (minHeight + maxHeight) / 2 else minHeight)
+            .coerceAtLeast(110)
+        val key = "$width|$height|$color|${context.resources.displayMetrics.density}"
+        val cached = cardCache
+        if (cached != null && cardKey == key) return cached
+        return WidgetArt.card(context, width, height, color).also {
+            cardCache = it
+            cardKey = key
+        }
+    }
+
+    private var iconCache: Bitmap? = null
+    private var iconColor: Int? = null
+
+    @Synchronized
+    private fun addIcon(context: Context, color: Int): Bitmap? {
+        val cached = iconCache
+        if (cached != null && iconColor == color) return cached
+        return WidgetArt.tinted(context, context.getDrawable(R.drawable.widget_add), color, 26)
+            ?.also {
+                iconCache = it
+                iconColor = color
+            }
+    }
+
+    private var settingsIconCache: Bitmap? = null
+    private var settingsIconColor: Int? = null
+
+    /** 齿轮图标。尺寸跟布局里 36dp 宽 - 两侧 8dp 内边距对齐，别被拉伸糊掉。 */
+    @Synchronized
+    private fun settingsIcon(context: Context, color: Int): Bitmap? {
+        val cached = settingsIconCache
+        if (cached != null && settingsIconColor == color) return cached
+        return WidgetArt.tinted(
+            context,
+            context.getDrawable(R.drawable.widget_settings),
+            color,
+            20,
+        )?.also {
+            settingsIconCache = it
+            settingsIconColor = color
+        }
     }
 
     fun appIntent(context: Context, taskId: String? = null): Intent =

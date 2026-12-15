@@ -18,7 +18,6 @@ import '../../data/auto_backup.dart';
 import '../../data/backup_history.dart';
 import '../../data/backup_service.dart';
 import '../../data/database.dart';
-import '../../data/home_widget.dart';
 import '../../data/public_backup_exporter.dart';
 import '../../data/space_store.dart';
 import '../../data/space_transfer.dart';
@@ -31,6 +30,7 @@ import 'data_view_page.dart';
 import 'space_transfer_dialog.dart';
 import 'sync_page.dart';
 import 'trash_page.dart';
+import 'widget_appearance_page.dart';
 
 /// 设置页：只放能用的开关和入口，不写开发计划或解释性文案。
 ///
@@ -1291,84 +1291,25 @@ class _FloatingTile extends StatelessWidget {
   }
 }
 
-/// 「桌面小组件」入口：点一下请系统把「今日待办」钉到桌面。
+/// 「桌面小组件」入口：点开外观设置（颜色、透明度、字号、显示内容、弹窗配色）。
 ///
-/// 支持一键添加的桌面（Android 8.0+）会直接弹系统确认框；不支持的桌面
-/// 退回到「长按桌面手动添加」的说明，而不是给一个点了没反应的按钮。
-class _HomeWidgetTile extends StatefulWidget {
+/// 「把小组件加到桌面」也收在那个页面里 —— 入口只有一条，用户不用猜
+/// 「调外观」和「添加卡片」是不是两个地方。
+class _HomeWidgetTile extends StatelessWidget {
   const _HomeWidgetTile();
-
-  @override
-  State<_HomeWidgetTile> createState() => _HomeWidgetTileState();
-}
-
-class _HomeWidgetTileState extends State<_HomeWidgetTile> {
-  static const HomeWidgetBridge _bridge = HomeWidgetBridge();
-
-  bool _busy = false;
-
-  Future<void> _add() async {
-    if (_busy) return;
-    setState(() => _busy = true);
-    try {
-      final canPin = await _bridge.canPin();
-      if (!mounted) return;
-      if (!canPin) {
-        await _showAddHint(pinRequested: false);
-        return;
-      }
-      final requested = await _bridge.requestPin();
-      if (!mounted) return;
-      // 就算系统说「请求已受理」，也把手动步骤一并摆出来：国内不少桌面
-      // （小米、华为等）这个接口返回成功却根本不弹确认框，只提示「去点确定」
-      // 会让人对着一个不存在的弹窗干等。
-      await _showAddHint(pinRequested: requested);
-    } finally {
-      if (mounted) setState(() => _busy = false);
-    }
-  }
-
-  Future<void> _showAddHint({required bool pinRequested}) {
-    final headline = pinRequested
-        ? '已经请系统把「今日待办」加到桌面。\n如果刚才没有弹出确认框，'
-            '就用下面的办法手动添加：\n\n'
-        : '';
-    return showDialog<void>(
-      context: context,
-      builder: (context) => AlertDialog(
-        title: const Text('添加桌面小组件'),
-        content: Text(
-          '$headline'
-          '长按桌面空白处 → 小组件 → 找到「朝暮Todo」→ '
-          '把「今日待办」拖到桌面上。\n\n'
-          '点左上角切换清单，每张卡片可以选不同的范围。点＋新建，点备注旁的「记笔记」可插图和预览，'
-          '点任务标题改日期或优先级，点圆圈完成。勾错了就切到「今天已完成」，'
-          '再点一次对勾。',
-        ),
-        actions: [
-          FilledButton(
-            onPressed: () => Navigator.of(context).pop(),
-            child: const Text('知道了'),
-          ),
-        ],
-      ),
-    );
-  }
 
   @override
   Widget build(BuildContext context) {
     return ListTile(
       leading: const Icon(Icons.widgets_outlined),
       title: const Text('桌面小组件'),
-      subtitle: const Text('在桌面新建、改期、完成待办，每张卡片可单独选清单'),
-      trailing: _busy
-          ? const SizedBox(
-              width: 18,
-              height: 18,
-              child: CircularProgressIndicator(strokeWidth: 2),
-            )
-          : const Icon(Icons.chevron_right),
-      onTap: _busy ? null : _add,
+      subtitle: const Text('颜色、透明度、字号、显示哪些内容都可调'),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute<void>(
+          builder: (_) => const WidgetAppearancePage(),
+        ),
+      ),
     );
   }
 }

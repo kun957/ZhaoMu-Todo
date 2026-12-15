@@ -3,6 +3,7 @@ package cn.lighttodo.todo
 import android.appwidget.AppWidgetManager
 import android.content.Context
 import android.content.Intent
+import android.util.TypedValue
 import android.view.View
 import android.widget.RemoteViews
 import android.widget.RemoteViewsService
@@ -43,6 +44,10 @@ class TodoWidgetFactory(private val context: Context, private val widgetId: Int)
     private var revision = 0
     private var scope = Scope.TODAY
 
+    /** 行数据重读时才解析一次外观，别在 [getViewAt] 里对每一行都读偏好 + 解析 JSON。 */
+    private var appearance = WidgetAppearance.DEFAULT
+    private var look: WidgetLook = WidgetLook.of(context, WidgetAppearance.DEFAULT)
+
     override fun onCreate() = reload()
     override fun onDataSetChanged() = reload()
     override fun onDestroy() { tasks = emptyList() }
@@ -52,6 +57,8 @@ class TodoWidgetFactory(private val context: Context, private val widgetId: Int)
         tomorrow = TodoWidgetData.startOfDay(1) / 1000
         revision = TodoWidgetData.spaceRevision(context)
         scope = TodoWidgetData.scope(context, widgetId)
+        appearance = WidgetAppearance.of(context)
+        look = WidgetLook.of(context, appearance)
         tasks = TodoWidgetData.load(context, scope)
     }
 
@@ -73,20 +80,32 @@ class TodoWidgetFactory(private val context: Context, private val widgetId: Int)
                 "${it.get(Calendar.MONTH) + 1}/${it.get(Calendar.DAY_OF_MONTH)}"
             }
         }
+        // 字号可调：文字、行高一起缩放，放大后不会把笔画裁掉。
+        val scale = appearance.fontScale
         row.setTextViewText(R.id.row_title, task.title)
-        row.setTextColor(R.id.row_title, context.getColor(when {
-            task.done -> R.color.widget_muted
-            overdue -> R.color.widget_overdue
-            else -> R.color.widget_text
-        }))
+        row.setTextViewTextSize(R.id.row_title, TypedValue.COMPLEX_UNIT_SP, 13.5f * scale)
+        row.setTextColor(R.id.row_title, when {
+            task.done -> look.muted
+            overdue -> look.overdue
+            else -> look.text
+        })
+        row.setInt(
+            R.id.row_root,
+            "setMinimumHeight",
+            (33f * scale * context.resources.displayMetrics.density).toInt(),
+        )
         row.setImageViewResource(R.id.row_check, if (task.done) R.drawable.widget_checked
             else TodoWidgetRenderer.ringFor(task.priority))
         row.setContentDescription(R.id.row_check, context.getString(
             if (task.done) R.string.widget_restore_action else R.string.widget_complete_action, task.title,
         ))
         row.setTextViewText(R.id.row_tag, tag)
-        row.setTextColor(R.id.row_tag, context.getColor(if (overdue) R.color.widget_overdue else R.color.widget_muted))
-        row.setViewVisibility(R.id.row_tag, if (tag.isEmpty()) View.GONE else View.VISIBLE)
+        row.setTextViewTextSize(R.id.row_tag, TypedValue.COMPLEX_UNIT_SP, 11f * scale)
+        row.setTextColor(R.id.row_tag, if (overdue) look.overdue else look.muted)
+        row.setViewVisibility(
+            R.id.row_tag,
+            if (appearance.showTag && tag.isNotEmpty()) View.VISIBLE else View.GONE,
+        )
 
         fun action(kind: String) = Intent().apply {
             putExtra(WidgetActionActivity.TASK_ID, task.id)

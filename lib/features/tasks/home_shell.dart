@@ -26,6 +26,7 @@ import '../focus/focus_page.dart';
 import '../settings/purchase_page.dart';
 import '../settings/settings_page.dart';
 import '../settings/sync_page.dart';
+import '../settings/widget_appearance_page.dart';
 import '../stats/stats_page.dart';
 import '../update/update_dialog.dart';
 import '../update/update_install_dialog.dart';
@@ -55,6 +56,12 @@ class _HomeShellState extends ConsumerState<HomeShell>
 
   /// 是否挂上了桌面端的窗口焦点监听（测试环境没有窗口插件，挂不上）。
   bool _windowHooked = false;
+
+  /// 外观设置页是不是已经开着。
+  ///
+  /// 卡在桌面上时反复点齿轮会连续启动 Activity，回前台的回调也可能连发两次
+  /// （冷启动 + resumed）；不加这道闸，设置页会一层层叠上去。
+  bool _widgetAppearanceOpen = false;
 
   static const List<({String label, IconData icon, IconData selected})> _tabs =
       [
@@ -242,13 +249,32 @@ class _HomeShellState extends ConsumerState<HomeShell>
   void _resumeHomeWidget() {
     final controller = ref.read(homeWidgetProvider);
     _homeWidget = controller;
-    unawaited(controller.onAppResumed(openDetails: (task) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (!mounted || ref.read(homeWidgetProvider) != controller) return;
-        unawaited(openTaskEditor(context, task));
-      });
-      WidgetsBinding.instance.ensureVisualUpdate();
-    }));
+    unawaited(controller.onAppResumed(
+      openDetails: (task) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || ref.read(homeWidgetProvider) != controller) return;
+          unawaited(openTaskEditor(context, task));
+        });
+        WidgetsBinding.instance.ensureVisualUpdate();
+      },
+      // 桌面卡片右上角的齿轮：直接推外观设置页。用户是冲着「调外观」来的，
+      // 让他停在首页再自己找「设置 → 桌面小组件」等于白点一次。
+      openWidgetSettings: () {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (!mounted || ref.read(homeWidgetProvider) != controller) return;
+          if (_widgetAppearanceOpen) return;
+          _widgetAppearanceOpen = true;
+          Navigator.of(context)
+              .push(
+                MaterialPageRoute<void>(
+                  builder: (_) => const WidgetAppearancePage(),
+                ),
+              )
+              .whenComplete(() => _widgetAppearanceOpen = false);
+        });
+        WidgetsBinding.instance.ensureVisualUpdate();
+      },
+    ));
   }
 
   /// App 回到前台时重读系统日历。

@@ -1,0 +1,48 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  外观面板「显示内容 / 点开后」里的一行开关：
+  左边是跟 App「桌面小组件」页同一枚图标，中间标题 + 一行说明，右端是开关。
+  整行可点（点标题也能切换），热区高度至少 52dp。
+-->
+<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/row_root"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:background="?android:attr/selectableItemBackground"
+    android:gravity="center_vertical"
+    android:minHeight="54dp"
+    android:orientation="horizontal"
+    android:paddingStart="14dp"
+    android:paddingTop="8dp"
+    android:paddingEnd="10dp"
+    android:paddingBottom="8dp">
+
+    <ImageView
+        android:id="@+id/row_icon"
+        style="@style/WidgetPanelIcon"
+        android:src="@drawable/widget_icon_label" />
+
+    <LinearLayout
+        android:layout_width="0dp"
+        android:layout_height="wrap_content"
+        android:layout_marginStart="12dp"
+        android:layout_weight="1"
+        android:orientation="vertical">
+
+        <TextView
+            android:id="@+id/row_title"
+            style="@style/WidgetPanelRowTitle"
+            android:tag="title" />
+
+        <TextView
+            android:id="@+id/row_subtitle"
+            style="@style/WidgetPanelRowSubtitle"
+            android:tag="muted" />
+    </LinearLayout>
+
+    <cn.lighttodo.todo.WidgetSwitch
+        android:id="@+id/row_switch"
+        android:layout_width="46dp"
+        android:layout_height="28dp"
+        android:layout_marginStart="6dp" />
+</LinearLayout>

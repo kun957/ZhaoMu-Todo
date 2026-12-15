@@ -2,119 +2,170 @@
 <!--
   桌面小组件「今日待办」的卡片布局。
 
+  最外层是 FrameLayout：底下一层 ImageView 专门画**卡片底色**（颜色和不透明度
+  由用户在外观设置里选，渲染时画成圆角位图，见 WidgetArt），上面才是内容。
+  为什么不用根布局自己的背景：RemoteViews 想改背景只能用 setBackgroundColor，
+  那会把圆角 drawable 一起换掉；自定义 View 又因为要跑在桌面进程里而不受支持。
+
   列表用 ListView 而不是 LinearLayout：RemoteViews 不支持 ScrollView，
   想让超出一屏的待办能用手指滑出来，只有集合视图（ListView + RemoteViewsService）
-  这一条路 —— 行数由系统按卡片的实际高度裁，多出来的往上滑就能看到，
-  不再需要在代码里估算「这个高度能放几行」（那种估算要么少算、底部空一块，
-  要么多算、最后一行被裁掉半截）。
+  这一条路 —— 行数由系统按卡片的实际高度裁，多出来的往上滑就能看到。
 
   行数据由 TodoWidgetService 提供；本布局只放固定的骨架：
   标题行 + 可滑动列表 + 列表为空时的提示。
 
   RemoteViews 只支持有限的 View，别在这里换用 ConstraintLayout / Compose。
 -->
-<LinearLayout xmlns:android="http://schemas.android.com/apk/res/android"
+<FrameLayout xmlns:android="http://schemas.android.com/apk/res/android"
     android:id="@+id/widget_root"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:background="@drawable/widget_bg"
-    android:orientation="vertical"
-    android:paddingStart="8dp"
-    android:paddingTop="2dp"
-    android:paddingEnd="6dp"
-    android:paddingBottom="2dp">
+    android:background="@android:color/transparent">
+
+    <!-- 卡片底色。src 只是兜底：还没刷新过（刚添加、刚重启）时先显示白卡。 -->
+    <ImageView
+        android:id="@+id/widget_card"
+        android:layout_width="match_parent"
+        android:layout_height="match_parent"
+        android:contentDescription="@null"
+        android:scaleType="fitXY"
+        android:src="@drawable/widget_bg" />
 
     <LinearLayout
-        android:id="@+id/widget_header"
+        android:id="@+id/widget_body"
         android:layout_width="match_parent"
-        android:layout_height="40dp"
-        android:gravity="center_vertical"
-        android:orientation="horizontal">
+        android:layout_height="match_parent"
+        android:orientation="vertical"
+        android:paddingStart="8dp"
+        android:paddingTop="2dp"
+        android:paddingEnd="6dp"
+        android:paddingBottom="2dp">
 
-        <TextView
-            android:id="@+id/widget_title"
-            android:layout_width="wrap_content"
-            android:layout_height="match_parent"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
+        <LinearLayout
+            android:id="@+id/widget_header"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:minHeight="40dp"
             android:gravity="center_vertical"
-            android:background="@drawable/widget_row_bg"
-            android:fontFamily="sans-serif-medium"
-            android:maxLines="1"
-            android:maxWidth="104dp"
-            android:ellipsize="end"
-            android:text="@string/widget_preview_title"
-            android:textColor="@color/widget_title"
-            android:textSize="15sp" />
+            android:orientation="horizontal">
 
-        <TextView
-            android:id="@+id/widget_sort"
-            android:layout_width="wrap_content"
-            android:layout_height="30dp"
-            android:minWidth="44dp"
-            android:layout_marginStart="2dp"
-            android:background="@drawable/widget_chip_bg"
-            android:contentDescription="@string/widget_sort_action"
-            android:gravity="center"
-            android:includeFontPadding="false"
-            android:paddingStart="6dp"
-            android:paddingEnd="6dp"
-            android:text="@string/widget_sort_time"
-            android:textColor="@color/widget_accent"
-            android:textSize="11sp" />
+            <TextView
+                android:id="@+id/widget_title"
+                android:layout_width="wrap_content"
+                android:layout_height="match_parent"
+                android:paddingStart="6dp"
+                android:paddingEnd="6dp"
+                android:gravity="center_vertical"
+                android:background="@drawable/widget_row_bg"
+                android:fontFamily="sans-serif-medium"
+                android:maxLines="1"
+                android:maxWidth="104dp"
+                android:ellipsize="end"
+                android:text="@string/widget_preview_title"
+                android:textColor="@color/widget_title"
+                android:textSize="15sp" />
 
-        <TextView
-            android:id="@+id/widget_date"
-            android:layout_width="0dp"
-            android:layout_height="match_parent"
-            android:layout_marginStart="5dp"
+            <!--
+              排序胶囊：底色是叠在 TextView 下面的一层圆角位图（强调色会变），
+              点击挂在容器上，所以贴着边缘点也算点中。
+            -->
+            <FrameLayout
+                android:id="@+id/widget_sort"
+                android:layout_width="wrap_content"
+                android:layout_height="30dp"
+                android:layout_marginStart="2dp"
+                android:background="@drawable/widget_row_bg"
+                android:contentDescription="@string/widget_sort_action">
+
+                <ImageView
+                    android:id="@+id/widget_sort_bg"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:contentDescription="@null"
+                    android:scaleType="fitXY"
+                    android:src="@drawable/widget_chip_bg" />
+
+                <TextView
+                    android:id="@+id/widget_sort_label"
+                    android:layout_width="match_parent"
+                    android:layout_height="match_parent"
+                    android:gravity="center"
+                    android:includeFontPadding="false"
+                    android:minWidth="44dp"
+                    android:paddingStart="6dp"
+                    android:paddingEnd="6dp"
+                    android:text="@string/widget_sort_time"
+                    android:textColor="@color/widget_accent"
+                    android:textSize="11sp" />
+            </FrameLayout>
+
+            <TextView
+                android:id="@+id/widget_date"
+                android:layout_width="0dp"
+                android:layout_height="match_parent"
+                android:layout_marginStart="5dp"
+                android:layout_weight="1"
+                android:ellipsize="end"
+                android:gravity="center_vertical|end"
+                android:maxLines="1"
+                android:textColor="@color/widget_muted"
+                android:textSize="11sp" />
+
+            <!--
+              外观设置入口：点一下在桌面上弹出外观面板（颜色、字号、显示哪些内容），
+              不用打开 App。比＋号窄一点、用次要色，不抢「新建」的视觉。
+            -->
+            <ImageView
+                android:id="@+id/widget_settings"
+                android:layout_width="36dp"
+                android:layout_height="40dp"
+                android:padding="8dp"
+                android:background="@drawable/widget_row_bg"
+                android:contentDescription="@string/widget_settings_action"
+                android:scaleType="fitCenter"
+                android:src="@drawable/widget_settings" />
+
+            <ImageView
+                android:id="@+id/widget_add"
+                android:layout_width="40dp"
+                android:layout_height="40dp"
+                android:padding="7dp"
+                android:background="@drawable/widget_row_bg"
+                android:contentDescription="@string/widget_add_action"
+                android:src="@drawable/widget_add" />
+        </LinearLayout>
+
+        <!--
+          可滑动的待办列表：高度吃掉标题行剩下的全部空间。
+          行数不在这里写死，系统按真实高度摆几行就几行，剩下的靠滑动。
+        -->
+        <ListView
+            android:id="@+id/widget_list"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
             android:layout_weight="1"
-            android:ellipsize="end"
-            android:gravity="center_vertical|end"
-            android:maxLines="1"
-            android:textColor="@color/widget_muted"
-            android:textSize="11sp" />
+            android:cacheColorHint="@android:color/transparent"
+            android:clipToPadding="false"
+            android:divider="@null"
+            android:dividerHeight="0dp"
+            android:listSelector="@android:color/transparent"
+            android:overScrollMode="never"
+            android:scrollbars="none" />
 
-        <ImageView
-            android:id="@+id/widget_add"
-            android:layout_width="40dp"
-            android:layout_height="40dp"
-            android:padding="7dp"
+        <!--
+          没有待办 / 读不到数据时的提示：作为列表的 empty view，列表里有内容时
+          系统会自动把它藏起来，不需要每次刷新手动切可见性。
+        -->
+        <TextView
+            android:id="@+id/widget_message"
+            android:layout_width="match_parent"
+            android:layout_height="0dp"
+            android:layout_weight="1"
+            android:gravity="center"
+            android:padding="8dp"
             android:background="@drawable/widget_row_bg"
-            android:contentDescription="@string/widget_add_action"
-            android:src="@drawable/widget_add" />
+            android:textColor="@color/widget_muted"
+            android:textSize="11.5sp"
+            android:visibility="gone" />
     </LinearLayout>
-
-    <!--
-      可滑动的待办列表：高度吃掉标题行剩下的全部空间。
-      行数不在这里写死，系统按真实高度摆几行就几行，剩下的靠滑动。
-    -->
-    <ListView
-        android:id="@+id/widget_list"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:cacheColorHint="@android:color/transparent"
-        android:clipToPadding="false"
-        android:divider="@null"
-        android:dividerHeight="0dp"
-        android:listSelector="@android:color/transparent"
-        android:overScrollMode="never"
-        android:scrollbars="none" />
-
-    <!--
-      没有待办 / 读不到数据时的提示：作为列表的 empty view，列表里有内容时
-      系统会自动把它藏起来，不需要每次刷新手动切可见性。
-    -->
-    <TextView
-        android:id="@+id/widget_message"
-        android:layout_width="match_parent"
-        android:layout_height="0dp"
-        android:layout_weight="1"
-        android:gravity="center"
-        android:padding="8dp"
-        android:background="@drawable/widget_row_bg"
-        android:textColor="@color/widget_muted"
-        android:textSize="11.5sp"
-        android:visibility="gone" />
-</LinearLayout>
+</FrameLayout>

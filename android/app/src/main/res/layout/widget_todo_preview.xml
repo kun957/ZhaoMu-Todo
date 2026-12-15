@@ -68,6 +68,16 @@
             android:textSize="11sp" />
 
         <ImageView
+            android:id="@+id/widget_settings"
+            android:layout_width="36dp"
+            android:layout_height="40dp"
+            android:padding="8dp"
+            android:background="@drawable/widget_row_bg"
+            android:contentDescription="@string/widget_settings_action"
+            android:scaleType="fitCenter"
+            android:src="@drawable/widget_settings" />
+
+        <ImageView
             android:id="@+id/widget_add"
             android:layout_width="40dp"
             android:layout_height="40dp"

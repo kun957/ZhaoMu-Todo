@@ -71,6 +71,16 @@ class _FakeBridge extends HomeWidgetBridge {
     launchTaskId = null;
     return id;
   }
+
+  /// 模拟「在桌面上点了齿轮」：取一次就清空，和原生一致。
+  bool launchSettings = false;
+
+  @override
+  Future<bool> takeLaunchSettings() async {
+    final wanted = launchSettings;
+    launchSettings = false;
+    return wanted;
+  }
 }
 
 void main() {
@@ -336,8 +346,7 @@ void main() {
       expect(openedDays.single, DateTime(2026, 12, 8));
     });
 
-    test('任务被删掉之后再点它，不会跳去错误的日期', () async {
-      final task = await repository.create(
+    test('任务被删掉之后再点它，不会跳去错误的日期', () async {      final task = await repository.create(
         title: '开会',
         dueAt: DateTime(2026, 12, 8),
       );
@@ -348,6 +357,29 @@ void main() {
       await controller.onAppResumed();
 
       expect(openedDays, isEmpty);
+    });
+
+    test('桌面上点了齿轮：回前台打开外观设置，而不是跳某条任务', () async {
+      bridge.launchSettings = true;
+      var opened = 0;
+
+      controller.start();
+      await controller.onAppResumed(openWidgetSettings: () => opened++);
+
+      expect(opened, 1);
+      expect(openedDays, isEmpty, reason: '齿轮不该顺带跳到哪一天');
+
+      await controller.onAppResumed(openWidgetSettings: () => opened++);
+      expect(opened, 1, reason: '原生取一次就清，切回前台不该反复弹设置页');
+    });
+
+    test('没点齿轮时不会打开外观设置', () async {
+      var opened = 0;
+
+      controller.start();
+      await controller.onAppResumed(openWidgetSettings: () => opened++);
+
+      expect(opened, 0);
     });
   });
 }
