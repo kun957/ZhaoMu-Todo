@@ -89,10 +89,15 @@ class TodoWidgetFactory(private val context: Context, private val widgetId: Int)
             overdue -> look.overdue
             else -> look.text
         })
-        row.setInt(
+        // 行高固定成 dp，交给桌面进程按自己的 density 解析。
+        // 不能像以前那样在 App 进程算好 px 再 setMinimumHeight：RemoteViews 是在
+        // 桌面进程 inflate 的，部分 ROM（小米澎湃 OS）会把传过去的整数再当 dp
+        // 换算一次，33dp 被放大，待办之间就空出一大截；vivo 正常，所以两边看着差很多。
+        // 固定高度还有个好处：桌面不会再把 wrap_content 的行按卡片可用高度均分。
+        row.setViewLayoutHeight(
             R.id.row_root,
-            "setMinimumHeight",
-            (33f * scale * context.resources.displayMetrics.density).toInt(),
+            33f * scale,
+            TypedValue.COMPLEX_UNIT_DIP,
         )
         row.setImageViewResource(R.id.row_check, if (task.done) R.drawable.widget_checked
             else TodoWidgetRenderer.ringFor(task.priority))

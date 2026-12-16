@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.41';
+const String kAppVersion = '0.19.42';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 118;
+const int kAppBuild = 119;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,19 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.42',
+    date: '2026-12-16',
+    title: '修复桌面小组件待办间距过大的问题',
+    summary: '部分手机上待办之间空出一大截，现在行距恢复正常。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '修复部分手机（如小米）上桌面小组件里待办之间间距过大的问题：'
+        '待办现在按统一的高度排列，不再出现一行文字隔着一大段空白的情况。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.41',
     date: '2026-12-15',
