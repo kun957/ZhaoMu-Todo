@@ -2,6 +2,7 @@ package cn.lighttodo.todo
 
 import android.annotation.TargetApi
 import android.app.Activity
+import android.app.NotificationManager
 import android.appwidget.AppWidgetManager
 import android.content.ComponentName
 import android.content.ContentResolver
@@ -250,6 +251,66 @@ class MainActivity : FlutterActivity() {
                     else -> result.notImplemented()
                 }
             }
+
+        // 闹钟式待办提醒：原生 AlarmManager + 全屏闹钟界面（见 TaskAlarm）。
+        // Dart 侧在 lib/core/notification_service.dart，只有 Android 的「闹钟」
+        // 方式走这里，普通通知栏提醒仍走 flutter_local_notifications。
+        MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ALARM_CHANNEL)
+            .setMethodCallHandler { call, result ->
+                when (call.method) {
+                    "scheduleAlarm" -> {
+                        val id = call.argument<Int>("id") ?: 0
+                        val whenMs = call.argument<Number>("when")?.toLong() ?: 0L
+                        val title = call.argument<String>("title").orEmpty()
+                        val body = call.argument<String>("body").orEmpty()
+                        result.success(TaskAlarm.schedule(this, id, whenMs, title, body))
+                    }
+                    "cancelAlarm" -> {
+                        val id = call.argument<Int>("id") ?: 0
+                        TaskAlarm.cancel(this, id)
+                        result.success(null)
+                    }
+                    "canUseFullScreenIntent" -> result.success(canUseFullScreenIntent())
+                    "openFullScreenIntentSettings" ->
+                        result.success(openFullScreenIntentSettings())
+                    else -> result.notImplemented()
+                }
+            }
+    }
+
+    /** Android 14+ 全屏通知默认拒绝，这里查当前是否放行（低版本恒为 true）。 */
+    private fun canUseFullScreenIntent(): Boolean =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            getSystemService(NotificationManager::class.java)?.canUseFullScreenIntent() ?: true
+        } else {
+            true
+        }
+
+    /**
+     * 跳到「允许全屏通知」开关页（Android 14+）。国产 ROM 上这个页面如果没人接，
+     * 退到应用详情页，用户仍能从权限/通知入口找到开关。
+     */
+    private fun openFullScreenIntentSettings(): Boolean {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE) return false
+        val candidates = listOf(
+            Intent(
+                Settings.ACTION_MANAGE_APP_USE_FULL_SCREEN_INTENT,
+                Uri.parse("package:$packageName"),
+            ),
+            Intent(
+                Settings.ACTION_APPLICATION_DETAILS_SETTINGS,
+                Uri.parse("package:$packageName"),
+            ),
+        )
+        for (candidate in candidates) {
+            try {
+                startActivity(candidate.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+                return true
+            } catch (e: Exception) {
+                // 这个 ROM 没这个页面，试下一个
+            }
+        }
+        return false
     }
 
     /**
@@ -1439,6 +1500,9 @@ class MainActivity : FlutterActivity() {
          * 和 lib/core/apk_updater.dart（下载、安装、权限引导）。
          */
         private const val APP_CHANNEL = "cn.lighttodo.todo/app"
+
+        /** 闹钟式待办提醒的原生通道：调度、取消、全屏通知权限。 */
+        private const val ALARM_CHANNEL = "cn.lighttodo.todo/alarm"
 
         /**
          * 小组件点某条待办时，通过 Intent extra 带过来的任务 id。

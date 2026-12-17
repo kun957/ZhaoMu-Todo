@@ -12,6 +12,7 @@ import 'package:window_manager/legacy.dart';
 
 import '../../core/day.dart';
 import '../../core/desktop_shell.dart';
+import '../../core/task_reminder_scheduler.dart';
 import '../../core/theme_controller.dart';
 import '../../core/version_check.dart';
 import '../../data/attachment_sync.dart';
@@ -108,6 +109,9 @@ class _HomeShellState extends ConsumerState<HomeShell>
     // 2. 创建时会做一次启动拉取，把这期间另一端新增的任务拉下来 ——
     //    冷启动不会触发 resumed 回调，不在这里建就没有别的时机。
     ref.read(syncControllerProvider);
+    // 待办定时提醒：读一次就常驻监听任务流。放这里而不是数据库打开前，
+    // 是因为要等当前空间的库确定下来；流的第一版顺便重建开机清空的闹钟。
+    ref.read(taskReminderSchedulerProvider);
     // 笔记图片补传：以本地目录为准，把「本机有、云端没有」的图补上去。
     // 历史上上传队列被清掉的那批图，只有这一步能找回来。
     unawaited(_backfillImages());

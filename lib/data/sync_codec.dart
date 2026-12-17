@@ -20,6 +20,8 @@ abstract final class SyncCodec {
         'notes': task.notes,
         'noteMarkdown': task.noteMarkdown,
         'dueAt': task.dueAt?.toIso8601String(),
+        'remindAt': task.remindAt?.toIso8601String(),
+        'remindMode': task.remindMode,
         'priority': task.priority,
         'color': task.color,
         'done': task.done,
@@ -68,6 +70,10 @@ abstract final class SyncCodec {
       notes: _string(row['notes']),
       noteMarkdown: note.isEmpty ? null : note,
       dueAt: _date(row['dueAt']),
+      // 老数据没有这个字段：null 就是「这条没有提醒」。
+      remindAt: _date(row['remindAt']),
+      // 老数据没有这个字段：默认 0 = 通知栏提醒。
+      remindMode: _int(row['remindMode'], 0).clamp(0, 1),
       priority: _int(row['priority'], 1).clamp(0, 2),
       color: _intOrNull(row['color']),
       done: _bool(row['done'], false),

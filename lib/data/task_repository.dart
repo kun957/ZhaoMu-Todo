@@ -254,6 +254,8 @@ class TaskRepository {
     required String title,
     String notes = '',
     DateTime? dueAt,
+    DateTime? remindAt,
+    int? remindMode,
     int priority = 1,
     String recurrence = '',
     int? color,
@@ -272,6 +274,8 @@ class TaskRepository {
       title: text,
       notes: notes.trim(),
       dueAt: day,
+      remindAt: remindAt,
+      remindMode: remindMode,
       priority: priority,
       color: color,
       done: false,
@@ -329,11 +333,30 @@ class TaskRepository {
       title: task.title,
       notes: task.notes,
       dueAt: next,
+      // 重复任务的提醒挪到下一次那天的同一时分，而不是沿用旧日期的
+      // 旧时刻（那样会变成一个早已过期的通知）。提醒方式也一起沿用。
+      remindAt: _reminderForNextOccurrence(task.remindAt, next),
+      remindMode: task.remindMode,
       priority: task.priority,
       // 重复任务的下一次沿用标记色：不然「每周复盘」第一周是蓝的、
       // 之后全变回默认色，日历上的色块就断了。
       color: task.color,
       recurrence: task.recurrence,
+    );
+  }
+
+  /// 把提醒时刻平移到重复任务的下一次日期，保留原来的时分。
+  ///
+  /// 没设提醒就返回 null。下一次日期来自 [next]（已经是当天 00:00），
+  /// 只取它的年月日，时刻用原提醒的时分。
+  static DateTime? _reminderForNextOccurrence(DateTime? remindAt, DateTime next) {
+    if (remindAt == null) return null;
+    return DateTime(
+      next.year,
+      next.month,
+      next.day,
+      remindAt.hour,
+      remindAt.minute,
     );
   }
 
@@ -359,6 +382,8 @@ class TaskRepository {
       title: task.title,
       notes: task.notes,
       dueAt: next,
+      remindAt: _reminderForNextOccurrence(task.remindAt, next),
+      remindMode: task.remindMode,
       priority: task.priority,
       // 重复任务的下一次沿用标记色：不然「每周复盘」第一周是蓝的、
       // 之后全变回默认色，日历上的色块就断了。
@@ -401,6 +426,8 @@ class TaskRepository {
     required String title,
     required String notes,
     required DateTime? dueAt,
+    DateTime? remindAt,
+    int? remindMode,
     required int priority,
     required String recurrence,
   }) async {
@@ -416,6 +443,8 @@ class TaskRepository {
         title: Value(text),
         notes: Value(notes.trim()),
         dueAt: Value(day),
+        remindAt: Value(remindAt),
+        remindMode: Value(remindMode),
         priority: Value(priority),
         priorityRank: Value(rank),
         recurrence: Value(recurrence),
@@ -426,6 +455,8 @@ class TaskRepository {
       title: text,
       notes: notes.trim(),
       dueAt: Value(day),
+      remindAt: Value(remindAt),
+      remindMode: Value(remindMode),
       priority: priority,
       priorityRank: Value(rank),
       recurrence: recurrence,

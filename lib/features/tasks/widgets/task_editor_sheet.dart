@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../../core/day.dart';
+import '../../../core/notification_service.dart';
 import '../../../core/recurrence_rule.dart';
 import '../../../data/database.dart';
 import '../../../data/note_attachments.dart';
@@ -11,6 +12,7 @@ import '../../../data/task_repository.dart';
 import '../task_note_page.dart';
 import '../task_providers.dart';
 import 'delete_feedback.dart';
+import 'reminder_picker.dart';
 
 /// 任务编辑 / 新建面板：底部弹层与对话框共用同一套内容。
 ///
@@ -58,6 +60,8 @@ class _Draft {
     required this.title,
     required this.notes,
     required this.dueAt,
+    required this.remindAt,
+    required this.remindMode,
     required this.priority,
     required this.recurrence,
   });
@@ -65,6 +69,8 @@ class _Draft {
   final String title;
   final String notes;
   final DateTime? dueAt;
+  final DateTime? remindAt;
+  final int remindMode;
   final int priority;
   final String recurrence;
 
@@ -74,12 +80,30 @@ class _Draft {
       other.title == title &&
       other.notes == notes &&
       other.dueAt == dueAt &&
+      _sameMinute(other.remindAt, remindAt) &&
+      other.remindMode == remindMode &&
       other.priority == priority &&
       other.recurrence == recurrence;
 
   @override
-  int get hashCode =>
-      Object.hash(title, notes, dueAt, priority, recurrence);
+  int get hashCode => Object.hash(
+        title,
+        notes,
+        dueAt,
+        remindAt == null ? null : _minuteKey(remindAt!),
+        remindMode,
+        priority,
+        recurrence,
+      );
+
+  /// 提醒只精确到分钟，秒和毫秒不该让两笔内容被当成不同（会多写一次库）。
+  static int _minuteKey(DateTime t) =>
+      t.year * 100000000 + t.month * 1000000 + t.day * 10000 + t.hour * 100 + t.minute;
+
+  static bool _sameMinute(DateTime? a, DateTime? b) {
+    if (a == null || b == null) return a == b;
+    return _minuteKey(a) == _minuteKey(b);
+  }
 }
 
 class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
@@ -94,6 +118,8 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
       TextEditingController(text: _current?.notes ?? '');
   final FocusNode _titleFocus = FocusNode();
   late DateTime? _dueAt = _current?.dueAt ?? widget.initialDueAt;
+  late DateTime? _remindAt = _current?.remindAt;
+  late int _remindMode = _current?.remindMode ?? ReminderMode.notification;
   late int _priority = _current?.priority ?? 1;
   late String _recurrence = _current?.recurrence ?? '';
 
@@ -160,6 +186,16 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
         title: _title.text,
         notes: _notes.text,
         dueAt: _dueAt,
+        remindAt: _remindAt == null
+            ? null
+            : DateTime(
+                _remindAt!.year,
+                _remindAt!.month,
+                _remindAt!.day,
+                _remindAt!.hour,
+                _remindAt!.minute,
+              ),
+        remindMode: _remindMode,
         priority: _priority,
         recurrence: _recurrence,
       );
@@ -207,6 +243,8 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
         title: text,
         notes: draft.notes,
         dueAt: draft.dueAt,
+        remindAt: draft.remindAt,
+        remindMode: draft.remindMode,
         priority: draft.priority,
         recurrence: draft.recurrence,
       );
@@ -222,6 +260,8 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
       title: text,
       notes: draft.notes,
       dueAt: draft.dueAt,
+      remindAt: draft.remindAt,
+      remindMode: draft.remindMode,
       priority: draft.priority,
       recurrence: draft.recurrence,
     );
@@ -348,6 +388,82 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
     _touch();
   }
 
+  /// 设 / 改提醒：弹窗里直接选日期、自己填 HH:mm + 选方式。
+  ///
+  /// 中途取消不改动原值。
+  Future<void> _pickReminder() async {
+    _titleFocus.unfocus();
+    final now = DateTime.now();
+    final choice = await showReminderPicker(
+      context: context,
+      now: now,
+      initial: _remindAt,
+      initialMode: _remindMode,
+    );
+    if (choice == null || !mounted) return;
+
+    // 用户明确要提醒了才弹系统授权：先「闹钟和提醒」（非精确调度会飘几分钟，
+    // 对「九点整吃药」这种场景不够），选了闹钟方式再引导「全屏通知」，否则
+    // 锁屏弹不出来、也没有全屏闹钟界面可关。拒绝也不挡着，仍会照常注册。
+    unawaited(
+      _requestReminderPermissions(choice.mode == ReminderMode.alarm),
+    );
+    setState(() {
+      _remindAt = choice.at;
+      _remindMode = choice.mode;
+    });
+    _touch();
+  }
+
+  /// 系统授权走完还缺「全屏通知」时，弹窗说明并给一个直达开关页的按钮。
+  ///
+  /// 国产 ROM（如 vivo）还要关掉「锁屏显示 / 后台弹出界面」限制，一并提示，
+  /// 否则到点只响铃、屏幕不亮也看不到闹钟界面。
+  Future<void> _requestReminderPermissions(bool alarm) async {
+    final granted = await NotificationService.instance
+        .requestReminderPermissions(alarm: alarm);
+    if (!alarm || granted || !mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('开启「全屏通知」'),
+        content: const Text(
+          '闹钟提醒需要系统的「全屏通知」权限，到点才会在锁屏上全屏弹出、'
+          '并显示「关闭闹钟」按钮。\n\n'
+          '没开时到点只会响铃并在通知栏提示。\n'
+          '如果手机里关掉了本应用的「锁屏显示」「自启动」或「后台弹出界面」'
+          '（vivo 在 设置 → 应用与权限 → 权限管理 → 权限），也请一并打开。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogContext),
+            child: const Text('暂不'),
+          ),
+          FilledButton(
+            onPressed: () {
+              Navigator.pop(dialogContext);
+              unawaited(NotificationService.instance
+                  .openFullScreenIntentSettings());
+            },
+            child: const Text('去开启'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  /// 提醒入口上那行字：「明天 09:00」「12月18日 14:30」这样。
+  String _remindLabel(DateTime today) {
+    final at = _remindAt!;
+    final clock = '${at.hour.toString().padLeft(2, '0')}:'
+        '${at.minute.toString().padLeft(2, '0')}';
+    final day = DateTime(at.year, at.month, at.day);
+    if (day == today) return '今天 $clock';
+    if (day == addDays(today, 1)) return '明天 $clock';
+    if (day == addDays(today, 2)) return '后天 $clock';
+    return '${at.month}月${at.day}日 $clock';
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -431,6 +547,39 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
                 ),
                 onPressed: _pickDate,
               ),
+            ],
+          ),
+          const SizedBox(height: 14),
+          // 提醒入口：和「重复」同一行放不下，就单独占一行但只放一个胶囊，
+          // 没设提醒时高度增加极小，设了之后才多出「取消」那个胶囊。
+          Wrap(
+            spacing: 8,
+            runSpacing: 8,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              ActionChip(
+                avatar: Icon(
+                  _remindAt == null
+                      ? Icons.notifications_none
+                      : (_remindMode == ReminderMode.alarm
+                          ? Icons.alarm
+                          : Icons.notifications_active),
+                  size: 16,
+                ),
+                label: Text(
+                  _remindAt == null ? '提醒' : _remindLabel(today),
+                ),
+                onPressed: _pickReminder,
+              ),
+              if (_remindAt != null)
+                ActionChip(
+                  avatar: const Icon(Icons.alarm_off, size: 16),
+                  label: const Text('取消'),
+                  onPressed: () {
+                    setState(() => _remindAt = null);
+                    _touch();
+                  },
+                ),
             ],
           ),
           const SizedBox(height: 18),

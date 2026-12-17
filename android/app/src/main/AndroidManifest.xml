@@ -30,6 +30,8 @@
     <!-- 番茄钟到点提醒：通知、精确闹钟、震动、开机后恢复定时通知 -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
     <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM"/>
+    <!-- 闹钟式待办提醒：锁屏全屏弹出（Android 14+ 用户仍需在系统设置里允许） -->
+    <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
     <uses-permission android:name="android.permission.VIBRATE"/>
     <!--
@@ -125,6 +127,55 @@
         <receiver
             android:name=".TodoWidgetActionReceiver"
             android:exported="false"/>
+        <!--
+          闹钟式待办提醒：原生 AlarmManager 到点广播 + 全屏闹钟页。
+          全屏页由通知的 fullScreenIntent 拉起（锁屏亮屏），界面里只有
+          「关闭闹钟」一个动作；返回键不退出。不进最近任务。
+        -->
+        <receiver
+            android:name=".TaskAlarmReceiver"
+            android:exported="false"/>
+        <receiver
+            android:name=".TaskAlarmBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
+        <activity
+            android:name=".AlarmRingActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTop"
+            android:showWhenLocked="true"
+            android:turnScreenOn="true"
+            android:taskAffinity="cn.lighttodo.todo.alarm"
+            android:configChanges="orientation|screenSize|keyboardHidden|smallestScreenSize|locale|layoutDirection|fontScale|screenLayout|density|uiMode"
+            android:theme="@android:style/Theme.Material.NoActionBar"/>
+        <!--
+          flutter_local_notifications 从 v16 起不再在自己的 manifest 里声明定时通知
+          用的 BroadcastReceiver，改由应用自己声明（见插件 README 的 AndroidManifest.xml setup）。
+
+          缺了 ScheduledNotificationReceiver：闹钟到点会唤醒进程，但系统找不到接收器，
+          通知发不出来 —— 表现就是「设了提醒，到点没反应」。
+          ScheduledNotificationBootReceiver：开机 / 应用更新后，把还没到点的提醒重新挂回
+          系统闹钟（系统重启会清空所有已注册的闹钟）。
+        -->
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationReceiver"
+            android:exported="false"/>
+        <receiver
+            android:name="com.dexterous.flutterlocalnotifications.ScheduledNotificationBootReceiver"
+            android:exported="false">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                <action android:name="android.intent.action.QUICKBOOT_POWERON"/>
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON"/>
+            </intent-filter>
+        </receiver>
         <!--
           小组件列表的数据源。
 

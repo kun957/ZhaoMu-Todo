@@ -539,6 +539,8 @@ class BackupService {
         'notes': t.notes,
         'noteMarkdown': t.noteMarkdown,
         'dueAt': t.dueAt?.toIso8601String(),
+        'remindAt': t.remindAt?.toIso8601String(),
+        'remindMode': t.remindMode,
         'priority': t.priority,
         'color': t.color,
         'done': t.done,
@@ -620,6 +622,10 @@ class BackupService {
       notes: _stringIn(row['notes']),
       noteMarkdown: noteMarkdown.isEmpty ? null : noteMarkdown,
       dueAt: _dateIn(row['dueAt']),
+      // 老备份里没有这个字段：null 就是「这条没有提醒」。
+      remindAt: _dateIn(row['remindAt']),
+      // 老备份没有这个字段：默认 0 = 通知栏提醒。
+      remindMode: _intIn(row['remindMode'], 0).clamp(0, 1),
       priority: _intIn(row['priority'], 1).clamp(0, 2),
       // 老备份里没有这个字段：null 就是「没选颜色」，按优先级兜底。
       color: row['color'] == null ? null : _intIn(row['color'], 0),

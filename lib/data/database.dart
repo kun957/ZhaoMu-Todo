@@ -30,6 +30,19 @@ class Tasks extends Table {
   /// 截止日期，只保留到「天」，null 表示收件箱（暂不安排时间）。
   DateTimeColumn get dueAt => dateTime().nullable()();
 
+  /// 定时提醒的具体时刻（日期 + 时分），null 表示这条不提醒。
+  ///
+  /// 和 [dueAt] 是两回事：dueAt 只到「天」，决定任务排在哪天；remindAt
+  /// 是用户单独挑的一个时间点，到点弹通知。可空列，老数据留 null 就是
+  /// 「没设提醒」，几十处 Task(...) 构造点都不用改。
+  DateTimeColumn get remindAt => dateTime().nullable()();
+
+  /// 提醒方式：null / 0 = 通知栏提醒（默认），1 = 闹钟提醒（全屏响铃）。
+  ///
+  /// 用可空而不是默认值：drift 生成的数据类里可空列不必逐处补参数，
+  /// 几十个 `Task(...)` 构造点和测试都不用改；null 读取时按通知栏兜底。
+  IntColumn get remindMode => integer().nullable()();
+
   /// 0 低 / 1 中 / 2 高。
   IntColumn get priority => integer().withDefault(const Constant(1))();
 
@@ -242,7 +255,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 10;
+  int get schemaVersion => 12;
 
   /// 迁移历史：
   /// * v1 → v2：新增专注记录表
@@ -254,6 +267,8 @@ class AppDatabase extends _$AppDatabase {
   /// * v7 → v8：重建脏行触发器（改用「不存在才插入」，见 [_createSyncTriggers]）
   /// * v8 → v9：新增 `attachment_uploads`（图片上传队列），老图片一次性入队
   /// * v9 → v10：任务表新增 `color`（标记色，月视图 / 清单上色用）
+  /// * v10 → v11：任务表新增 `remind_at`（单条待办的定时提醒时刻）
+  /// * v11 → v12：任务表新增 `remind_mode`（提醒方式：通知栏 / 闹钟）
   ///
   /// 一律用 createTable / addColumn，保证老用户升级时不会丢已有任务。
   /// `priority_rank` 是可空列，老数据留空即可——留空就是「组内还没拖过」，
@@ -352,6 +367,26 @@ class AppDatabase extends _$AppDatabase {
             ).getSingleOrNull();
             if (existing == null) {
               await m.addColumn(tasks, tasks.color);
+            }
+          }
+          if (from < 11) {
+            // 可空列，老数据留 NULL 就是「这条没有提醒」，不需要回填。
+            // 同样做存在性检查，兼容「伪造旧库」的迁移测试。
+            final existing = await customSelect(
+              "SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'remind_at'",
+            ).getSingleOrNull();
+            if (existing == null) {
+              await m.addColumn(tasks, tasks.remindAt);
+            }
+          }
+          if (from < 12) {
+            // 可空列，老数据留 NULL，读取时按 0（通知栏）兜底，不需要回填。
+            // 存在性检查同上，兼容伪造旧库的测试。
+            final existing = await customSelect(
+              "SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'remind_mode'",
+            ).getSingleOrNull();
+            if (existing == null) {
+              await m.addColumn(tasks, tasks.remindMode);
             }
           }
         },

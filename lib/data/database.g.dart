@@ -39,6 +39,18 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
   late final GeneratedColumn<DateTime> dueAt = GeneratedColumn<DateTime>(
       'due_at', aliasedName, true,
       type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _remindAtMeta =
+      const VerificationMeta('remindAt');
+  @override
+  late final GeneratedColumn<DateTime> remindAt = GeneratedColumn<DateTime>(
+      'remind_at', aliasedName, true,
+      type: DriftSqlType.dateTime, requiredDuringInsert: false);
+  static const VerificationMeta _remindModeMeta =
+      const VerificationMeta('remindMode');
+  @override
+  late final GeneratedColumn<int> remindMode = GeneratedColumn<int>(
+      'remind_mode', aliasedName, true,
+      type: DriftSqlType.int, requiredDuringInsert: false);
   static const VerificationMeta _priorityMeta =
       const VerificationMeta('priority');
   @override
@@ -124,6 +136,8 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
         notes,
         noteMarkdown,
         dueAt,
+        remindAt,
+        remindMode,
         priority,
         color,
         done,
@@ -170,6 +184,16 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
     if (data.containsKey('due_at')) {
       context.handle(
           _dueAtMeta, dueAt.isAcceptableOrUnknown(data['due_at']!, _dueAtMeta));
+    }
+    if (data.containsKey('remind_at')) {
+      context.handle(_remindAtMeta,
+          remindAt.isAcceptableOrUnknown(data['remind_at']!, _remindAtMeta));
+    }
+    if (data.containsKey('remind_mode')) {
+      context.handle(
+          _remindModeMeta,
+          remindMode.isAcceptableOrUnknown(
+              data['remind_mode']!, _remindModeMeta));
     }
     if (data.containsKey('priority')) {
       context.handle(_priorityMeta,
@@ -244,6 +268,10 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
           .read(DriftSqlType.string, data['${effectivePrefix}note_markdown']),
       dueAt: attachedDatabase.typeMapping
           .read(DriftSqlType.dateTime, data['${effectivePrefix}due_at']),
+      remindAt: attachedDatabase.typeMapping
+          .read(DriftSqlType.dateTime, data['${effectivePrefix}remind_at']),
+      remindMode: attachedDatabase.typeMapping
+          .read(DriftSqlType.int, data['${effectivePrefix}remind_mode']),
       priority: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}priority'])!,
       color: attachedDatabase.typeMapping
@@ -294,6 +322,19 @@ class Task extends DataClass implements Insertable<Task> {
   /// 截止日期，只保留到「天」，null 表示收件箱（暂不安排时间）。
   final DateTime? dueAt;
 
+  /// 定时提醒的具体时刻（日期 + 时分），null 表示这条不提醒。
+  ///
+  /// 和 [dueAt] 是两回事：dueAt 只到「天」，决定任务排在哪天；remindAt
+  /// 是用户单独挑的一个时间点，到点弹通知。可空列，老数据留 null 就是
+  /// 「没设提醒」，几十处 Task(...) 构造点都不用改。
+  final DateTime? remindAt;
+
+  /// 提醒方式：null / 0 = 通知栏提醒（默认），1 = 闹钟提醒（全屏响铃）。
+  ///
+  /// 用可空而不是默认值：drift 生成的数据类里可空列不必逐处补参数，
+  /// 几十个 `Task(...)` 构造点和测试都不用改；null 读取时按通知栏兜底。
+  final int? remindMode;
+
   /// 0 低 / 1 中 / 2 高。
   final int priority;
 
@@ -338,6 +379,8 @@ class Task extends DataClass implements Insertable<Task> {
       required this.notes,
       this.noteMarkdown,
       this.dueAt,
+      this.remindAt,
+      this.remindMode,
       required this.priority,
       this.color,
       required this.done,
@@ -360,6 +403,12 @@ class Task extends DataClass implements Insertable<Task> {
     }
     if (!nullToAbsent || dueAt != null) {
       map['due_at'] = Variable<DateTime>(dueAt);
+    }
+    if (!nullToAbsent || remindAt != null) {
+      map['remind_at'] = Variable<DateTime>(remindAt);
+    }
+    if (!nullToAbsent || remindMode != null) {
+      map['remind_mode'] = Variable<int>(remindMode);
     }
     map['priority'] = Variable<int>(priority);
     if (!nullToAbsent || color != null) {
@@ -393,6 +442,12 @@ class Task extends DataClass implements Insertable<Task> {
           : Value(noteMarkdown),
       dueAt:
           dueAt == null && nullToAbsent ? const Value.absent() : Value(dueAt),
+      remindAt: remindAt == null && nullToAbsent
+          ? const Value.absent()
+          : Value(remindAt),
+      remindMode: remindMode == null && nullToAbsent
+          ? const Value.absent()
+          : Value(remindMode),
       priority: Value(priority),
       color:
           color == null && nullToAbsent ? const Value.absent() : Value(color),
@@ -423,6 +478,8 @@ class Task extends DataClass implements Insertable<Task> {
       notes: serializer.fromJson<String>(json['notes']),
       noteMarkdown: serializer.fromJson<String?>(json['noteMarkdown']),
       dueAt: serializer.fromJson<DateTime?>(json['dueAt']),
+      remindAt: serializer.fromJson<DateTime?>(json['remindAt']),
+      remindMode: serializer.fromJson<int?>(json['remindMode']),
       priority: serializer.fromJson<int>(json['priority']),
       color: serializer.fromJson<int?>(json['color']),
       done: serializer.fromJson<bool>(json['done']),
@@ -445,6 +502,8 @@ class Task extends DataClass implements Insertable<Task> {
       'notes': serializer.toJson<String>(notes),
       'noteMarkdown': serializer.toJson<String?>(noteMarkdown),
       'dueAt': serializer.toJson<DateTime?>(dueAt),
+      'remindAt': serializer.toJson<DateTime?>(remindAt),
+      'remindMode': serializer.toJson<int?>(remindMode),
       'priority': serializer.toJson<int>(priority),
       'color': serializer.toJson<int?>(color),
       'done': serializer.toJson<bool>(done),
@@ -465,6 +524,8 @@ class Task extends DataClass implements Insertable<Task> {
           String? notes,
           Value<String?> noteMarkdown = const Value.absent(),
           Value<DateTime?> dueAt = const Value.absent(),
+          Value<DateTime?> remindAt = const Value.absent(),
+          Value<int?> remindMode = const Value.absent(),
           int? priority,
           Value<int?> color = const Value.absent(),
           bool? done,
@@ -483,6 +544,8 @@ class Task extends DataClass implements Insertable<Task> {
         noteMarkdown:
             noteMarkdown.present ? noteMarkdown.value : this.noteMarkdown,
         dueAt: dueAt.present ? dueAt.value : this.dueAt,
+        remindAt: remindAt.present ? remindAt.value : this.remindAt,
+        remindMode: remindMode.present ? remindMode.value : this.remindMode,
         priority: priority ?? this.priority,
         color: color.present ? color.value : this.color,
         done: done ?? this.done,
@@ -505,6 +568,9 @@ class Task extends DataClass implements Insertable<Task> {
           ? data.noteMarkdown.value
           : this.noteMarkdown,
       dueAt: data.dueAt.present ? data.dueAt.value : this.dueAt,
+      remindAt: data.remindAt.present ? data.remindAt.value : this.remindAt,
+      remindMode:
+          data.remindMode.present ? data.remindMode.value : this.remindMode,
       priority: data.priority.present ? data.priority.value : this.priority,
       color: data.color.present ? data.color.value : this.color,
       done: data.done.present ? data.done.value : this.done,
@@ -531,6 +597,8 @@ class Task extends DataClass implements Insertable<Task> {
           ..write('notes: $notes, ')
           ..write('noteMarkdown: $noteMarkdown, ')
           ..write('dueAt: $dueAt, ')
+          ..write('remindAt: $remindAt, ')
+          ..write('remindMode: $remindMode, ')
           ..write('priority: $priority, ')
           ..write('color: $color, ')
           ..write('done: $done, ')
@@ -553,6 +621,8 @@ class Task extends DataClass implements Insertable<Task> {
       notes,
       noteMarkdown,
       dueAt,
+      remindAt,
+      remindMode,
       priority,
       color,
       done,
@@ -573,6 +643,8 @@ class Task extends DataClass implements Insertable<Task> {
           other.notes == this.notes &&
           other.noteMarkdown == this.noteMarkdown &&
           other.dueAt == this.dueAt &&
+          other.remindAt == this.remindAt &&
+          other.remindMode == this.remindMode &&
           other.priority == this.priority &&
           other.color == this.color &&
           other.done == this.done &&
@@ -592,6 +664,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
   final Value<String> notes;
   final Value<String?> noteMarkdown;
   final Value<DateTime?> dueAt;
+  final Value<DateTime?> remindAt;
+  final Value<int?> remindMode;
   final Value<int> priority;
   final Value<int?> color;
   final Value<bool> done;
@@ -610,6 +684,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.notes = const Value.absent(),
     this.noteMarkdown = const Value.absent(),
     this.dueAt = const Value.absent(),
+    this.remindAt = const Value.absent(),
+    this.remindMode = const Value.absent(),
     this.priority = const Value.absent(),
     this.color = const Value.absent(),
     this.done = const Value.absent(),
@@ -629,6 +705,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.notes = const Value.absent(),
     this.noteMarkdown = const Value.absent(),
     this.dueAt = const Value.absent(),
+    this.remindAt = const Value.absent(),
+    this.remindMode = const Value.absent(),
     this.priority = const Value.absent(),
     this.color = const Value.absent(),
     this.done = const Value.absent(),
@@ -651,6 +729,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
     Expression<String>? notes,
     Expression<String>? noteMarkdown,
     Expression<DateTime>? dueAt,
+    Expression<DateTime>? remindAt,
+    Expression<int>? remindMode,
     Expression<int>? priority,
     Expression<int>? color,
     Expression<bool>? done,
@@ -670,6 +750,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
       if (notes != null) 'notes': notes,
       if (noteMarkdown != null) 'note_markdown': noteMarkdown,
       if (dueAt != null) 'due_at': dueAt,
+      if (remindAt != null) 'remind_at': remindAt,
+      if (remindMode != null) 'remind_mode': remindMode,
       if (priority != null) 'priority': priority,
       if (color != null) 'color': color,
       if (done != null) 'done': done,
@@ -691,6 +773,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
       Value<String>? notes,
       Value<String?>? noteMarkdown,
       Value<DateTime?>? dueAt,
+      Value<DateTime?>? remindAt,
+      Value<int?>? remindMode,
       Value<int>? priority,
       Value<int?>? color,
       Value<bool>? done,
@@ -709,6 +793,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
       notes: notes ?? this.notes,
       noteMarkdown: noteMarkdown ?? this.noteMarkdown,
       dueAt: dueAt ?? this.dueAt,
+      remindAt: remindAt ?? this.remindAt,
+      remindMode: remindMode ?? this.remindMode,
       priority: priority ?? this.priority,
       color: color ?? this.color,
       done: done ?? this.done,
@@ -741,6 +827,12 @@ class TasksCompanion extends UpdateCompanion<Task> {
     }
     if (dueAt.present) {
       map['due_at'] = Variable<DateTime>(dueAt.value);
+    }
+    if (remindAt.present) {
+      map['remind_at'] = Variable<DateTime>(remindAt.value);
+    }
+    if (remindMode.present) {
+      map['remind_mode'] = Variable<int>(remindMode.value);
     }
     if (priority.present) {
       map['priority'] = Variable<int>(priority.value);
@@ -789,6 +881,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
           ..write('notes: $notes, ')
           ..write('noteMarkdown: $noteMarkdown, ')
           ..write('dueAt: $dueAt, ')
+          ..write('remindAt: $remindAt, ')
+          ..write('remindMode: $remindMode, ')
           ..write('priority: $priority, ')
           ..write('color: $color, ')
           ..write('done: $done, ')
@@ -2562,6 +2656,8 @@ typedef $$TasksTableCreateCompanionBuilder = TasksCompanion Function({
   Value<String> notes,
   Value<String?> noteMarkdown,
   Value<DateTime?> dueAt,
+  Value<DateTime?> remindAt,
+  Value<int?> remindMode,
   Value<int> priority,
   Value<int?> color,
   Value<bool> done,
@@ -2581,6 +2677,8 @@ typedef $$TasksTableUpdateCompanionBuilder = TasksCompanion Function({
   Value<String> notes,
   Value<String?> noteMarkdown,
   Value<DateTime?> dueAt,
+  Value<DateTime?> remindAt,
+  Value<int?> remindMode,
   Value<int> priority,
   Value<int?> color,
   Value<bool> done,
@@ -2617,6 +2715,12 @@ class $$TasksTableFilterComposer extends Composer<_$AppDatabase, $TasksTable> {
 
   ColumnFilters<DateTime> get dueAt => $composableBuilder(
       column: $table.dueAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<DateTime> get remindAt => $composableBuilder(
+      column: $table.remindAt, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<int> get remindMode => $composableBuilder(
+      column: $table.remindMode, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<int> get priority => $composableBuilder(
       column: $table.priority, builder: (column) => ColumnFilters(column));
@@ -2677,6 +2781,12 @@ class $$TasksTableOrderingComposer
   ColumnOrderings<DateTime> get dueAt => $composableBuilder(
       column: $table.dueAt, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<DateTime> get remindAt => $composableBuilder(
+      column: $table.remindAt, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<int> get remindMode => $composableBuilder(
+      column: $table.remindMode, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<int> get priority => $composableBuilder(
       column: $table.priority, builder: (column) => ColumnOrderings(column));
 
@@ -2735,6 +2845,12 @@ class $$TasksTableAnnotationComposer
 
   GeneratedColumn<DateTime> get dueAt =>
       $composableBuilder(column: $table.dueAt, builder: (column) => column);
+
+  GeneratedColumn<DateTime> get remindAt =>
+      $composableBuilder(column: $table.remindAt, builder: (column) => column);
+
+  GeneratedColumn<int> get remindMode => $composableBuilder(
+      column: $table.remindMode, builder: (column) => column);
 
   GeneratedColumn<int> get priority =>
       $composableBuilder(column: $table.priority, builder: (column) => column);
@@ -2798,6 +2914,8 @@ class $$TasksTableTableManager extends RootTableManager<
             Value<String> notes = const Value.absent(),
             Value<String?> noteMarkdown = const Value.absent(),
             Value<DateTime?> dueAt = const Value.absent(),
+            Value<DateTime?> remindAt = const Value.absent(),
+            Value<int?> remindMode = const Value.absent(),
             Value<int> priority = const Value.absent(),
             Value<int?> color = const Value.absent(),
             Value<bool> done = const Value.absent(),
@@ -2817,6 +2935,8 @@ class $$TasksTableTableManager extends RootTableManager<
             notes: notes,
             noteMarkdown: noteMarkdown,
             dueAt: dueAt,
+            remindAt: remindAt,
+            remindMode: remindMode,
             priority: priority,
             color: color,
             done: done,
@@ -2836,6 +2956,8 @@ class $$TasksTableTableManager extends RootTableManager<
             Value<String> notes = const Value.absent(),
             Value<String?> noteMarkdown = const Value.absent(),
             Value<DateTime?> dueAt = const Value.absent(),
+            Value<DateTime?> remindAt = const Value.absent(),
+            Value<int?> remindMode = const Value.absent(),
             Value<int> priority = const Value.absent(),
             Value<int?> color = const Value.absent(),
             Value<bool> done = const Value.absent(),
@@ -2855,6 +2977,8 @@ class $$TasksTableTableManager extends RootTableManager<
             notes: notes,
             noteMarkdown: noteMarkdown,
             dueAt: dueAt,
+            remindAt: remindAt,
+            remindMode: remindMode,
             priority: priority,
             color: color,
             done: done,

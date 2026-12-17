@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.42';
+const String kAppVersion = '0.19.49';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 119;
+const int kAppBuild = 129;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,149 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.49',
+    date: '2026-12-17',
+    title: '全屏闹钟界面能稳定弹出了',
+    summary: '闹钟到点会稳定显示带「关闭闹钟」按钮的全屏界面，并提示补开手机的弹出与自启动权限。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '修复了闹钟到点全屏闹钟界面一闪而过、只剩通知栏的问题，现在会稳定'
+        '显示「关闭闹钟」界面。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '设「闹钟」提醒时补充提示：除「全屏通知」外，若手机里关掉了本应用的'
+        '「锁屏显示」「自启动」或「后台弹出界面」，也请一并打开，否则息屏时'
+        '可能只响铃、不弹闹钟界面。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.48',
+    date: '2026-12-17',
+    title: '息屏也会准时响闹钟',
+    summary: '闹钟改用系统闹钟级别的定时方式，手机息屏休眠时也不会被推迟到亮屏才响。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '修复了手机息屏后闹钟提醒被系统推迟、要亮屏才响的问题：闹钟改用'
+        '系统闹钟级别的定时方式，息屏状态下也会准时唤醒并弹出闹钟界面。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.47',
+    date: '2026-12-17',
+    title: '闹钟提醒有了关闭界面',
+    summary: '到点全屏弹出闹钟页，一个大按钮关掉；通知栏也能直接点「关闭闹钟」。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '闹钟提醒到点会全屏弹出专门的闹钟界面（锁屏也能亮屏显示），显示'
+        '待办标题和时间，点「关闭闹钟」即可停止响铃。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '闹钟通知上也加了「关闭闹钟」按钮，不用进 App、也不用划掉整条通知'
+        '才能停。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '修复了闹钟提醒没有任何提示界面、只能划掉通知栏才停的问题；'
+        '选「闹钟」时如果还没开启系统「全屏通知」，会弹窗说明并可直接去开启。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.46',
+    date: '2026-12-17',
+    title: '闹钟提醒真的会响铃了',
+    summary: '选「闹钟」的待办到点会用系统闹钟铃声持续响铃，锁屏也能全屏弹出。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '修复了提醒方式选「闹钟」后到点只有通知栏、不响铃的问题：现在会使用'
+        '系统闹钟铃声并按闹钟音量持续响铃，直到你点掉或划掉通知。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '选「闹钟」提醒时会引导你开启系统的「全屏通知」权限，到点在锁屏上'
+        '直接弹出提醒；如果手机里关掉了本应用的锁屏显示，也需要在系统通知'
+        '设置里打开。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.45',
+    date: '2026-12-17',
+    title: '提醒时间改成滚动选择',
+    summary: '设提醒不用再手动敲时间，时在左、分在右，手指一滑就选好。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '设提醒的时间新增了时 / 分两列滚轮：左右滑动分别选几点、几分，'
+        '中间高亮显示当前选中的时刻，不用再手动敲时间。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '修复了设好待办提醒到点却不弹出通知的问题：正式版打包压缩代码时'
+        '破坏了定时通知依赖的数据，现在已保留必要信息，设好的提醒会按时弹出。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.44',
+    date: '2026-12-17',
+    title: '提醒时间自己直接填',
+    summary: '设提醒不再绕快捷选项和转盘：选好日期，自己填 HH:mm 就行。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '设提醒更直接了：去掉了快捷时间胶囊和时间转盘，在「设置提醒」里选好日期'
+        '（今天 / 明天 / 选日期），在输入框里自己填时间（如 09:30）点确定即可。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '修复了提醒方式「通知栏 / 闹钟」选中后高亮和图标挤在一起、看起来重叠的问题，'
+        '两个选项各自占一块，选中状态一目了然。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.43',
+    date: '2026-12-16',
+    title: '待办可以设置定时提醒了',
+    summary: '给需要的待办挑好时间，到点提醒你；可选通知栏或闹钟，不需要的待办保持安静。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '编辑待办时多了一个「提醒」入口：提供「30 分钟后 / 明天早上九点」等'
+        '快捷选项，一键即选；要精确时间也能选具体日期和时分。'
+        '到点会提醒你，即使 App 没打开也能收到。只有设了提醒的待办会响。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '提醒方式可选「通知栏」或「闹钟」：闹钟会在锁屏时全屏弹出并响铃，'
+        '适合「九点吃药」这类不能错过的事（锁屏弹出需系统允许本应用的全屏通知权限）。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '提醒可以单独取消，改时间、改方式或改完待办内容后通知会自动跟着更新，'
+        '不用手动去重设。重复任务的下一次会沿用同一时刻和方式。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '选提醒时间不用再连开两个弹窗：常用的时间点一键就能选，'
+        '要精确到具体日期和时分时再单独去选。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '修复了部分情况下设好提醒到点却不响的问题。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.42',
     date: '2026-12-16',
