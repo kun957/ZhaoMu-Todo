@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.56';
+const String kAppVersion = '0.19.57';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 137;
+const int kAppBuild = 138;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,24 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.57',
+    date: '2026-12-19',
+    title: '标签分组又能长按拖动排序了',
+    summary: '修复分组多到超出一屏时组头拖不动的问题，拖到屏幕上下边缘列表还会自动滚动。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '修复标签分组的组头长按无法拖动排序的问题：分组多于一个屏幕、有的组在屏幕外时，'
+        '现在也能正常按住组头拖动调整分组顺序。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '长按组头拖动排序时，手指移到屏幕顶部或底部边缘，列表会自动向上 / 向下滚动，'
+        '可以把分组一直拖到屏幕外的位置，松手即落在新的顺序。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.56',
     date: '2026-12-19',
