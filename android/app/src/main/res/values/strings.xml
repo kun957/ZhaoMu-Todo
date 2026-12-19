@@ -52,6 +52,13 @@
     <string name="widget_undated">暂不安排，先放收件箱</string>
     <string name="widget_pick_date">选日期</string>
     <string name="widget_priority">优先级</string>
+    <string name="widget_tag_label">标签</string>
+    <string name="widget_untagged">未分类</string>
+    <string name="widget_tag_new">新建标签</string>
+    <string name="widget_tag_hint">标签名</string>
+    <string name="widget_new_tag_hint">起个名字，给待办归类用</string>
+    <string name="widget_tag_required">请填写标签名</string>
+    <string name="widget_tag_confirm">确定</string>
     <string name="widget_level_low">低</string>
     <string name="widget_level_mid">中</string>
     <string name="widget_level_high">高</string>

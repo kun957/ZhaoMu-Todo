@@ -16,6 +16,7 @@ Task makeTask({
   String title = '测试任务',
   String notes = '',
   String? noteMarkdown,
+  String? tag,
   DateTime? dueAt,
   bool done = false,
   bool deleted = false,
@@ -32,6 +33,7 @@ Task makeTask({
     title: title,
     notes: notes,
     noteMarkdown: noteMarkdown,
+    tag: tag,
     dueAt: dueAt,
     priority: priority,
     done: done,
@@ -408,6 +410,162 @@ void main() {
         now: DateTime(2026, 11, 17, 15),
       );
       expect(exported, startsWith('# 朝暮Todo 数据视图'));
+    });
+  });
+
+  group('标签筛选', () {
+    List<Task> sampleTasks() => [
+          makeTask(
+            id: 'w1',
+            title: '工作未完成',
+            dueAt: DateTime(2026, 11, 17),
+            tag: '工作',
+          ),
+          makeTask(
+            id: 'w2',
+            title: '工作已完成',
+            done: true,
+            completedAt: DateTime(2026, 11, 17, 10),
+            tag: '工作',
+          ),
+          makeTask(
+            id: 'l1',
+            title: '生活的事',
+            dueAt: DateTime(2026, 11, 17),
+            tag: '生活',
+          ),
+          makeTask(
+            id: 'u1',
+            title: '没标签的事',
+            dueAt: DateTime(2026, 11, 17),
+          ),
+          makeTask(id: 'u2', title: '收集箱没标签'),
+        ];
+
+    FocusSession session(String id, String? taskId, DateTime start) =>
+        FocusSession(
+          id: id,
+          taskId: taskId,
+          startedAt: start,
+          endedAt: start.add(const Duration(seconds: 1500)),
+          durationSeconds: 1500,
+          completed: true,
+          deleted: false,
+          updatedAt: start,
+        );
+
+    test('只看某个标签：任务和总览统计都只剩这个标签', () {
+      final md = renderDataMarkdown(
+        sampleTasks(),
+        const [],
+        tagFilter: const MarkdownTagFilter.tag('工作'),
+        now: DateTime(2026, 11, 17, 15),
+      );
+
+      expect(md, contains('工作未完成'));
+      expect(md, contains('工作已完成'));
+      expect(md, isNot(contains('生活的事')));
+      expect(md, isNot(contains('没标签的事')));
+      expect(md, contains('| 待办（未完成） | 1 |'));
+      expect(md, contains('| 已完成 | 1 |'));
+      expect(md, contains('| 收集箱 | 0 |'));
+      expect(md, contains('标签：工作'));
+    });
+
+    test('只看未分类：只剩没设标签的任务', () {
+      final md = renderDataMarkdown(
+        sampleTasks(),
+        const [],
+        tagFilter: const MarkdownTagFilter.untagged(),
+        now: DateTime(2026, 11, 17, 15),
+      );
+
+      expect(md, contains('没标签的事'));
+      expect(md, contains('收集箱没标签'));
+      expect(md, isNot(contains('工作未完成')));
+      expect(md, isNot(contains('生活的事')));
+      expect(md, contains('未分类'));
+    });
+
+    test('专注记录跟着所关联任务的标签走', () {
+      final sessions = [
+        session('w', 'w1', DateTime(2026, 11, 17, 9)),
+        session('l', 'l1', DateTime(2026, 11, 17, 10)),
+        session('free', null, DateTime(2026, 11, 17, 11)),
+      ];
+
+      final work = renderDataMarkdown(
+        sampleTasks(),
+        sessions,
+        tagFilter: const MarkdownTagFilter.tag('工作'),
+        now: DateTime(2026, 11, 17, 15),
+      );
+      expect(work, contains('| 番茄数 | 1 |'));
+      expect(work, contains('| 专注时长 | 25 分钟 |'));
+
+      final life = renderDataMarkdown(
+        sampleTasks(),
+        sessions,
+        tagFilter: const MarkdownTagFilter.tag('生活'),
+        now: DateTime(2026, 11, 17, 15),
+      );
+      expect(life, contains('| 番茄数 | 1 |'));
+
+      final none = renderDataMarkdown(
+        sampleTasks(),
+        sessions,
+        tagFilter: const MarkdownTagFilter.untagged(),
+        now: DateTime(2026, 11, 17, 15),
+      );
+      expect(none, contains('| 番茄数 | 0 |'));
+      expect(none, contains('还没有专注记录'));
+    });
+
+    test('标签筛选和日期范围同时生效', () {
+      final tasks = [
+        makeTask(
+          id: 'a',
+          title: '十七号工作',
+          dueAt: DateTime(2026, 11, 17),
+          tag: '工作',
+        ),
+        makeTask(
+          id: 'b',
+          title: '十八号工作',
+          dueAt: DateTime(2026, 11, 18),
+          tag: '工作',
+        ),
+        makeTask(
+          id: 'c',
+          title: '十七号生活',
+          dueAt: DateTime(2026, 11, 17),
+          tag: '生活',
+        ),
+      ];
+
+      final md = renderDataMarkdown(
+        tasks,
+        const [],
+        range: MarkdownRange.day(DateTime(2026, 11, 17)),
+        tagFilter: const MarkdownTagFilter.tag('工作'),
+        now: DateTime(2026, 11, 17, 15),
+      );
+
+      expect(md, contains('十七号工作'));
+      expect(md, isNot(contains('十八号工作')));
+      expect(md, isNot(contains('十七号生活')));
+      expect(md, contains('标签：工作'));
+    });
+
+    test('默认全部标签时不加筛选说明', () {
+      final md = renderDataMarkdown(
+        sampleTasks(),
+        const [],
+        now: DateTime(2026, 11, 17, 15),
+      );
+
+      expect(md, contains('> 全部数据 · 生成于'));
+      expect(md, isNot(contains('全部数据 · 标签')));
     });
   });
 

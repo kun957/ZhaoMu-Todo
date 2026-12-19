@@ -179,6 +179,7 @@ void main() {
       dueAt: DateTime(2026, 11, 23),
       priority: 2,
       recurrence: '',
+      tag: null,
     );
     expect((await get('x')).priorityRank, 1500);
 
@@ -191,6 +192,7 @@ void main() {
       dueAt: DateTime(2026, 11, 26),
       priority: 2,
       recurrence: '',
+      tag: null,
     );
     expect((await get('y')).priorityRank, greaterThan(2000));
   });

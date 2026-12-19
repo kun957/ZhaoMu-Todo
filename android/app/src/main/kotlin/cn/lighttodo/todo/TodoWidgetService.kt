@@ -37,7 +37,7 @@ class TodoWidgetService : RemoteViewsService() {
  */
 class TodoWidgetFactory(private val context: Context, private val widgetId: Int) : RemoteViewsService.RemoteViewsFactory {
 
-    private var tasks: List<TodoWidgetData.WidgetTask> = emptyList()
+    private var items: List<TodoWidgetData.WidgetItem> = emptyList()
 
     private var today = 0L
     private var tomorrow = 0L
@@ -50,7 +50,7 @@ class TodoWidgetFactory(private val context: Context, private val widgetId: Int)
 
     override fun onCreate() = reload()
     override fun onDataSetChanged() = reload()
-    override fun onDestroy() { tasks = emptyList() }
+    override fun onDestroy() { items = emptyList() }
 
     private fun reload() {
         today = TodoWidgetData.startOfDay() / 1000
@@ -59,14 +59,23 @@ class TodoWidgetFactory(private val context: Context, private val widgetId: Int)
         scope = TodoWidgetData.scope(context, widgetId)
         appearance = WidgetAppearance.of(context)
         look = WidgetLook.of(context, appearance)
-        tasks = TodoWidgetData.load(context, scope)
+        items = TodoWidgetData.loadItems(context, scope)
     }
 
-    override fun getCount(): Int = tasks.size
+    override fun getCount(): Int = items.size
 
     override fun getViewAt(position: Int): RemoteViews {
+        val item = items.getOrNull(position)
+        if (item is TodoWidgetData.WidgetItem.Section) {
+            val header = RemoteViews(context.packageName, R.layout.widget_todo_group)
+            val untagged = item.tag == null
+            header.setTextViewText(R.id.group_title, item.tag ?: context.getString(R.string.widget_untagged))
+            header.setTextColor(R.id.group_title, if (untagged) look.muted else look.accent)
+            header.setTextViewTextSize(R.id.group_title, TypedValue.COMPLEX_UNIT_SP, 11.5f * appearance.fontScale)
+            return header
+        }
         val row = RemoteViews(context.packageName, R.layout.widget_todo_row)
-        val task = tasks.getOrNull(position) ?: return row
+        val task = (item as? TodoWidgetData.WidgetItem.Entry)?.task ?: return row
         val due = task.dueAt
         val overdue = !task.done && due != null && due < today
         val tag = when {
@@ -126,7 +135,7 @@ class TodoWidgetFactory(private val context: Context, private val widgetId: Int)
 
     override fun getLoadingView(): RemoteViews? = null
 
-    override fun getViewTypeCount(): Int = 1
+    override fun getViewTypeCount(): Int = 2
 
     override fun getItemId(position: Int): Long = position.toLong()
 

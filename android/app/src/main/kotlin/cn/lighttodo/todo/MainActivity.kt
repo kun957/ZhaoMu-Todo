@@ -159,6 +159,25 @@ class MainActivity : FlutterActivity() {
                         result.success(changed)
                     }
 
+                    // 按标签分组开关和分组显示顺序：和 App 列表保持一致。
+                    "setGroupMode" -> {
+                        val changed = TodoWidgetData.setGroupMode(
+                            this,
+                            call.argument<String>("mode").orEmpty(),
+                        )
+                        if (changed) TodoWidgetProvider.refreshAll(this)
+                        result.success(changed)
+                    }
+
+                    "setTagOrder" -> {
+                        val order = call.argument<List<*>>("order")
+                            ?.mapNotNull { it as? String }
+                            .orEmpty()
+                        val changed = TodoWidgetData.setTagOrder(this, order)
+                        if (changed) TodoWidgetProvider.refreshAll(this)
+                        result.success(changed)
+                    }
+
                     // 在桌面上点了排序按钮：把选好的那种带回去，App 回到前台时
                     // 在自己的列表上也切过去。取一次就清掉。
                     "takeSortMode" ->

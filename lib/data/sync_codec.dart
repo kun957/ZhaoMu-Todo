@@ -1,3 +1,4 @@
+import '../core/task_tag.dart';
 import 'database.dart';
 
 /// 同步行的编解码。
@@ -24,11 +25,13 @@ abstract final class SyncCodec {
         'remindMode': task.remindMode,
         'priority': task.priority,
         'color': task.color,
+        'tag': task.tag,
         'done': task.done,
         'deleted': task.deleted,
         'deletedAt': task.deletedAt?.toIso8601String(),
         'sortOrder': task.sortOrder,
         'priorityRank': task.priorityRank,
+        'tagRank': task.tagRank,
         'createdAt': task.createdAt.toIso8601String(),
         'updatedAt': task.updatedAt.toIso8601String(),
         'completedAt': task.completedAt?.toIso8601String(),
@@ -76,12 +79,15 @@ abstract final class SyncCodec {
       remindMode: _int(row['remindMode'], 0).clamp(0, 1),
       priority: _int(row['priority'], 1).clamp(0, 2),
       color: _intOrNull(row['color']),
+      // 老数据没有这个字段：空就是「未分类」。
+      tag: normalizeTag(_string(row['tag'])),
       done: _bool(row['done'], false),
       deleted: _bool(row['deleted'], false),
       deletedAt: _date(row['deletedAt']),
       sortOrder: _double(row['sortOrder'], 0),
       priorityRank:
           row['priorityRank'] == null ? null : _double(row['priorityRank'], 0),
+      tagRank: row['tagRank'] == null ? null : _double(row['tagRank'], 0),
       createdAt: createdAt,
       updatedAt: _date(row['updatedAt'], fallback: createdAt) ?? createdAt,
       completedAt: _date(row['completedAt']),

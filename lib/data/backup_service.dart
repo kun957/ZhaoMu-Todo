@@ -5,6 +5,7 @@ import 'package:drift/drift.dart';
 import 'package:flutter/foundation.dart' show kIsWeb, visibleForTesting;
 import 'package:path_provider/path_provider.dart';
 
+import '../core/task_tag.dart';
 import 'database.dart';
 import 'note_attachment_backup.dart';
 import 'note_attachments.dart';
@@ -543,11 +544,13 @@ class BackupService {
         'remindMode': t.remindMode,
         'priority': t.priority,
         'color': t.color,
+        'tag': t.tag,
         'done': t.done,
         'deleted': t.deleted,
         'deletedAt': t.deletedAt?.toIso8601String(),
         'sortOrder': t.sortOrder,
         'priorityRank': t.priorityRank,
+        'tagRank': t.tagRank,
         'createdAt': t.createdAt.toIso8601String(),
         'updatedAt': t.updatedAt.toIso8601String(),
         'completedAt': t.completedAt?.toIso8601String(),
@@ -629,6 +632,8 @@ class BackupService {
       priority: _intIn(row['priority'], 1).clamp(0, 2),
       // 老备份里没有这个字段：null 就是「没选颜色」，按优先级兜底。
       color: row['color'] == null ? null : _intIn(row['color'], 0),
+      // 老备份没有这个字段：空就是「未分类」。
+      tag: normalizeTag(row['tag'] == null ? null : _stringIn(row['tag'])),
       done: _boolIn(row['done'], false),
       deleted: _boolIn(row['deleted'], false),
       // 老备份里没有这个字段：回收站显示删除时间时会退回 updatedAt。
@@ -639,6 +644,8 @@ class BackupService {
       priorityRank: row['priorityRank'] == null
           ? null
           : _doubleIn(row['priorityRank'], 0),
+      // 老备份没有这个字段：留空就是「这个标签组还没拖过顺序」。
+      tagRank: row['tagRank'] == null ? null : _doubleIn(row['tagRank'], 0),
       createdAt: createdAt,
       updatedAt: _dateIn(row['updatedAt'], fallback: createdAt) ?? createdAt,
       completedAt: _dateIn(row['completedAt']),

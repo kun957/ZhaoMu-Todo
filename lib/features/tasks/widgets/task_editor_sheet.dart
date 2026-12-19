@@ -6,6 +6,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import '../../../core/day.dart';
 import '../../../core/notification_service.dart';
 import '../../../core/recurrence_rule.dart';
+import '../../../core/task_tag.dart';
 import '../../../data/database.dart';
 import '../../../data/note_attachments.dart';
 import '../../../data/task_repository.dart';
@@ -13,6 +14,7 @@ import '../task_note_page.dart';
 import '../task_providers.dart';
 import 'delete_feedback.dart';
 import 'reminder_picker.dart';
+import 'tag_picker_sheet.dart';
 
 /// 任务编辑 / 新建面板：底部弹层与对话框共用同一套内容。
 ///
@@ -64,6 +66,7 @@ class _Draft {
     required this.remindMode,
     required this.priority,
     required this.recurrence,
+    required this.tag,
   });
 
   final String title;
@@ -73,6 +76,7 @@ class _Draft {
   final int remindMode;
   final int priority;
   final String recurrence;
+  final String? tag;
 
   @override
   bool operator ==(Object other) =>
@@ -83,7 +87,8 @@ class _Draft {
       _sameMinute(other.remindAt, remindAt) &&
       other.remindMode == remindMode &&
       other.priority == priority &&
-      other.recurrence == recurrence;
+      other.recurrence == recurrence &&
+      other.tag == tag;
 
   @override
   int get hashCode => Object.hash(
@@ -94,6 +99,7 @@ class _Draft {
         remindMode,
         priority,
         recurrence,
+        tag,
       );
 
   /// 提醒只精确到分钟，秒和毫秒不该让两笔内容被当成不同（会多写一次库）。
@@ -122,6 +128,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
   late int _remindMode = _current?.remindMode ?? ReminderMode.notification;
   late int _priority = _current?.priority ?? 1;
   late String _recurrence = _current?.recurrence ?? '';
+  late String? _tag = normalizeTag(_current?.tag);
 
   late final TaskRepository _repo;
 
@@ -198,6 +205,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
         remindMode: _remindMode,
         priority: _priority,
         recurrence: _recurrence,
+        tag: _tag,
       );
 
   /// 用户改了点东西：记账并排一次自动保存。
@@ -247,6 +255,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
         remindMode: draft.remindMode,
         priority: draft.priority,
         recurrence: draft.recurrence,
+        tag: draft.tag,
       );
       if (created == null) return;
       _createdHere = true;
@@ -264,6 +273,7 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
       remindMode: draft.remindMode,
       priority: draft.priority,
       recurrence: draft.recurrence,
+      tag: draft.tag,
     );
     // 快照跟上刚写进去的值：下一次判断「优先级/日期变没变」要看最新的，
     // 不能还拿打开面板那一刻的旧数据。
@@ -550,13 +560,25 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
             ],
           ),
           const SizedBox(height: 14),
-          // 提醒入口：和「重复」同一行放不下，就单独占一行但只放一个胶囊，
-          // 没设提醒时高度增加极小，设了之后才多出「取消」那个胶囊。
+          // 提醒和标签同一行放：都是单个胶囊，没设时高度增加极小，
+          // 设了之后才多出「取消」那个胶囊。
           Wrap(
             spacing: 8,
             runSpacing: 8,
             crossAxisAlignment: WrapCrossAlignment.center,
             children: [
+              ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 140),
+                child: ActionChip(
+                  avatar: const Icon(Icons.sell_outlined, size: 16),
+                  label: Text(
+                    _tag ?? '标签',
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                  ),
+                  onPressed: _pickTag,
+                ),
+              ),
               ActionChip(
                 avatar: Icon(
                   _remindAt == null
@@ -669,6 +691,27 @@ class _TaskEditorPanelState extends ConsumerState<TaskEditorPanel> {
 
   void _selectRecurrence(String value) {
     setState(() => _recurrence = value);
+    _touch();
+  }
+
+  /// 选标签：点已有标签、新建一个，或在面板里改名 / 删除。
+  Future<void> _pickTag() async {
+    _titleFocus.unfocus();
+    final choice = await showTagPicker(
+      context,
+      selected: _tag,
+      onSelectedChanged: (tag) {
+        if (_closing || !mounted) return;
+        final next = normalizeTag(tag);
+        if (next == _tag) return;
+        setState(() => _tag = next);
+        _touch();
+      },
+    );
+    if (!mounted || choice == null) return;
+    final next = normalizeTag(choice.tag);
+    if (next == _tag) return;
+    setState(() => _tag = next);
     _touch();
   }
 }

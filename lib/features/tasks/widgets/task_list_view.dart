@@ -8,6 +8,9 @@ import '../../../core/theme.dart';
 import '../../../data/database.dart';
 import '../task_providers.dart';
 import 'delete_feedback.dart';
+import 'reorder_proxy.dart';
+import 'tag_group_header.dart';
+import 'tag_group_reorder.dart';
 import 'task_tile.dart';
 
 /// 任务列表：未完成的排在上面、可以拖拽调整顺序；
@@ -35,6 +38,7 @@ class TaskListView extends ConsumerStatefulWidget {
     super.key,
     required this.tasks,
     this.sortMode = TaskSortMode.custom,
+    this.groupByTag = false,
     this.allowReorder = true,
     this.emptyTitle = '这一天是空的',
     this.emptyHint = '留白也是一种安排，或者现在就加一条',
@@ -43,11 +47,14 @@ class TaskListView extends ConsumerStatefulWidget {
 
   final List<Task> tasks;
 
-  /// 当前排序方式，由页面从 [taskSortProvider] 读出来传进来。
+  /// 当前排序方式（组内 / 平铺都用它），由页面从 [taskSortProvider] 读出来传进来。
   final TaskSortMode sortMode;
 
+  /// 是否按标签分组。由页面从 [taskGroupingProvider] 读出来传进来。
+  final bool groupByTag;
+
   /// 页面是否允许拖动。时间排序下即使传 true 也不会启用——
-  /// 具体能拖哪里由 [sortMode] 决定。
+  /// 具体能拖哪里由 [sortMode] 和 [groupByTag] 决定。
   final bool allowReorder;
 
   final String emptyTitle;
@@ -212,9 +219,12 @@ class _TaskListViewState extends ConsumerState<TaskListView>
       for (final task in sorted)
         if (task.done) task,
     ];
-    // 时间排序没有可拖的「组」：同日先后由加入时间决定。
-    final canReorder =
-        widget.allowReorder && widget.sortMode != TaskSortMode.dueDate;
+    // 时间排序没有可拖的「组」：同日先后由加入时间决定。标签分组下由
+    // 每个标签段各自决定（只有组内自定义时可拖）。
+    final canReorder = widget.allowReorder && widget.sortMode != TaskSortMode.dueDate;
+    final tagOrder = widget.groupByTag
+        ? ref.watch(effectiveTagOrderProvider)
+        : const <String>[];
     final wide = MediaQuery.sizeOf(context).width >= 900;
 
     _pruneTransitions();
@@ -233,6 +243,8 @@ class _TaskListViewState extends ConsumerState<TaskListView>
             child: Text(widget.allDoneText),
           ),
         )
+      else if (widget.groupByTag)
+        ..._tagSlivers(pending, wide, tagOrder)
       else if (widget.sortMode == TaskSortMode.priority)
         ..._prioritySlivers(pending, canReorder, wide)
       else
@@ -240,6 +252,7 @@ class _TaskListViewState extends ConsumerState<TaskListView>
           padding: const EdgeInsets.symmetric(horizontal: 16),
           sliver: canReorder
               ? SliverReorderableList(
+                  proxyDecorator: taskDragProxyDecorator,
                   itemCount: pending.length,
                   onReorderItem: (oldIndex, newIndex) {
                     final ids = pending.map((t) => t.id).toList();
@@ -265,9 +278,11 @@ class _TaskListViewState extends ConsumerState<TaskListView>
                 ),
         ),
       if (done.isNotEmpty) ...[
-        // 紧急程度下上面是 高 / 中 / 低 三个分组，已完成的再直接堆在后面
-        // 会像是「低优先级」组里的一部分，所以单独标一条分隔。
-        if (widget.sortMode == TaskSortMode.priority && pending.isNotEmpty)
+        // 紧急程度 / 标签分组下上面是分成几段的，已完成的再直接堆在后面
+        // 会像是某个组里的一部分，所以单独标一条分隔。
+        if ((widget.groupByTag ||
+                widget.sortMode == TaskSortMode.priority) &&
+            pending.isNotEmpty)
           const SliverToBoxAdapter(child: _DoneHeader()),
         SliverPadding(
           padding: const EdgeInsets.symmetric(horizontal: 16),
@@ -334,6 +349,7 @@ class _TaskListViewState extends ConsumerState<TaskListView>
     required int index,
     required bool draggable,
     required bool wide,
+    bool showTag = true,
   }) {
     final completion = _completions[task.id];
     if (completion != null) {
@@ -353,6 +369,7 @@ class _TaskListViewState extends ConsumerState<TaskListView>
       animate: fresh,
       child: TaskTile(
         task: task,
+        showTag: showTag,
         showDragHandle: draggable && wide,
         dragIndex: draggable ? index : null,
         onToggle: () => _complete(task),
@@ -403,6 +420,7 @@ class _TaskListViewState extends ConsumerState<TaskListView>
           padding: const EdgeInsets.symmetric(horizontal: 16),
           sliver: canReorder
               ? SliverReorderableList(
+                  proxyDecorator: taskDragProxyDecorator,
                   itemCount: items.length,
                   onReorderItem: (oldIndex, newIndex) {
                     final ids = [for (final task in items) task.id];
@@ -435,6 +453,192 @@ class _TaskListViewState extends ConsumerState<TaskListView>
       );
     }
     return slivers;
+  }
+
+  /// 标签分组：每个标签一段，未分类固定最后；组内按当前排序方式排。
+  ///
+  /// 组头可长按拖动调整分组顺序（未分类固定最后，不参与拖动），顺序存进
+  /// [taskTagOrderProvider]；组内是「自定义」时每段各自可拖，拖出来的顺序
+  /// 写进该标签的 `tagRank`；组头已经写了标签名，组内卡片不再重复显示标签。
+  List<Widget> _tagSlivers(
+    List<Task> pending,
+    bool wide,
+    List<String> tagOrder,
+  ) {
+    final groups = groupTasksByTag(
+      pending,
+      widget.sortMode,
+      tagOrder: tagOrder,
+    );
+    final named = [for (final group in groups) if (!group.untagged) group];
+    final untagged = [for (final group in groups) if (group.untagged) group];
+    final canReorderGroups = widget.allowReorder && named.length > 1;
+    final namedNames = [for (final group in named) group.tag!];
+    final slivers = <Widget>[];
+
+    if (named.isNotEmpty) {
+      slivers.add(
+        SliverPadding(
+          key: const ValueKey('tag-groups'),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: TagGroupReorderSliver(
+            tags: namedNames,
+            onReorder: (oldIndex, newIndex) {
+              if (!canReorderGroups) return;
+              final after = [...namedNames];
+              final moved = after.removeAt(oldIndex);
+              after.insert(newIndex, moved);
+              final merged = mergeReorderedTagOrder(
+                tagOrder,
+                namedNames,
+                after,
+              );
+              unawaited(
+                ref.read(taskTagOrderProvider.notifier).save(merged),
+              );
+            },
+            itemBuilder: (context, index, wrapWithHandle) => _tagGroupBlock(
+              group: named[index],
+              groupIndex: null,
+              wrapWithHandle: canReorderGroups ? wrapWithHandle : null,
+              wide: wide,
+            ),
+          ),
+        ),
+      );
+    }
+
+    for (final group in untagged) {
+      slivers.add(
+        SliverPadding(
+          key: const ValueKey('tag-group-untagged'),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverToBoxAdapter(
+            child: _tagGroupBlock(
+              group: group,
+              groupIndex: null,
+              wide: wide,
+            ),
+          ),
+        ),
+      );
+    }
+    return slivers;
+  }
+
+  /// 一个标签分组：组头 + 组内任务。
+  ///
+  /// 作为外层分组拖动列表的一个条目时整块跟着移动。组内能否拖、写哪种顺序
+  /// 由 [widget.sortMode] 决定：
+  /// * 自定义：整组一个可拖列表，写 `tagRank`；
+  /// * 紧急程度：组内再按高 / 中 / 低拆段，段内可拖、跨段弹回，写
+  ///   `priorityRank`（和首页不分组、全部待办共用同一份同优先级顺序）；
+  /// * 时间：组内先后由截止日期决定，不可拖。
+  Widget _tagGroupBlock({
+    required TaskTagGroup group,
+    required int? groupIndex,
+    required bool wide,
+    Widget Function(Widget child)? wrapWithHandle,
+  }) {
+    final key = group.tag ?? '__untagged__';
+    final tasks = group.tasks;
+
+    Widget run({
+      required String keyName,
+      required List<Task> items,
+      required void Function(int oldIndex, int newIndex) onReorder,
+    }) =>
+        ReorderableListView.builder(
+          key: ValueKey(keyName),
+          proxyDecorator: taskDragProxyDecorator,
+          shrinkWrap: true,
+          physics: const NeverScrollableScrollPhysics(),
+          padding: EdgeInsets.zero,
+          buildDefaultDragHandles: false,
+          itemCount: items.length,
+          onReorderItem: onReorder,
+          itemBuilder: (context, index) => _pendingTile(
+            items[index],
+            index: index,
+            draggable: true,
+            wide: wide,
+            showTag: false,
+          ),
+        );
+
+    final body = <Widget>[];
+    if (widget.sortMode == TaskSortMode.priority && widget.allowReorder) {
+      // 组内任务已按紧急程度排好（高→中→低），按优先级拆成几段，
+      // 每段各自一个可拖列表：段内能调顺序，跨段拖会被弹回。
+      final byPriority = <int, List<Task>>{};
+      for (final task in tasks) {
+        byPriority.putIfAbsent(task.priority, () => <Task>[]).add(task);
+      }
+      for (final level in const [2, 1, 0]) {
+        final items = byPriority[level];
+        if (items == null || items.isEmpty) continue;
+        body.add(
+          run(
+            keyName: 'tag-$key-priority-$level',
+            items: items,
+            onReorder: (oldIndex, newIndex) {
+              final ids = [for (final task in items) task.id];
+              final moved = ids.removeAt(oldIndex);
+              ids.insert(newIndex, moved);
+              unawaited(
+                ref.read(taskRepositoryProvider).reorderPriorityGroup(
+                      priority: level,
+                      orderedIds: ids,
+                    ),
+              );
+            },
+          ),
+        );
+      }
+    } else if (widget.sortMode == TaskSortMode.custom && widget.allowReorder) {
+      body.add(
+        run(
+          keyName: 'tag-$key-custom',
+          items: tasks,
+          onReorder: (oldIndex, newIndex) {
+            final ids = [for (final task in tasks) task.id];
+            final moved = ids.removeAt(oldIndex);
+            ids.insert(newIndex, moved);
+            unawaited(
+              ref.read(taskRepositoryProvider).reorderTagGroup(
+                    tag: group.tag,
+                    orderedIds: ids,
+                  ),
+            );
+          },
+        ),
+      );
+    } else {
+      for (var i = 0; i < tasks.length; i++) {
+        body.add(
+          _pendingTile(
+            tasks[i],
+            index: i,
+            draggable: false,
+            wide: false,
+            showTag: false,
+          ),
+        );
+      }
+    }
+
+    return Column(
+      key: ValueKey('tag-group-$key'),
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        TagGroupHeader(
+          tag: group.tag,
+          dragIndex: groupIndex,
+          wrapWithHandle: wrapWithHandle,
+        ),
+        ...body,
+      ],
+    );
   }
 }
 

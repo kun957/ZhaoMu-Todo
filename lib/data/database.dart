@@ -54,6 +54,19 @@ class Tasks extends Table {
   /// `core/theme.dart` 的 `taskAccentColor`。
   IntColumn get color => integer().nullable()();
 
+  /// 标签名，null 表示未分类。一条待办最多一个标签。
+  ///
+  /// 可空列：老数据留 null 就是未分类，不需要回填；也免得几十处
+  /// `Task(...)` 构造点都要补参数。
+  TextColumn get tag => text().nullable()();
+
+  /// 「按标签分组 + 组内自定义」时，同一标签组内的手动顺序。
+  ///
+  /// null 表示这个标签组还没拖过：组内继续按截止日期排（和 [priorityRank]
+  /// 的默认规则一致）。一旦在某个标签组里拖动，整组任务的这个值都会被写成
+  /// 1000、2000……，之后组内按它排；它和按天、按优先级两套手动顺序各管一段。
+  RealColumn get tagRank => real().nullable()();
+
   BoolColumn get done => boolean().withDefault(const Constant(false))();
 
   BoolColumn get deleted => boolean().withDefault(const Constant(false))();
@@ -255,7 +268,7 @@ class AppDatabase extends _$AppDatabase {
   AppDatabase.forTesting(super.e);
 
   @override
-  int get schemaVersion => 12;
+  int get schemaVersion => 13;
 
   /// 迁移历史：
   /// * v1 → v2：新增专注记录表
@@ -269,6 +282,7 @@ class AppDatabase extends _$AppDatabase {
   /// * v9 → v10：任务表新增 `color`（标记色，月视图 / 清单上色用）
   /// * v10 → v11：任务表新增 `remind_at`（单条待办的定时提醒时刻）
   /// * v11 → v12：任务表新增 `remind_mode`（提醒方式：通知栏 / 闹钟）
+  /// * v12 → v13：任务表新增 `tag`（单标签，null = 未分类）与 `tag_rank`
   ///
   /// 一律用 createTable / addColumn，保证老用户升级时不会丢已有任务。
   /// `priority_rank` 是可空列，老数据留空即可——留空就是「组内还没拖过」，
@@ -387,6 +401,21 @@ class AppDatabase extends _$AppDatabase {
             ).getSingleOrNull();
             if (existing == null) {
               await m.addColumn(tasks, tasks.remindMode);
+            }
+          }
+          if (from < 13) {
+            // 可空列，老数据留 NULL 就是「未分类」，不需要回填。
+            final existingTag = await customSelect(
+              "SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'tag'",
+            ).getSingleOrNull();
+            if (existingTag == null) {
+              await m.addColumn(tasks, tasks.tag);
+            }
+            final existingRank = await customSelect(
+              "SELECT 1 FROM pragma_table_info('tasks') WHERE name = 'tag_rank'",
+            ).getSingleOrNull();
+            if (existingRank == null) {
+              await m.addColumn(tasks, tasks.tagRank);
             }
           }
         },

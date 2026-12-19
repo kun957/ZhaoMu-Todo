@@ -4,6 +4,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 
 import '../../core/bulk_move.dart';
 import '../../core/day.dart';
+import '../../core/task_sort.dart';
 import '../../core/theme_controller.dart';
 import '../../data/backup_service.dart';
 import '../../data/database.dart';
@@ -159,6 +160,18 @@ final inboxTasksProvider = StreamProvider<List<Task>>(
 final openTasksProvider = StreamProvider<List<Task>>(
   (ref) => ref.watch(taskRepositoryProvider).watchOpen(),
 );
+
+/// 所有标签，按首次使用时间排；标签分组和标签选择器共用。
+final tagOrderProvider = StreamProvider<List<String>>(
+  (ref) => ref.watch(taskRepositoryProvider).watchTagOrder(),
+);
+
+/// 实际显示的分组顺序：用户手动拖出来的顺序优先，新标签接在后面。
+final effectiveTagOrderProvider = Provider<List<String>>((ref) {
+  final derived = ref.watch(tagOrderProvider).valueOrNull ?? const <String>[];
+  final manual = ref.watch(taskTagOrderProvider);
+  return mergeTagOrder(derived, manual);
+});
 
 /// 回收站里的任务（已软删除，最近删的在前）。
 ///

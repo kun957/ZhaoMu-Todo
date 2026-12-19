@@ -162,6 +162,7 @@ object TodoWidgetRenderer {
         val look = WidgetLook.of(context, appearance)
         val scale = appearance.fontScale
         val mode = TodoWidgetData.sortMode(context)
+        val groupMode = TodoWidgetData.groupMode(context)
         val scope = TodoWidgetData.scope(context, appWidgetId)
         val total = TodoWidgetData.count(context, scope)
         val messageText = context.getString(if (total == null) R.string.widget_read_failed else scope.empty)
@@ -178,7 +179,7 @@ object TodoWidgetRenderer {
         }
         val revision = TodoWidgetData.spaceRevision(context)
         // 外观也进指纹：改了颜色 / 字号 / 显示项，光通知列表重读数据是画不出来的。
-        val signature = "$date|$dateText|$messageText|$mode|$scope|$revision|" +
+        val signature = "$date|$dateText|$messageText|$mode|$groupMode|$scope|$revision|" +
             "${appearance.signature()}|$width|$height"
 
         // Android 12+ 把行和表头一次提交。新版系统会异步转换旧适配器，
@@ -271,7 +272,7 @@ object TodoWidgetRenderer {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 val factory = TodoWidgetFactory(context, appWidgetId)
                 factory.onDataSetChanged()
-                val rows = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(1)
+                val rows = RemoteViews.RemoteCollectionItems.Builder().setViewTypeCount(2)
                 for (position in 0 until factory.getCount()) {
                     rows.addItem(factory.getItemId(position), factory.getViewAt(position))
                 }

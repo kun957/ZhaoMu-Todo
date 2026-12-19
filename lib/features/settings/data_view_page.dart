@@ -7,6 +7,7 @@ import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../../core/day.dart';
+import '../../core/task_tag.dart';
 import '../../data/database.dart';
 import '../../data/markdown_renderer.dart';
 import '../tasks/task_providers.dart';
@@ -53,6 +54,9 @@ class _DataViewPageState extends ConsumerState<DataViewPage> {
   bool _includeCompleted = true;
   bool _includeSessions = false;
 
+  /// 当前选中的标签筛选，默认看全部标签。
+  MarkdownTagFilter _tagFilter = const MarkdownTagFilter.all();
+
   /// 是否看 Markdown 原文（否则看渲染后的预览）。
   bool _showSource = false;
 
@@ -69,12 +73,31 @@ class _DataViewPageState extends ConsumerState<DataViewPage> {
 
   String get _fileName {
     String stamp(DateTime d) => '${d.year}${_two(d.month)}${_two(d.day)}';
-    if (_all) return 'qingdan-view-all.md';
-    if (isSameDay(_start, _end)) return 'qingdan-view-${stamp(_start)}.md';
-    return 'qingdan-view-${stamp(_start)}-${stamp(_end)}.md';
+    final String base;
+    if (_all) {
+      base = 'qingdan-view-all';
+    } else if (isSameDay(_start, _end)) {
+      base = 'qingdan-view-${stamp(_start)}';
+    } else {
+      base = 'qingdan-view-${stamp(_start)}-${stamp(_end)}';
+    }
+    if (_tagFilter.isAll) return '$base.md';
+    final raw = _tagFilter.tag ?? '未分类';
+    final safe = raw.replaceAll(RegExp(r'[\\/:*?"<>|]'), '_').trim();
+    return '$base-$safe.md';
   }
 
   static String _two(int v) => v.toString().padLeft(2, '0');
+
+  /// 选中的标签已经不在数据里（比如被改名或删除）时退回「全部标签」，
+  /// 免得页面筛着一份看不见的标签、列表空着还没地方取消。
+  MarkdownTagFilter _effectiveFilter(List<Task> tasks) {
+    if (_tagFilter.isAll || _tagFilter.isUntagged) return _tagFilter;
+    final exists = tasks.any(
+      (task) => !task.deleted && sameTag(task.tag, _tagFilter.tag),
+    );
+    return exists ? _tagFilter : const MarkdownTagFilter.all();
+  }
 
   /// 页面里的预览不带文档大标题和「生成于」：那是给导出的 `.md` 用的，
   /// 屏幕上顶部已经有范围行，重复一遍只会把正文挤到下面。
@@ -87,6 +110,7 @@ class _DataViewPageState extends ConsumerState<DataViewPage> {
         tasks,
         sessions,
         range: _range,
+        tagFilter: _effectiveFilter(tasks),
         includeCompleted: _includeCompleted,
         includeSessions: _includeSessions,
         showHeader: header,
@@ -201,9 +225,11 @@ class _DataViewPageState extends ConsumerState<DataViewPage> {
     final theme = Theme.of(context);
     final tasksAsync = ref.watch(dataViewTasksProvider);
     final focusAsync = ref.watch(dataViewFocusProvider);
+    final tags = ref.watch(effectiveTagOrderProvider);
     final tasks = tasksAsync.valueOrNull ?? const <Task>[];
     final sessions = focusAsync.valueOrNull ?? const <FocusSession>[];
     final loading = tasksAsync.isLoading || focusAsync.isLoading;
+    final filter = _effectiveFilter(tasks);
 
     return Scaffold(
       appBar: AppBar(
@@ -229,6 +255,7 @@ class _DataViewPageState extends ConsumerState<DataViewPage> {
               crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
                 _rangeHeader(theme),
+                _tagRow(theme, tags, filter),
                 _optionRow(),
                 const Divider(height: 1),
                 Expanded(
@@ -358,6 +385,70 @@ class _DataViewPageState extends ConsumerState<DataViewPage> {
       visualDensity: VisualDensity.compact,
       materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
       labelPadding: const EdgeInsets.symmetric(horizontal: 8),
+    );
+  }
+
+  /// 标签筛选条：全部标签 / 各标签 / 未分类，和列表的标签顺序一致。
+  Widget _tagRow(
+    ThemeData theme,
+    List<String> tags,
+    MarkdownTagFilter filter,
+  ) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 4, 12, 2),
+      child: Row(
+        children: [
+          Padding(
+            padding: const EdgeInsets.only(right: 6),
+            child: Icon(
+              Icons.sell_outlined,
+              size: 15,
+              color: theme.colorScheme.onSurfaceVariant,
+            ),
+          ),
+          Expanded(
+            child: SingleChildScrollView(
+              scrollDirection: Axis.horizontal,
+              child: Row(
+                children: [
+                  _tagChip(
+                    '全部标签',
+                    filter.isAll,
+                    const MarkdownTagFilter.all(),
+                  ),
+                  for (final tag in tags)
+                    _tagChip(
+                      tag,
+                      !filter.isAll &&
+                          !filter.isUntagged &&
+                          sameTag(filter.tag, tag),
+                      MarkdownTagFilter.tag(tag),
+                    ),
+                  _tagChip(
+                    '未分类',
+                    filter.isUntagged,
+                    const MarkdownTagFilter.untagged(),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _tagChip(String label, bool selected, MarkdownTagFilter filter) {
+    return Padding(
+      padding: const EdgeInsets.only(right: 6),
+      child: ChoiceChip(
+        label: Text(label),
+        selected: selected,
+        onSelected: (_) => setState(() => _tagFilter = filter),
+        visualDensity: VisualDensity.compact,
+        materialTapTargetSize: MaterialTapTargetSize.shrinkWrap,
+        labelPadding: const EdgeInsets.symmetric(horizontal: 6),
+      ),
     );
   }
 

@@ -77,6 +77,7 @@ Task _task({
   int priority = 1,
   String notes = '',
   String recurrence = '',
+  String? tag,
   DateTime? completedAt,
 }) {
   final now = DateTime(2026, 11, 19, 9);
@@ -93,6 +94,7 @@ Task _task({
     updatedAt: now,
     completedAt: completedAt,
     recurrence: recurrence,
+    tag: tag,
   );
 }
 
@@ -103,12 +105,14 @@ List<Task> _tasks() => [
         dueAt: DateTime(2026, 11, 19),
         priority: 2,
         notes: '带上本周 KPI',
+        tag: '工作',
       ),
       _task(
         id: '2',
         title: '整理设计稿',
         dueAt: DateTime(2026, 11, 19),
         recurrence: 'weekly:1,3',
+        tag: '工作',
       ),
       _task(
         id: '3',
@@ -116,11 +120,13 @@ List<Task> _tasks() => [
         dueAt: DateTime(2026, 11, 19),
         done: true,
         completedAt: DateTime(2026, 11, 19, 16),
+        tag: '工作',
       ),
       _task(
         id: '4',
         title: '预约体检',
         dueAt: DateTime(2026, 11, 20),
+        tag: '生活',
       ),
       _task(id: '5', title: '想看的书'),
       // 跨天的已完成项：用来检查「按完成日分组」的排版
@@ -135,6 +141,7 @@ List<Task> _tasks() => [
         title: '回访客户',
         done: true,
         completedAt: DateTime(2026, 11, 17, 11, 5),
+        tag: '生活',
       ),
     ];
 
@@ -183,6 +190,7 @@ void main() {
           todayProvider.overrideWith((ref) => DateTime(2026, 11, 19)),
           dataViewTasksProvider.overrideWith((ref) => Stream.value(_tasks())),
           dataViewFocusProvider.overrideWith((ref) => Stream.value(_sessions())),
+          effectiveTagOrderProvider.overrideWith((ref) => const ['工作', '生活']),
         ],
         child: MaterialApp(
           debugShowCheckedModeBanner: false,

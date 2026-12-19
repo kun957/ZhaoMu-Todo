@@ -3,6 +3,7 @@ package cn.lighttodo.todo
 import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
+import org.json.JSONArray
 import java.io.File
 import java.util.Calendar
 import java.util.UUID
@@ -36,6 +37,12 @@ object TodoWidgetData {
     /** 当前排序方式（[SortMode.key]）和「桌面上刚选好、等 App 来取」的那一个。 */
     private const val KEY_SORT_MODE = "sort_mode"
     private const val KEY_PENDING_SORT_MODE = "pending_sort_mode"
+
+    /** 是否按标签分组（和 App 的 task_grouping 同一套名字：`none` / `tag`）。 */
+    private const val KEY_GROUP_MODE = "group_mode"
+
+    /** 用户手动拖出来的标签分组顺序（JSON 字符串数组）。 */
+    private const val KEY_TAG_ORDER = "tag_order"
 
     /**
      * 还没被 Dart 侧告知当前空间时用的库名。
@@ -73,6 +80,19 @@ object TodoWidgetData {
                 values().firstOrNull { it.key == raw }
 
             fun parse(raw: String?): SortMode = parseOrNull(raw) ?: DEFAULT
+        }
+    }
+
+    /** 桌面小组件的分组方式（和 App 的 `TaskGrouping` 对齐）。 */
+    enum class GroupMode(val key: String) {
+        NONE("none"),
+        TAG("tag");
+
+        companion object {
+            fun parseOrNull(raw: String?): GroupMode? =
+                values().firstOrNull { it.key == raw }
+
+            fun parse(raw: String?): GroupMode = parseOrNull(raw) ?: NONE
         }
     }
 
@@ -127,9 +147,34 @@ object TodoWidgetData {
         val done: Boolean,
         val createdAt: Long,
         val updatedAt: Long,
+        val tag: String? = null,
         val notes: String = "",
         val markdown: String? = null,
     )
+
+    /** 小组件列表里的一行：标签分组头，或者一条任务。 */
+    sealed class WidgetItem {
+        data class Section(val tag: String?) : WidgetItem()
+        data class Entry(val task: WidgetTask) : WidgetItem()
+    }
+
+    /**
+     * 待办标签规范化（和 Dart 的 `normalizeTag` 对齐）：去首尾空白、合并连续空白、
+     * 按 Unicode 码点限制 20 字；空串归一成 null（未分类）。
+     */
+    fun normalizeTag(raw: String?): String? {
+        val text = raw?.trim()?.replace(Regex("\\s+"), " ") ?: return null
+        if (text.isEmpty()) return null
+        val count = text.codePointCount(0, text.length)
+        if (count <= 20) return text
+        return text.substring(0, text.offsetByCodePoints(0, 20))
+    }
+
+    /** 输入的新标签和已有标签忽略大小写相同时，沿用已有写法。 */
+    fun resolveTag(raw: String?, existing: List<String>): String? {
+        val normalized = normalizeTag(raw) ?: return null
+        return existing.firstOrNull { it.equals(normalized, ignoreCase = true) } ?: normalized
+    }
 
     fun spaceRevision(context: Context): Int = prefs(context).getInt(KEY_SPACE_REVISION, 0)
 
@@ -195,11 +240,12 @@ object TodoWidgetData {
 
     // ------------------------------------------------------------ 读
 
-    private const val COLUMNS = "id, title, due_at, priority, done, created_at, updated_at"
+    private const val COLUMNS = "id, title, due_at, priority, done, created_at, updated_at, tag"
 
     private fun android.database.Cursor.task() = WidgetTask(
         getString(0), getString(1).orEmpty(), if (isNull(2)) null else getLong(2),
         getInt(3), getInt(4) != 0, getLong(5), getLong(6),
+        if (isNull(7)) null else normalizeTag(getString(7)),
     )
 
     // 外壳只要总数，列表只要行。两处共用同一个筛选条件，避免每次重画查两遍。
@@ -210,21 +256,104 @@ object TodoWidgetData {
         }
     }
 
-    fun load(context: Context, scope: Scope): List<WidgetTask> = withDb(context) { db ->
-        val order = if (scope == Scope.DONE) "ORDER BY completed_at DESC, id ASC"
-            else orderBy(sortMode(context))
+    /** 当前库里所有标签，按 App 里的分组顺序（手动顺序优先）排。 */
+    fun allTags(context: Context): List<String> =
+        withDb(context) { db -> mergeTagOrder(tagOrderFromDb(db), tagOrder(context)) }.orEmpty()
+
+    /**
+     * 按当前处理方式读列表：不分组时是一串任务；按标签分组时在组前插入
+     * [WidgetItem.Section]（未分类固定最后）。排序规则和 App 列表一致：
+     * 分组内的自定义顺序使用独立的 `tag_rank`，不是平铺时的 `sort_order`。
+     */
+    fun loadItems(context: Context, scope: Scope): List<WidgetItem> = withDb(context) { db ->
+        val mode = sortMode(context)
+        if (scope == Scope.DONE) {
+            val order = "ORDER BY completed_at DESC, id ASC"
+            val sql = "SELECT $COLUMNS FROM tasks WHERE ${scope.where()} $order LIMIT ${TodoWidgetRenderer.MAX_ITEMS}"
+            val tasks = db.rawQuery(sql, null).use { cursor ->
+                buildList { while (cursor.moveToNext()) add(cursor.task()) }
+            }
+            return@withDb tasks.map { WidgetItem.Entry(it) }
+        }
+
+        if (groupMode(context) != GroupMode.TAG) {
+            val sql = "SELECT $COLUMNS FROM tasks WHERE ${scope.where()} ${orderBy(mode)} LIMIT ${TodoWidgetRenderer.MAX_ITEMS}"
+            val tasks = db.rawQuery(sql, null).use { cursor ->
+                buildList { while (cursor.moveToNext()) add(cursor.task()) }
+            }
+            return@withDb tasks.map { WidgetItem.Entry(it) }
+        }
+
+        val order = if (mode == SortMode.CUSTOM) {
+            "ORDER BY tag_rank IS NULL, tag_rank ASC, due_at IS NULL, due_at ASC, created_at ASC, id ASC"
+        } else {
+            orderBy(mode)
+        }
         val sql = "SELECT $COLUMNS FROM tasks WHERE ${scope.where()} $order LIMIT ${TodoWidgetRenderer.MAX_ITEMS}"
-        db.rawQuery(sql, null).use { cursor ->
+        val tasks = db.rawQuery(sql, null).use { cursor ->
             buildList { while (cursor.moveToNext()) add(cursor.task()) }
         }
+        val effectiveOrder = mergeTagOrder(tagOrderFromDb(db), tagOrder(context))
+        val byTag = LinkedHashMap<String, MutableList<WidgetTask>>()
+        var untagged: MutableList<WidgetTask>? = null
+        for (task in tasks) {
+            val tag = task.tag
+            if (tag == null) {
+                (untagged ?: mutableListOf<WidgetTask>().also { untagged = it }).add(task)
+            } else {
+                byTag.getOrPut(tag) { mutableListOf() }.add(task)
+            }
+        }
+        val result = mutableListOf<WidgetItem>()
+        val ordered = mutableListOf<String>()
+        for (tag in effectiveOrder) {
+            if (byTag.containsKey(tag) && tag !in ordered) ordered.add(tag)
+        }
+        ordered.addAll(byTag.keys.filter { it !in ordered }.sorted())
+        for (tag in ordered) {
+            result.add(WidgetItem.Section(tag))
+            byTag[tag]?.forEach { result.add(WidgetItem.Entry(it)) }
+        }
+        untagged?.let { list ->
+            result.add(WidgetItem.Section(null))
+            list.forEach { result.add(WidgetItem.Entry(it)) }
+        }
+        result
     }.orEmpty()
+
+    private fun tagOrderFromDb(db: SQLiteDatabase): List<String> {
+        val out = mutableListOf<String>()
+        db.rawQuery(
+            "SELECT tag FROM tasks WHERE deleted = 0 AND tag IS NOT NULL AND TRIM(tag) != '' " +
+                "GROUP BY tag ORDER BY MIN(created_at) ASC, tag ASC",
+            null,
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                normalizeTag(cursor.getString(0))?.let { if (it !in out) out.add(it) }
+            }
+        }
+        return out
+    }
+
+    private fun mergeTagOrder(derived: List<String>, manual: List<String>): List<String> {
+        val existing = derived.toSet()
+        val out = mutableListOf<String>()
+        val seen = mutableSetOf<String>()
+        for (tag in manual) {
+            if (tag in existing && seen.add(tag)) out.add(tag)
+        }
+        for (tag in derived) {
+            if (seen.add(tag)) out.add(tag)
+        }
+        return out
+    }
 
     private fun find(db: SQLiteDatabase, id: String): WidgetTask? = db.rawQuery(
         // 正文只在编辑时加载，避免把长笔记放进桌面列表或点击 Intent。
         "SELECT $COLUMNS, notes, note_markdown FROM tasks WHERE id = ? AND deleted = 0", arrayOf(id),
     ).use { cursor ->
         if (!cursor.moveToFirst()) null else cursor.task().copy(
-            notes = cursor.getString(7).orEmpty(), markdown = cursor.getString(8),
+            notes = cursor.getString(8).orEmpty(), markdown = cursor.getString(9),
         )
     }
 
@@ -266,13 +395,15 @@ object TodoWidgetData {
     /** 只写桌面表单里的字段。编辑期间任务被删除、完成或在别处改过时不覆盖。 */
     fun save(
         context: Context, revision: Int, original: WidgetTask?, title: String,
-        dueAt: Long?, priority: Int, notes: String, draft: WidgetNoteDraft,
+        dueAt: Long?, priority: Int, notes: String, draft: WidgetNoteDraft, tag: String?,
     ): Boolean = write(context, revision) { db ->
         val markdown = draft.text
         val taskId = original?.id ?: UUID.randomUUID().toString()
         val text = title.trim()
         if (text.length !in 1..300 || priority !in 0..2) return@write false
         if (original != null && (original.done || find(db, original.id) != original)) return@write false
+        val normalizedTag = normalizeTag(tag)
+        val oldTag = normalizeTag(original?.tag)
         val now = System.currentTimeMillis() / 1000
         val values = ContentValues().apply {
             put("title", text)
@@ -288,6 +419,11 @@ object TodoWidgetData {
             put("updated_at", now)
             if (original == null || original.priority != priority) {
                 put("priority_rank", rankFor(db, priority, dueAt, original?.createdAt ?: now))
+            }
+            if (original == null || normalizedTag != oldTag) {
+                if (normalizedTag == null) putNull("tag") else put("tag", normalizedTag)
+                val rank = tagRankFor(db, normalizedTag)
+                if (rank == null) putNull("tag_rank") else put("tag_rank", rank)
             }
         }
         val saved = if (original == null) {
@@ -307,6 +443,17 @@ object TodoWidgetData {
         }
         saved
     }.also { draft.finishWrite(it) }
+
+    /** 对齐 TaskRepository._tagRankFor：只在标签组拖过之后才有值，新任务排到组尾。 */
+    private fun tagRankFor(db: SQLiteDatabase, tag: String?): Double? {
+        if (tag == null) return null
+        return db.rawQuery(
+            "SELECT MAX(tag_rank) FROM tasks WHERE deleted = 0 AND tag = ? AND tag_rank IS NOT NULL",
+            arrayOf(tag),
+        ).use { cursor ->
+            if (!cursor.moveToFirst() || cursor.isNull(0)) null else cursor.getDouble(0) + 1000.0
+        }
+    }
 
     /** 对齐 TaskRepository._priorityRankFor，拖过的分组按相邻位置的中值插入。 */
     private fun rankFor(db: SQLiteDatabase, priority: Int, dueAt: Long?, createdAt: Long): Double? {
@@ -430,6 +577,44 @@ object TodoWidgetData {
     private fun storeSortMode(context: Context, mode: SortMode): Boolean {
         if (sortMode(context) == mode) return false
         prefs(context).edit().putString(KEY_SORT_MODE, mode.key).apply()
+        return true
+    }
+
+    // ------------------------------------------------------------ 分组方式与顺序
+
+    fun groupMode(context: Context): GroupMode =
+        GroupMode.parse(prefs(context).getString(KEY_GROUP_MODE, null))
+
+    /** App 推来分组方式；认不出来就忽略，返回 true 表示真的变了。 */
+    fun setGroupMode(context: Context, raw: String): Boolean {
+        val mode = GroupMode.parseOrNull(raw) ?: return false
+        if (groupMode(context) == mode) return false
+        prefs(context).edit().putString(KEY_GROUP_MODE, mode.key).apply()
+        return true
+    }
+
+    fun tagOrder(context: Context): List<String> {
+        val raw = prefs(context).getString(KEY_TAG_ORDER, null) ?: return emptyList()
+        return runCatching {
+            val array = JSONArray(raw)
+            buildList {
+                for (i in 0 until array.length()) {
+                    normalizeTag(array.optString(i))?.let { if (it !in this) add(it) }
+                }
+            }
+        }.getOrDefault(emptyList())
+    }
+
+    /** App 推来完整的分组顺序；返回 true 表示真的变了。 */
+    fun setTagOrder(context: Context, order: List<String>): Boolean {
+        val clean = mutableListOf<String>()
+        for (item in order) {
+            normalizeTag(item)?.let { if (it !in clean) clean.add(it) }
+        }
+        if (clean == tagOrder(context)) return false
+        val array = JSONArray()
+        clean.forEach { array.put(it) }
+        prefs(context).edit().putString(KEY_TAG_ORDER, array.toString()).apply()
         return true
     }
 

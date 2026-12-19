@@ -64,6 +64,17 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
   late final GeneratedColumn<int> color = GeneratedColumn<int>(
       'color', aliasedName, true,
       type: DriftSqlType.int, requiredDuringInsert: false);
+  static const VerificationMeta _tagMeta = const VerificationMeta('tag');
+  @override
+  late final GeneratedColumn<String> tag = GeneratedColumn<String>(
+      'tag', aliasedName, true,
+      type: DriftSqlType.string, requiredDuringInsert: false);
+  static const VerificationMeta _tagRankMeta =
+      const VerificationMeta('tagRank');
+  @override
+  late final GeneratedColumn<double> tagRank = GeneratedColumn<double>(
+      'tag_rank', aliasedName, true,
+      type: DriftSqlType.double, requiredDuringInsert: false);
   static const VerificationMeta _doneMeta = const VerificationMeta('done');
   @override
   late final GeneratedColumn<bool> done = GeneratedColumn<bool>(
@@ -140,6 +151,8 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
         remindMode,
         priority,
         color,
+        tag,
+        tagRank,
         done,
         deleted,
         deletedAt,
@@ -202,6 +215,14 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
     if (data.containsKey('color')) {
       context.handle(
           _colorMeta, color.isAcceptableOrUnknown(data['color']!, _colorMeta));
+    }
+    if (data.containsKey('tag')) {
+      context.handle(
+          _tagMeta, tag.isAcceptableOrUnknown(data['tag']!, _tagMeta));
+    }
+    if (data.containsKey('tag_rank')) {
+      context.handle(_tagRankMeta,
+          tagRank.isAcceptableOrUnknown(data['tag_rank']!, _tagRankMeta));
     }
     if (data.containsKey('done')) {
       context.handle(
@@ -276,6 +297,10 @@ class $TasksTable extends Tasks with TableInfo<$TasksTable, Task> {
           .read(DriftSqlType.int, data['${effectivePrefix}priority'])!,
       color: attachedDatabase.typeMapping
           .read(DriftSqlType.int, data['${effectivePrefix}color']),
+      tag: attachedDatabase.typeMapping
+          .read(DriftSqlType.string, data['${effectivePrefix}tag']),
+      tagRank: attachedDatabase.typeMapping
+          .read(DriftSqlType.double, data['${effectivePrefix}tag_rank']),
       done: attachedDatabase.typeMapping
           .read(DriftSqlType.bool, data['${effectivePrefix}done'])!,
       deleted: attachedDatabase.typeMapping
@@ -345,6 +370,19 @@ class Task extends DataClass implements Insertable<Task> {
   /// 构造点和测试都不用改。月视图、清单、周条都按它上色，见
   /// `core/theme.dart` 的 `taskAccentColor`。
   final int? color;
+
+  /// 标签名，null 表示未分类。一条待办最多一个标签。
+  ///
+  /// 可空列：老数据留 null 就是未分类，不需要回填；也免得几十处
+  /// `Task(...)` 构造点都要补参数。
+  final String? tag;
+
+  /// 「按标签分组 + 组内自定义」时，同一标签组内的手动顺序。
+  ///
+  /// null 表示这个标签组还没拖过：组内继续按截止日期排（和 [priorityRank]
+  /// 的默认规则一致）。一旦在某个标签组里拖动，整组任务的这个值都会被写成
+  /// 1000、2000……，之后组内按它排；它和按天、按优先级两套手动顺序各管一段。
+  final double? tagRank;
   final bool done;
   final bool deleted;
 
@@ -383,6 +421,8 @@ class Task extends DataClass implements Insertable<Task> {
       this.remindMode,
       required this.priority,
       this.color,
+      this.tag,
+      this.tagRank,
       required this.done,
       required this.deleted,
       this.deletedAt,
@@ -413,6 +453,12 @@ class Task extends DataClass implements Insertable<Task> {
     map['priority'] = Variable<int>(priority);
     if (!nullToAbsent || color != null) {
       map['color'] = Variable<int>(color);
+    }
+    if (!nullToAbsent || tag != null) {
+      map['tag'] = Variable<String>(tag);
+    }
+    if (!nullToAbsent || tagRank != null) {
+      map['tag_rank'] = Variable<double>(tagRank);
     }
     map['done'] = Variable<bool>(done);
     map['deleted'] = Variable<bool>(deleted);
@@ -451,6 +497,10 @@ class Task extends DataClass implements Insertable<Task> {
       priority: Value(priority),
       color:
           color == null && nullToAbsent ? const Value.absent() : Value(color),
+      tag: tag == null && nullToAbsent ? const Value.absent() : Value(tag),
+      tagRank: tagRank == null && nullToAbsent
+          ? const Value.absent()
+          : Value(tagRank),
       done: Value(done),
       deleted: Value(deleted),
       deletedAt: deletedAt == null && nullToAbsent
@@ -482,6 +532,8 @@ class Task extends DataClass implements Insertable<Task> {
       remindMode: serializer.fromJson<int?>(json['remindMode']),
       priority: serializer.fromJson<int>(json['priority']),
       color: serializer.fromJson<int?>(json['color']),
+      tag: serializer.fromJson<String?>(json['tag']),
+      tagRank: serializer.fromJson<double?>(json['tagRank']),
       done: serializer.fromJson<bool>(json['done']),
       deleted: serializer.fromJson<bool>(json['deleted']),
       deletedAt: serializer.fromJson<DateTime?>(json['deletedAt']),
@@ -506,6 +558,8 @@ class Task extends DataClass implements Insertable<Task> {
       'remindMode': serializer.toJson<int?>(remindMode),
       'priority': serializer.toJson<int>(priority),
       'color': serializer.toJson<int?>(color),
+      'tag': serializer.toJson<String?>(tag),
+      'tagRank': serializer.toJson<double?>(tagRank),
       'done': serializer.toJson<bool>(done),
       'deleted': serializer.toJson<bool>(deleted),
       'deletedAt': serializer.toJson<DateTime?>(deletedAt),
@@ -528,6 +582,8 @@ class Task extends DataClass implements Insertable<Task> {
           Value<int?> remindMode = const Value.absent(),
           int? priority,
           Value<int?> color = const Value.absent(),
+          Value<String?> tag = const Value.absent(),
+          Value<double?> tagRank = const Value.absent(),
           bool? done,
           bool? deleted,
           Value<DateTime?> deletedAt = const Value.absent(),
@@ -548,6 +604,8 @@ class Task extends DataClass implements Insertable<Task> {
         remindMode: remindMode.present ? remindMode.value : this.remindMode,
         priority: priority ?? this.priority,
         color: color.present ? color.value : this.color,
+        tag: tag.present ? tag.value : this.tag,
+        tagRank: tagRank.present ? tagRank.value : this.tagRank,
         done: done ?? this.done,
         deleted: deleted ?? this.deleted,
         deletedAt: deletedAt.present ? deletedAt.value : this.deletedAt,
@@ -573,6 +631,8 @@ class Task extends DataClass implements Insertable<Task> {
           data.remindMode.present ? data.remindMode.value : this.remindMode,
       priority: data.priority.present ? data.priority.value : this.priority,
       color: data.color.present ? data.color.value : this.color,
+      tag: data.tag.present ? data.tag.value : this.tag,
+      tagRank: data.tagRank.present ? data.tagRank.value : this.tagRank,
       done: data.done.present ? data.done.value : this.done,
       deleted: data.deleted.present ? data.deleted.value : this.deleted,
       deletedAt: data.deletedAt.present ? data.deletedAt.value : this.deletedAt,
@@ -601,6 +661,8 @@ class Task extends DataClass implements Insertable<Task> {
           ..write('remindMode: $remindMode, ')
           ..write('priority: $priority, ')
           ..write('color: $color, ')
+          ..write('tag: $tag, ')
+          ..write('tagRank: $tagRank, ')
           ..write('done: $done, ')
           ..write('deleted: $deleted, ')
           ..write('deletedAt: $deletedAt, ')
@@ -625,6 +687,8 @@ class Task extends DataClass implements Insertable<Task> {
       remindMode,
       priority,
       color,
+      tag,
+      tagRank,
       done,
       deleted,
       deletedAt,
@@ -647,6 +711,8 @@ class Task extends DataClass implements Insertable<Task> {
           other.remindMode == this.remindMode &&
           other.priority == this.priority &&
           other.color == this.color &&
+          other.tag == this.tag &&
+          other.tagRank == this.tagRank &&
           other.done == this.done &&
           other.deleted == this.deleted &&
           other.deletedAt == this.deletedAt &&
@@ -668,6 +734,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
   final Value<int?> remindMode;
   final Value<int> priority;
   final Value<int?> color;
+  final Value<String?> tag;
+  final Value<double?> tagRank;
   final Value<bool> done;
   final Value<bool> deleted;
   final Value<DateTime?> deletedAt;
@@ -688,6 +756,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.remindMode = const Value.absent(),
     this.priority = const Value.absent(),
     this.color = const Value.absent(),
+    this.tag = const Value.absent(),
+    this.tagRank = const Value.absent(),
     this.done = const Value.absent(),
     this.deleted = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -709,6 +779,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
     this.remindMode = const Value.absent(),
     this.priority = const Value.absent(),
     this.color = const Value.absent(),
+    this.tag = const Value.absent(),
+    this.tagRank = const Value.absent(),
     this.done = const Value.absent(),
     this.deleted = const Value.absent(),
     this.deletedAt = const Value.absent(),
@@ -733,6 +805,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
     Expression<int>? remindMode,
     Expression<int>? priority,
     Expression<int>? color,
+    Expression<String>? tag,
+    Expression<double>? tagRank,
     Expression<bool>? done,
     Expression<bool>? deleted,
     Expression<DateTime>? deletedAt,
@@ -754,6 +828,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
       if (remindMode != null) 'remind_mode': remindMode,
       if (priority != null) 'priority': priority,
       if (color != null) 'color': color,
+      if (tag != null) 'tag': tag,
+      if (tagRank != null) 'tag_rank': tagRank,
       if (done != null) 'done': done,
       if (deleted != null) 'deleted': deleted,
       if (deletedAt != null) 'deleted_at': deletedAt,
@@ -777,6 +853,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
       Value<int?>? remindMode,
       Value<int>? priority,
       Value<int?>? color,
+      Value<String?>? tag,
+      Value<double?>? tagRank,
       Value<bool>? done,
       Value<bool>? deleted,
       Value<DateTime?>? deletedAt,
@@ -797,6 +875,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
       remindMode: remindMode ?? this.remindMode,
       priority: priority ?? this.priority,
       color: color ?? this.color,
+      tag: tag ?? this.tag,
+      tagRank: tagRank ?? this.tagRank,
       done: done ?? this.done,
       deleted: deleted ?? this.deleted,
       deletedAt: deletedAt ?? this.deletedAt,
@@ -839,6 +919,12 @@ class TasksCompanion extends UpdateCompanion<Task> {
     }
     if (color.present) {
       map['color'] = Variable<int>(color.value);
+    }
+    if (tag.present) {
+      map['tag'] = Variable<String>(tag.value);
+    }
+    if (tagRank.present) {
+      map['tag_rank'] = Variable<double>(tagRank.value);
     }
     if (done.present) {
       map['done'] = Variable<bool>(done.value);
@@ -885,6 +971,8 @@ class TasksCompanion extends UpdateCompanion<Task> {
           ..write('remindMode: $remindMode, ')
           ..write('priority: $priority, ')
           ..write('color: $color, ')
+          ..write('tag: $tag, ')
+          ..write('tagRank: $tagRank, ')
           ..write('done: $done, ')
           ..write('deleted: $deleted, ')
           ..write('deletedAt: $deletedAt, ')
@@ -2660,6 +2748,8 @@ typedef $$TasksTableCreateCompanionBuilder = TasksCompanion Function({
   Value<int?> remindMode,
   Value<int> priority,
   Value<int?> color,
+  Value<String?> tag,
+  Value<double?> tagRank,
   Value<bool> done,
   Value<bool> deleted,
   Value<DateTime?> deletedAt,
@@ -2681,6 +2771,8 @@ typedef $$TasksTableUpdateCompanionBuilder = TasksCompanion Function({
   Value<int?> remindMode,
   Value<int> priority,
   Value<int?> color,
+  Value<String?> tag,
+  Value<double?> tagRank,
   Value<bool> done,
   Value<bool> deleted,
   Value<DateTime?> deletedAt,
@@ -2727,6 +2819,12 @@ class $$TasksTableFilterComposer extends Composer<_$AppDatabase, $TasksTable> {
 
   ColumnFilters<int> get color => $composableBuilder(
       column: $table.color, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<String> get tag => $composableBuilder(
+      column: $table.tag, builder: (column) => ColumnFilters(column));
+
+  ColumnFilters<double> get tagRank => $composableBuilder(
+      column: $table.tagRank, builder: (column) => ColumnFilters(column));
 
   ColumnFilters<bool> get done => $composableBuilder(
       column: $table.done, builder: (column) => ColumnFilters(column));
@@ -2793,6 +2891,12 @@ class $$TasksTableOrderingComposer
   ColumnOrderings<int> get color => $composableBuilder(
       column: $table.color, builder: (column) => ColumnOrderings(column));
 
+  ColumnOrderings<String> get tag => $composableBuilder(
+      column: $table.tag, builder: (column) => ColumnOrderings(column));
+
+  ColumnOrderings<double> get tagRank => $composableBuilder(
+      column: $table.tagRank, builder: (column) => ColumnOrderings(column));
+
   ColumnOrderings<bool> get done => $composableBuilder(
       column: $table.done, builder: (column) => ColumnOrderings(column));
 
@@ -2858,6 +2962,12 @@ class $$TasksTableAnnotationComposer
   GeneratedColumn<int> get color =>
       $composableBuilder(column: $table.color, builder: (column) => column);
 
+  GeneratedColumn<String> get tag =>
+      $composableBuilder(column: $table.tag, builder: (column) => column);
+
+  GeneratedColumn<double> get tagRank =>
+      $composableBuilder(column: $table.tagRank, builder: (column) => column);
+
   GeneratedColumn<bool> get done =>
       $composableBuilder(column: $table.done, builder: (column) => column);
 
@@ -2918,6 +3028,8 @@ class $$TasksTableTableManager extends RootTableManager<
             Value<int?> remindMode = const Value.absent(),
             Value<int> priority = const Value.absent(),
             Value<int?> color = const Value.absent(),
+            Value<String?> tag = const Value.absent(),
+            Value<double?> tagRank = const Value.absent(),
             Value<bool> done = const Value.absent(),
             Value<bool> deleted = const Value.absent(),
             Value<DateTime?> deletedAt = const Value.absent(),
@@ -2939,6 +3051,8 @@ class $$TasksTableTableManager extends RootTableManager<
             remindMode: remindMode,
             priority: priority,
             color: color,
+            tag: tag,
+            tagRank: tagRank,
             done: done,
             deleted: deleted,
             deletedAt: deletedAt,
@@ -2960,6 +3074,8 @@ class $$TasksTableTableManager extends RootTableManager<
             Value<int?> remindMode = const Value.absent(),
             Value<int> priority = const Value.absent(),
             Value<int?> color = const Value.absent(),
+            Value<String?> tag = const Value.absent(),
+            Value<double?> tagRank = const Value.absent(),
             Value<bool> done = const Value.absent(),
             Value<bool> deleted = const Value.absent(),
             Value<DateTime?> deletedAt = const Value.absent(),
@@ -2981,6 +3097,8 @@ class $$TasksTableTableManager extends RootTableManager<
             remindMode: remindMode,
             priority: priority,
             color: color,
+            tag: tag,
+            tagRank: tagRank,
             done: done,
             deleted: deleted,
             deletedAt: deletedAt,

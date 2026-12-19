@@ -5,6 +5,7 @@ import '../core/bulk_move.dart';
 import '../core/day.dart';
 import '../core/recurrence_rule.dart';
 import '../core/task_sort.dart';
+import '../core/task_tag.dart';
 import 'database.dart';
 
 const Uuid _uuid = Uuid();
@@ -46,6 +47,63 @@ class TaskRepository {
         (t) => OrderingTerm(expression: t.sortOrder),
       ]);
     return query.watch();
+  }
+
+  /// 监听所有标签，按首次使用（最早任务创建时间）排，新标签排后面。
+  ///
+  /// 回收站里的任务不算；标签完全从任务里归纳，不单独存一份。
+  Stream<List<String>> watchTagOrder() =>
+      _db.select(_db.tasks).watch().map(tagOrderFromTasks);
+
+  /// 当前所有标签（一次性读取，标签选择器用）。
+  Future<List<String>> allTags() async {
+    final tasks = await _db.select(_db.tasks).get();
+    return tagOrderFromTasks(tasks);
+  }
+
+  /// 标签改名：把带旧名字的任务全部改成新名字，返回最终写入的名字；
+  /// 空名字或没有变化返回 null。
+  ///
+  /// 新名字和另一个已有标签重名（忽略大小写）时并到那个标签里。
+  /// 任务只改 `tag` 和 `updatedAt`，其余字段不动。
+  Future<String?> renameTag(String from, String to) async {
+    final source = normalizeTag(from);
+    final target = normalizeTag(to);
+    if (source == null || target == null) return null;
+    final existing = await allTags();
+    var finalName = target;
+    for (final tag in existing) {
+      if (tag != source && sameTag(tag, target)) {
+        finalName = tag;
+        break;
+      }
+    }
+    if (finalName == source) return null;
+    final now = DateTime.now();
+    await (_db.update(_db.tasks)..where((t) => t.tag.equals(source))).write(
+      TasksCompanion(
+        tag: Value(finalName),
+        updatedAt: Value(now),
+      ),
+    );
+    return finalName;
+  }
+
+  /// 删除标签：带这个标签的任务回到「未分类」，任务本身不删。
+  ///
+  /// 同时清掉旧的组内手动顺序（`tagRank`），否则回到未分类后还带着
+  /// 旧标签组里的位置，会把未分类组的顺序搅乱。
+  Future<void> deleteTag(String tag) async {
+    final source = normalizeTag(tag);
+    if (source == null) return;
+    final now = DateTime.now();
+    await (_db.update(_db.tasks)..where((t) => t.tag.equals(source))).write(
+      TasksCompanion(
+        tag: const Value<String?>(null),
+        tagRank: const Value<double?>(null),
+        updatedAt: Value(now),
+      ),
+    );
   }
 
   /// 监听某个月的任务（日历页用），按日期与手动顺序排。
@@ -259,6 +317,7 @@ class TaskRepository {
     int priority = 1,
     String recurrence = '',
     int? color,
+    String? tag,
   }) async {
     final text = title.trim();
     if (text.isEmpty) return null;
@@ -269,6 +328,8 @@ class TaskRepository {
     // 同优先级组里已经拖过顺序的话，新任务按时间插进那个序列；
     // 没拖过就留空，组内继续按时间排。
     final rank = await _priorityRankFor(priority, day, now);
+    final normalizedTag = normalizeTag(tag);
+    final tagRank = await _tagRankFor(normalizedTag);
     final task = Task(
       id: _uuid.v4(),
       title: text,
@@ -278,6 +339,8 @@ class TaskRepository {
       remindMode: remindMode,
       priority: priority,
       color: color,
+      tag: normalizedTag,
+      tagRank: tagRank,
       done: false,
       deleted: false,
       sortOrder: order,
@@ -342,6 +405,7 @@ class TaskRepository {
       // 之后全变回默认色，日历上的色块就断了。
       color: task.color,
       recurrence: task.recurrence,
+      tag: task.tag,
     );
   }
 
@@ -389,6 +453,7 @@ class TaskRepository {
       // 之后全变回默认色，日历上的色块就断了。
       color: task.color,
       recurrence: task.recurrence,
+      tag: task.tag,
     );
   }
 
@@ -430,6 +495,7 @@ class TaskRepository {
     int? remindMode,
     required int priority,
     required String recurrence,
+    required String? tag,
   }) async {
     final text = title.trim();
     if (text.isEmpty) return null;
@@ -437,6 +503,11 @@ class TaskRepository {
     final rank = priority == task.priority
         ? task.priorityRank
         : await _priorityRankFor(priority, day, task.createdAt);
+    final normalizedTag = normalizeTag(tag);
+    final oldTag = normalizeTag(task.tag);
+    final tagRank = normalizedTag == oldTag
+        ? task.tagRank
+        : await _tagRankFor(normalizedTag);
     final now = DateTime.now();
     await (_db.update(_db.tasks)..where((t) => t.id.equals(task.id))).write(
       TasksCompanion(
@@ -448,6 +519,8 @@ class TaskRepository {
         priority: Value(priority),
         priorityRank: Value(rank),
         recurrence: Value(recurrence),
+        tag: Value(normalizedTag),
+        tagRank: Value(tagRank),
         updatedAt: Value(now),
       ),
     );
@@ -460,6 +533,8 @@ class TaskRepository {
       priority: priority,
       priorityRank: Value(rank),
       recurrence: recurrence,
+      tag: Value(normalizedTag),
+      tagRank: Value(tagRank),
       updatedAt: now,
     );
   }
@@ -698,6 +773,75 @@ class TaskRepository {
         );
       }
     });
+  }
+
+  /// 「按标签分组 + 组内自定义」时，在某个标签组里拖动之后重写组内顺序。
+  ///
+  /// 和 [reorderPriorityGroup] 同一套思路：只动这个标签组（含别的日期、
+  /// 已完成的任务，它们的槽位保持不变），按新顺序填回原来的槽位并写成
+  /// `tagRank`。别的标签组、按天和按优先级的手动顺序都不碰。
+  Future<void> reorderTagGroup({
+    required String? tag,
+    required List<String> orderedIds,
+  }) async {
+    if (orderedIds.isEmpty) return;
+    final target = normalizeTag(tag);
+    final all = await (_db.select(_db.tasks)
+          ..where((t) => t.deleted.equals(false)))
+        .get();
+    final group = <Task>[
+      for (final task in all)
+        if (normalizeTag(task.tag) == target) task,
+    ];
+    if (group.isEmpty) return;
+
+    final moving = orderedIds.toSet();
+    final current = sortedTasksInTagGroup(group, TaskSortMode.custom);
+    final reordered = <String>[];
+    var cursor = 0;
+    for (final task in current) {
+      if (moving.contains(task.id) && cursor < orderedIds.length) {
+        reordered.add(orderedIds[cursor++]);
+      } else {
+        reordered.add(task.id);
+      }
+    }
+
+    final now = DateTime.now();
+    await _db.batch((batch) {
+      for (var i = 0; i < reordered.length; i++) {
+        batch.update(
+          _db.tasks,
+          TasksCompanion(
+            tagRank: Value((i + 1) * _orderStep),
+            updatedAt: Value(now),
+          ),
+          where: (t) => t.id.equals(reordered[i]),
+        );
+      }
+    });
+  }
+
+  /// 新任务在某个标签组里的手动位置（只在组里拖过之后才有值）。
+  ///
+  /// 组里没人拖过（`tagRank` 全是 null）时返回 null，组内继续按时间排；
+  /// 拖过之后新任务排到组尾。
+  Future<double?> _tagRankFor(String? tag) async {
+    if (tag == null) return null;
+    final query = _db.select(_db.tasks)
+      ..where(
+        (t) =>
+            t.deleted.equals(false) &
+            t.tag.equals(tag) &
+            t.tagRank.isNotNull(),
+      )
+      ..orderBy([
+        (t) => OrderingTerm(expression: t.tagRank, mode: OrderingMode.desc),
+      ])
+      ..limit(1);
+    final last = await query.getSingleOrNull();
+    if (last == null) return null;
+    return last.tagRank! + _orderStep;
   }
 
   /// 新任务在同优先级组里的手动位置。

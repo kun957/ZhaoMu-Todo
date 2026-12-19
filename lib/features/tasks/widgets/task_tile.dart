@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../../../core/note_text.dart';
+import '../../../core/task_tag.dart';
 import '../../../core/theme.dart';
 import '../../../data/database.dart';
 import 'task_editor_sheet.dart';
@@ -23,6 +24,7 @@ class TaskTile extends StatelessWidget {
     this.showDragHandle = false,
     this.dragIndex,
     this.metaText,
+    this.showTag = true,
   });
 
   final Task task;
@@ -34,9 +36,12 @@ class TaskTile extends StatelessWidget {
   final bool showDragHandle;
   final int? dragIndex;
 
-  /// 第二行末尾的补充信息（目前只有全部待办按紧急程度排列时用，
+  /// 第二行末尾的补充信息（目前只有全部待办按紧急程度/标签分组排列时用，
   /// 显示这条任务的截止日期）。为 null 时不占位置。
   final String? metaText;
+
+  /// 是否在卡片上显示标签胶囊。按标签分组时组头已经写了标签，卡片不用再重复。
+  final bool showTag;
 
   /// 备注里的换行和连续空白，列表预览时统一折成一个空格。
   static final RegExp _whitespace = RegExp(r'\s+');
@@ -53,10 +58,13 @@ class TaskTile extends StatelessWidget {
     final note = remark.isNotEmpty
         ? remark
         : (hasNoteDoc ? plainNotePreview(task.noteMarkdown!) : '');
-    // 标题下面是否还有第二行（备注、重复标记或截止日期）。只有一行时标题要
-    // 单独上下居中，两行时按整块内容居中。
-    final hasDetail =
-        note.isNotEmpty || task.recurrence.isNotEmpty || metaText != null;
+    // 标题下面是否还有第二行（备注、标签、重复标记或截止日期）。只有一行时
+    // 标题要单独上下居中，两行时按整块内容居中。
+    final tag = showTag ? normalizeTag(task.tag) : null;
+    final hasDetail = tag != null ||
+        note.isNotEmpty ||
+        task.recurrence.isNotEmpty ||
+        metaText != null;
     // 已完成整条降一格：备注、重复这些细节也跟着一起变灰
     final detailColor = done
         ? theme.colorScheme.onSurfaceVariant.withValues(alpha: 0.55)
@@ -212,6 +220,14 @@ class TaskTile extends StatelessWidget {
                                 const SizedBox(height: 3),
                                 Row(
                                   children: [
+                                    if (tag != null) ...[
+                                      _TagBadge(tag: tag, done: done),
+                                      if (note.isNotEmpty ||
+                                          metaText != null ||
+                                          task.recurrence.isNotEmpty ||
+                                          hasNoteDoc)
+                                        const SizedBox(width: 6),
+                                    ],
                                     if (note.isNotEmpty)
                                       Expanded(
                                         child: Text(
@@ -309,6 +325,46 @@ class TaskTile extends StatelessWidget {
     return _SwipeToDelete(
       onDelete: onDelete!,
       child: card,
+    );
+  }
+}
+
+/// 卡片上的标签胶囊：中性浅底 + 主题色字，不抢优先级竖线的视线。
+class _TagBadge extends StatelessWidget {
+  const _TagBadge({required this.tag, required this.done});
+
+  final String tag;
+  final bool done;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+    final scheme = theme.colorScheme;
+    final foreground = done
+        ? scheme.onSurfaceVariant.withValues(alpha: 0.55)
+        : scheme.primary;
+    return ConstrainedBox(
+      constraints: const BoxConstraints(maxWidth: 96),
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: done
+              ? scheme.outlineVariant.withValues(alpha: 0.22)
+              : scheme.primary.withValues(alpha: 0.09),
+          borderRadius: BorderRadius.circular(5),
+        ),
+        child: Text(
+          tag,
+          maxLines: 1,
+          overflow: TextOverflow.ellipsis,
+          style: theme.textTheme.labelSmall?.copyWith(
+            fontSize: 10.5,
+            height: 1.2,
+            fontWeight: FontWeight.w500,
+            color: foreground,
+          ),
+        ),
+      ),
     );
   }
 }

@@ -31,6 +31,7 @@ class DayPage extends ConsumerWidget {
     final asyncTasks = ref.watch(dayTasksProvider(selected));
     final inboxCount = ref.watch(inboxTasksProvider).valueOrNull?.length ?? 0;
     final sortMode = ref.watch(taskSortProvider);
+    final grouping = ref.watch(taskGroupingProvider);
 
     final title = _titleFor(selected, today);
     final pendingCount = asyncTasks.maybeWhen(
@@ -86,6 +87,7 @@ class DayPage extends ConsumerWidget {
                           ),
                         ),
                       // 排序方式：时间 / 紧急程度 / 自定义，和收件箱、全部待办共用。
+                      const TaskGroupButton(),
                       const TaskSortButton(),
                       _BulkMoveButton(
                         onTap: () => Navigator.of(context).push(
@@ -145,8 +147,10 @@ class DayPage extends ConsumerWidget {
                             child: TaskListView(
                               tasks: tasks,
                               sortMode: sortMode,
-                              // 能拖哪里由排序方式决定：紧急程度下只能在同一
-                              // 优先级组内拖，时间排序下不可拖（见 TaskListView）。
+                              groupByTag: grouping == TaskGrouping.tag,
+                              // 能拖哪里由排序方式和分组决定：紧急程度下只能
+                              // 在同一优先级组内拖，标签分组+自定义按标签组
+                              // 各组内可拖，时间排序下不可拖。
                               allowReorder: true,
                               emptyTitle: isSameDay(selected, today)
                                   ? '这一天是空的'

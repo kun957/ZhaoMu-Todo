@@ -10,6 +10,9 @@ import '../../data/database.dart';
 import '../../data/task_repository.dart';
 import 'task_providers.dart';
 import 'widgets/delete_feedback.dart';
+import 'widgets/reorder_proxy.dart';
+import 'widgets/tag_group_header.dart';
+import 'widgets/tag_group_reorder.dart';
 import 'widgets/task_sort_button.dart';
 import 'widgets/task_tile.dart';
 
@@ -30,6 +33,10 @@ class AllTasksPage extends ConsumerWidget {
     final today = ref.watch(todayProvider);
     final async = ref.watch(openTasksProvider);
     final sortMode = ref.watch(taskSortProvider);
+    final grouping = ref.watch(taskGroupingProvider);
+    final tagOrder = grouping == TaskGrouping.tag
+        ? ref.watch(effectiveTagOrderProvider)
+        : const <String>[];
     final repository = ref.read(taskRepositoryProvider);
 
     return Scaffold(
@@ -62,7 +69,8 @@ class AllTasksPage extends ConsumerWidget {
                             Text(
                               async.maybeWhen(
                                 data: (tasks) => '${tasks.length} 项未完成'
-                                    ' · ${sortMode.label}排序',
+                                    ' · ${grouping == TaskGrouping.tag ? '按标签分组 · ' : ''}'
+                                    '${sortMode.label}排序',
                                 orElse: () => '正在读取…',
                               ),
                               style: theme.textTheme.bodySmall,
@@ -70,6 +78,7 @@ class AllTasksPage extends ConsumerWidget {
                           ],
                         ),
                       ),
+                      const TaskGroupButton(),
                       const TaskSortButton(),
                     ],
                   ),
@@ -84,6 +93,25 @@ class AllTasksPage extends ConsumerWidget {
                         return const EmptyTasks(
                           title: '没有未完成的事',
                           hint: '都做完了，或者还没开始记',
+                        );
+                      }
+                      if (grouping == TaskGrouping.tag) {
+                        return _buildTagGroupView(
+                          context,
+                          ref,
+                          tasks,
+                          today,
+                          repository,
+                          sortMode,
+                          tagOrder,
+                        );
+                      }
+                      if (sortMode == TaskSortMode.priority) {
+                        return _buildPriorityView(
+                          context,
+                          tasks,
+                          today,
+                          repository,
                         );
                       }
                       return ListView(
@@ -107,6 +135,277 @@ class AllTasksPage extends ConsumerWidget {
     );
   }
 
+  Widget _tile(
+    BuildContext context,
+    Task task,
+    DateTime today,
+    TaskRepository repository,
+    TaskSortMode sortMode, {
+    bool showTag = true,
+    String? metaText,
+    bool draggable = false,
+    int? dragIndex,
+    bool showDragHandle = false,
+  }) {
+    return TaskTile(
+      key: ValueKey(task.id),
+      task: task,
+      showTag: showTag,
+      showDragHandle: showDragHandle,
+      dragIndex: dragIndex,
+      // 按紧急程度排的时候失去了日期分组标题，把日期补到卡片第二行，
+      // 否则分不清哪条是今天、哪条是一周后。
+      metaText: metaText ??
+          (sortMode == TaskSortMode.priority
+              ? _dueText(task.dueAt, today)
+              : null),
+      onToggle: () => repository.toggle(task),
+      onTap: () => openTaskEditor(context, task),
+      onDelete: () {
+        final repo = repository;
+        unawaited(repo.softDelete(task.id));
+        showMovedToTrashSnackBar(
+          ScaffoldMessenger.of(context),
+          repo,
+          task,
+        );
+      },
+    );
+  }
+
+  /// 按紧急程度：高 / 中 / 低各成一段，段内长按可拖动调整顺序。
+  ///
+  /// 拖动只改这一组的 `priorityRank`，别的优先级组和按天的 `sortOrder` 都不碰；
+  /// 写库走的是首页 / 收件箱同一个 [TaskRepository.reorderPriorityGroup]，
+  /// 所以在哪一页拖出来的组内顺序，其它页看到的是同一份。
+  Widget _buildPriorityView(
+    BuildContext context,
+    List<Task> tasks,
+    DateTime today,
+    TaskRepository repository,
+  ) {
+    final ordered = sortedTasks(tasks, TaskSortMode.priority);
+    final groups = <int, List<Task>>{};
+    for (final task in ordered) {
+      groups.putIfAbsent(task.priority, () => <Task>[]).add(task);
+    }
+
+    final slivers = <Widget>[];
+    for (final priority in const [2, 1, 0]) {
+      final items = groups[priority];
+      if (items == null || items.isEmpty) continue;
+      slivers.add(
+        SliverToBoxAdapter(
+          key: ValueKey('all-priority-header-$priority'),
+          child: _PriorityGroupHeader(priority: priority, count: items.length),
+        ),
+      );
+      slivers.add(
+        SliverPadding(
+          key: ValueKey('all-priority-list-$priority'),
+          padding: const EdgeInsets.symmetric(horizontal: 16),
+          sliver: SliverReorderableList(
+            proxyDecorator: taskDragProxyDecorator,
+            itemCount: items.length,
+            onReorderItem: (oldIndex, newIndex) {
+              final ids = [for (final task in items) task.id];
+              final moved = ids.removeAt(oldIndex);
+              ids.insert(newIndex, moved);
+              unawaited(
+                repository.reorderPriorityGroup(
+                  priority: priority,
+                  orderedIds: ids,
+                ),
+              );
+            },
+            itemBuilder: (context, index) {
+              final task = items[index];
+              return ReorderableDelayedDragStartListener(
+                key: ValueKey(task.id),
+                index: index,
+                child: _tile(
+                  context,
+                  task,
+                  today,
+                  repository,
+                  TaskSortMode.priority,
+                ),
+              );
+            },
+          ),
+        ),
+      );
+      slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 18)));
+    }
+    slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 32)));
+    return CustomScrollView(slivers: slivers);
+  }
+
+  /// 按标签分组：组头可长按拖动调整顺序，未分类固定最后。
+  Widget _buildTagGroupView(
+    BuildContext context,
+    WidgetRef ref,
+    List<Task> tasks,
+    DateTime today,
+    TaskRepository repository,
+    TaskSortMode sortMode,
+    List<String> tagOrder,
+  ) {
+    final groups = groupTasksByTag(tasks, sortMode, tagOrder: tagOrder);
+    final named = [for (final group in groups) if (!group.untagged) group];
+    final untagged = [for (final group in groups) if (group.untagged) group];
+    final namedNames = [for (final group in named) group.tag!];
+    final canReorderGroups = named.length > 1;
+
+    final wide = MediaQuery.sizeOf(context).width >= 900;
+
+    Widget block(
+      TaskTagGroup group, {
+      Widget Function(Widget child)? wrapWithHandle,
+    }) {
+      final key = group.tag ?? '__untagged__';
+      final tasks = group.tasks;
+
+      // 组内可拖的列表：自定义写 tagRank（整组），紧急程度写 priorityRank
+      // （按优先级拆段、段内可拖），和首页 / 收件箱共用同一份手动顺序。
+      Widget run({
+        required String keyName,
+        required List<Task> items,
+        required void Function(int oldIndex, int newIndex) onReorder,
+      }) =>
+          ReorderableListView.builder(
+            key: ValueKey(keyName),
+            proxyDecorator: taskDragProxyDecorator,
+            shrinkWrap: true,
+            physics: const NeverScrollableScrollPhysics(),
+            padding: EdgeInsets.zero,
+            buildDefaultDragHandles: false,
+            itemCount: items.length,
+            onReorderItem: onReorder,
+            itemBuilder: (context, index) => ReorderableDelayedDragStartListener(
+              key: ValueKey(items[index].id),
+              index: index,
+              child: _tile(
+                context,
+                items[index],
+                today,
+                repository,
+                sortMode,
+                showTag: false,
+                metaText: _dueText(items[index].dueAt, today),
+                draggable: true,
+                dragIndex: index,
+                showDragHandle: wide,
+              ),
+            ),
+          );
+
+      final body = <Widget>[];
+      if (sortMode == TaskSortMode.priority) {
+        final byPriority = <int, List<Task>>{};
+        for (final task in tasks) {
+          byPriority.putIfAbsent(task.priority, () => <Task>[]).add(task);
+        }
+        for (final level in const [2, 1, 0]) {
+          final items = byPriority[level];
+          if (items == null || items.isEmpty) continue;
+          body.add(
+            run(
+              keyName: 'all-tag-$key-priority-$level',
+              items: items,
+              onReorder: (oldIndex, newIndex) {
+                final ids = [for (final task in items) task.id];
+                final moved = ids.removeAt(oldIndex);
+                ids.insert(newIndex, moved);
+                unawaited(
+                  repository.reorderPriorityGroup(
+                    priority: level,
+                    orderedIds: ids,
+                  ),
+                );
+              },
+            ),
+          );
+        }
+      } else if (sortMode == TaskSortMode.custom) {
+        body.add(
+          run(
+            keyName: 'all-tag-$key-custom',
+            items: tasks,
+            onReorder: (oldIndex, newIndex) {
+              final ids = [for (final task in tasks) task.id];
+              final moved = ids.removeAt(oldIndex);
+              ids.insert(newIndex, moved);
+              unawaited(
+                repository.reorderTagGroup(tag: group.tag, orderedIds: ids),
+              );
+            },
+          ),
+        );
+      } else {
+        for (final task in tasks) {
+          body.add(
+            _tile(
+              context,
+              task,
+              today,
+              repository,
+              sortMode,
+              showTag: false,
+              metaText: _dueText(task.dueAt, today),
+            ),
+          );
+        }
+      }
+
+      return Column(
+        key: ValueKey('all-tag-group-$key'),
+        crossAxisAlignment: CrossAxisAlignment.stretch,
+        children: [
+          TagGroupHeader(tag: group.tag, wrapWithHandle: wrapWithHandle),
+          ...body,
+          const SizedBox(height: 18),
+        ],
+      );
+    }
+
+    return CustomScrollView(
+      slivers: [
+        if (named.isNotEmpty)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            sliver: TagGroupReorderSliver(
+              tags: namedNames,
+              onReorder: (oldIndex, newIndex) {
+                if (!canReorderGroups) return;
+                final after = [...namedNames];
+                final moved = after.removeAt(oldIndex);
+                after.insert(newIndex, moved);
+                final merged = mergeReorderedTagOrder(
+                  tagOrder,
+                  namedNames,
+                  after,
+                );
+                unawaited(
+                  ref.read(taskTagOrderProvider.notifier).save(merged),
+                );
+              },
+              itemBuilder: (context, index, wrapWithHandle) => block(
+                named[index],
+                wrapWithHandle: canReorderGroups ? wrapWithHandle : null,
+              ),
+            ),
+          ),
+        for (final group in untagged)
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+            sliver: SliverToBoxAdapter(child: block(group)),
+          ),
+        const SliverToBoxAdapter(child: SizedBox(height: 32)),
+      ],
+    );
+  }
+
   List<Widget> _buildGroups(
     BuildContext context,
     List<Task> tasks,
@@ -118,50 +417,11 @@ class AllTasksPage extends ConsumerWidget {
     final children = <Widget>[];
 
     void emit(Task task) {
-      children.add(
-        TaskTile(
-          key: ValueKey(task.id),
-          task: task,
-          // 按紧急程度排的时候失去了日期分组标题，把日期补到卡片第二行，
-          // 否则分不清哪条是今天、哪条是一周后。
-          metaText: sortMode == TaskSortMode.priority
-              ? _dueText(task.dueAt, today)
-              : null,
-          onToggle: () => repository.toggle(task),
-          onTap: () => openTaskEditor(context, task),
-          onDelete: () {
-            final repo = repository;
-            unawaited(repo.softDelete(task.id));
-            showMovedToTrashSnackBar(
-              ScaffoldMessenger.of(context),
-              repo,
-              task,
-            );
-          },
-        ),
-      );
-    }
-
-    if (sortMode == TaskSortMode.priority) {
-      for (final priority in const [2, 1, 0]) {
-        final items = <Task>[
-          for (final task in ordered)
-            if (task.priority == priority) task,
-        ];
-        if (items.isEmpty) continue;
-        children.add(
-          _PriorityGroupHeader(priority: priority, count: items.length),
-        );
-        for (final task in items) {
-          emit(task);
-        }
-        children.add(const SizedBox(height: 18));
-      }
-      return children;
+      children.add(_tile(context, task, today, repository, sortMode));
     }
 
     // 时间和自定义都按日期分组（日期本身就是「时间」），组内顺序由排序方式决定：
-    // 时间＝先建在前，自定义＝拖出来的 sortOrder。
+    // 时间＝先建在前，自定义＝拖出来的 sortOrder。紧急程度走 _buildPriorityView。
     final grouped = <DateTime?, List<Task>>{};
     for (final task in ordered) {
       final due = task.dueAt;
@@ -269,7 +529,7 @@ class _PriorityGroupHeader extends StatelessWidget {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Padding(
-      padding: const EdgeInsets.fromLTRB(4, 12, 4, 10),
+      padding: const EdgeInsets.fromLTRB(20, 4, 20, 10),
       child: Row(
         children: [
           Container(

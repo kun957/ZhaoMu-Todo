@@ -16,12 +16,13 @@ class InboxPage extends ConsumerWidget {
   Widget build(BuildContext context, WidgetRef ref) {
     final asyncTasks = ref.watch(inboxTasksProvider);
     final sortMode = ref.watch(taskSortProvider);
+    final grouping = ref.watch(taskGroupingProvider);
 
     return Scaffold(
       appBar: AppBar(
         title: const Text('收件箱'),
         centerTitle: false,
-        actions: const [TaskSortButton()],
+        actions: const [TaskGroupButton(), TaskSortButton()],
       ),
       body: SafeArea(
         child: Center(
@@ -42,7 +43,9 @@ class InboxPage extends ConsumerWidget {
                     data: (tasks) => TaskListView(
                       tasks: tasks,
                       sortMode: sortMode,
-                      // 能拖哪里由排序方式决定（紧急程度组内可拖，时间排序不可拖）。
+                      groupByTag: grouping == TaskGrouping.tag,
+                      // 能拖哪里由排序方式和分组决定（紧急程度组内可拖，
+                      // 标签分组+自定义按标签组内可拖，时间排序不可拖）。
                       allowReorder: true,
                       emptyTitle: '收件箱是空的',
                       emptyHint: '没安排日期的任务会先落在这里',

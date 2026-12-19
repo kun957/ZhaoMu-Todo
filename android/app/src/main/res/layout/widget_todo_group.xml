@@ -1,0 +1,20 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  桌面小组件按标签分组时的组头行（只显示标签名，不显示数量）。
+  未分类固定最后，颜色由 TodoWidgetFactory 按当前卡片配色设置。
+-->
+<TextView xmlns:android="http://schemas.android.com/apk/res/android"
+    android:id="@+id/group_title"
+    android:layout_width="match_parent"
+    android:layout_height="wrap_content"
+    android:minHeight="24dp"
+    android:gravity="center_vertical"
+    android:paddingStart="12dp"
+    android:paddingEnd="12dp"
+    android:paddingTop="5dp"
+    android:paddingBottom="1dp"
+    android:maxLines="1"
+    android:ellipsize="end"
+    android:fontFamily="sans-serif-medium"
+    android:textColor="@color/widget_muted"
+    android:textSize="11.5sp" />

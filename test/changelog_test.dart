@@ -160,15 +160,18 @@ void main() {
   testWidgets('真实数据里每张卡片都带分组标题和小图标', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: ChangelogPage()));
 
-    // 首屏就能看到的几张卡片都应该是分组后的样子；
-    // 具体哪几组、顺序如何，由上面那条造数据的用例管。
+    // 具体哪几组、顺序如何，由上面那条造数据的用例管。最新几版可能只有
+    // 修复，首屏未必有「优化」/「新功能」，往下翻到带这些分组的版本再断言。
+    // 不用 dragUntilVisible，它要求目标只有一个元素，而分组标题会重复出现。
+    for (var i = 0; i < 20 && find.text('优化').evaluate().isEmpty; i++) {
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -300));
+      await tester.pumpAndSettle();
+    }
     expect(find.text('优化'), findsWidgets);
-    // 最新几版可能只有优化 / 修复，往下翻到带「新功能」的版本再断言。
-    await tester.dragUntilVisible(
-      find.text('新功能'),
-      find.byType(Scrollable).first,
-      const Offset(0, -300),
-    );
+    for (var i = 0; i < 20 && find.text('新功能').evaluate().isEmpty; i++) {
+      await tester.drag(find.byType(Scrollable).first, const Offset(0, -300));
+      await tester.pumpAndSettle();
+    }
     expect(find.text('新功能'), findsWidgets);
     expect(find.byIcon(Icons.auto_awesome_outlined), findsWidgets);
   });

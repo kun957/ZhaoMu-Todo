@@ -114,3 +114,35 @@ class TaskSortMenuItem extends StatelessWidget {
     );
   }
 }
+
+/// 是否「按标签分组」的开关按钮。
+///
+/// 和排序按钮各管一轴：这里只切换分组方式，组内用什么顺序由旁边的排序
+/// 菜单决定。开启后图标填实并染主题色，一眼能看出当前在按标签分组。
+class TaskGroupButton extends ConsumerWidget {
+  const TaskGroupButton({super.key});
+
+  @override
+  Widget build(BuildContext context, WidgetRef ref) {
+    final theme = Theme.of(context);
+    final grouping = ref.watch(taskGroupingProvider);
+    final active = grouping == TaskGrouping.tag;
+
+    return Tooltip(
+      message: active ? '按标签分组：开（点击取消）' : '按标签分组',
+      child: IconButton(
+        onPressed: () => ref.read(taskGroupingProvider.notifier).toggleTag(),
+        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+        constraints: const BoxConstraints(),
+        visualDensity: VisualDensity.compact,
+        iconSize: 20,
+        icon: Icon(
+          active ? Icons.sell : Icons.sell_outlined,
+          color: active
+              ? theme.colorScheme.primary
+              : theme.colorScheme.onSurfaceVariant,
+        ),
+      ),
+    );
+  }
+}

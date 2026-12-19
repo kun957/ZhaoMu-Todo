@@ -173,6 +173,28 @@
         <TextView
             style="@style/WidgetFieldLabel"
             android:layout_marginStart="2dp"
+            android:text="@string/widget_tag_label" />
+
+        <TextView
+            android:id="@+id/editor_tag"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:background="@drawable/widget_field_bg"
+            android:ellipsize="end"
+            android:gravity="center_vertical"
+            android:minHeight="44dp"
+            android:paddingStart="12dp"
+            android:paddingEnd="12dp"
+            android:paddingTop="10dp"
+            android:paddingBottom="10dp"
+            android:singleLine="true"
+            android:text="@string/widget_untagged"
+            android:textColor="@color/widget_text"
+            android:textSize="14sp" />
+
+        <TextView
+            style="@style/WidgetFieldLabel"
+            android:layout_marginStart="2dp"
             android:text="@string/widget_priority" />
 
         <!-- 优先级：带色点，颜色和卡片上未完成圆圈一致（高红 / 中橙 / 低灰绿） -->

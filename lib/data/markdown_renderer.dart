@@ -7,6 +7,7 @@
 /// 渲染是纯函数，不碰数据库和文件系统，方便直接单测。
 library;
 
+import '../core/task_tag.dart';
 import 'database.dart';
 
 /// 一次展示覆盖的日期范围（按自然日，含首尾）。
@@ -77,6 +78,54 @@ class MarkdownRange {
   int get hashCode => Object.hash(from, to);
 }
 
+/// 数据视图的标签筛选：全部标签 / 某个标签 / 未分类。
+///
+/// 和 [MarkdownRange] 一样是不可变的值对象，传进渲染函数后由纯函数自己筛，
+/// 复制和另存为拿到的就是同一份筛选结果。
+class MarkdownTagFilter {
+  const MarkdownTagFilter.all()
+      : _all = true,
+        tag = null;
+
+  const MarkdownTagFilter.tag(String this.tag) : _all = false;
+
+  const MarkdownTagFilter.untagged()
+      : _all = false,
+        tag = null;
+
+  final bool _all;
+
+  /// 选中的标签名；为 null 且非 [isAll] 时表示「未分类」。
+  final String? tag;
+
+  bool get isAll => _all;
+
+  bool get isUntagged => !_all && tag == null;
+
+  /// 芯片和提示里显示的名字。
+  String get label => _all ? '全部标签' : (tag ?? '未分类');
+
+  /// 导出文档头部引用里的筛选说明；没筛选时为 null，不加任何字。
+  String? get headerLabel {
+    if (_all) return null;
+    return isUntagged ? '未分类' : '标签：$tag';
+  }
+
+  bool matchesTag(String? raw) {
+    if (_all) return true;
+    final value = normalizeTag(raw);
+    if (isUntagged) return value == null;
+    return sameTag(value, tag);
+  }
+
+  @override
+  bool operator ==(Object other) =>
+      other is MarkdownTagFilter && other._all == _all && other.tag == tag;
+
+  @override
+  int get hashCode => Object.hash(_all, tag);
+}
+
 /// 优先级 → 中文标签。
 String _priorityLabel(int priority) {
   switch (priority) {
@@ -127,6 +176,21 @@ bool _taskInRange(Task task, MarkdownRange range) {
 /// 专注记录在范围内是否要展示（按开始时间）。
 bool _sessionInRange(FocusSession session, MarkdownRange range) =>
     !session.deleted && range.contains(session.startedAt);
+
+/// 专注记录是否命中标签筛选：跟着它关联的任务标签走。
+///
+/// 没关联任务（从专注页直接开始）或任务已删除的记录不算任何标签的，
+/// 选中某个标签或「未分类」时都不出现。
+bool _sessionMatchesTag(
+  FocusSession session,
+  MarkdownTagFilter filter,
+  Map<String, String?> tagByTaskId,
+) {
+  if (filter.isAll) return true;
+  final taskId = session.taskId;
+  if (taskId == null || !tagByTaskId.containsKey(taskId)) return false;
+  return filter.matchesTag(tagByTaskId[taskId]);
+}
 
 /// 汇总一次渲染需要的统计。
 class _Summary {
@@ -330,6 +394,10 @@ String _tidy(String markdown) {
 /// 单条任务的 Markdown 行：`- [ ] **标题** · `高` · 重复：每天`
 String _taskLine(Task task) {
   final parts = <String>[];
+  final tag = task.tag?.trim() ?? '';
+  if (tag.isNotEmpty) {
+    parts.add('标签：$tag');
+  }
   if (task.priority != 1) {
     parts.add('优先级 ${_priorityLabel(task.priority)}');
   }
@@ -518,19 +586,26 @@ String renderDataMarkdown(
   List<Task> tasks,
   List<FocusSession> sessions, {
   MarkdownRange range = const MarkdownRange.all(),
+  MarkdownTagFilter tagFilter = const MarkdownTagFilter.all(),
   bool includeCompleted = true,
   bool includeSessions = false,
   bool showHeader = true,
   DateTime? now,
 }) {
   final clock = now ?? DateTime.now();
+  final tagByTaskId = <String, String?>{
+    for (final task in tasks)
+      if (!task.deleted) task.id: normalizeTag(task.tag),
+  };
   final liveTasks = [
     for (final task in tasks)
-      if (_taskInRange(task, range)) task,
+      if (_taskInRange(task, range) && tagFilter.matchesTag(task.tag)) task,
   ];
   final liveSessions = [
     for (final session in sessions)
-      if (_sessionInRange(session, range)) session,
+      if (_sessionInRange(session, range) &&
+          _sessionMatchesTag(session, tagFilter, tagByTaskId))
+        session,
   ];
   final summary = _Summary(liveTasks, liveSessions, clock);
 
@@ -538,7 +613,11 @@ String renderDataMarkdown(
   if (showHeader) {
     buffer.writeln('# 朝暮Todo 数据视图');
     buffer.writeln();
-    buffer.writeln('> ${range.label} · 生成于 ${_formatDateTime(clock)}');
+    final filterNote = tagFilter.headerLabel;
+    buffer.writeln(
+      '> ${range.label}${filterNote == null ? '' : ' · $filterNote'}'
+      ' · 生成于 ${_formatDateTime(clock)}',
+    );
     buffer.writeln();
   }
   buffer.writeln('| 项目 | 数量 |');
@@ -611,6 +690,7 @@ String renderTaskNoteMarkdown(
 String noteMetaLine(Task task, DateTime clock) {
   final parts = <String>[
     if (task.dueAt != null) '安排 ${_formatDate(task.dueAt!)}',
+    if ((task.tag ?? '').isNotEmpty) '标签 ${task.tag}',
     '优先级 ${_priorityLabel(task.priority)}',
     task.done ? '已完成' : '未完成',
     if (task.done && task.completedAt != null)

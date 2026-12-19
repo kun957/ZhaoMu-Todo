@@ -23,6 +23,8 @@ class _FakeBridge extends HomeWidgetBridge {
   String? receiptDatabase;
   String? launchTaskId;
   String? lastSortMode;
+  String? lastGroupMode;
+  List<String>? lastTagOrder;
 
   /// 模拟「在桌面上点了排序按钮」：取一次就清空，和原生一致。
   String? pendingSortMode;
@@ -40,6 +42,16 @@ class _FakeBridge extends HomeWidgetBridge {
   @override
   Future<void> setSortMode(String mode) async {
     lastSortMode = mode;
+  }
+
+  @override
+  Future<void> setGroupMode(String mode) async {
+    lastGroupMode = mode;
+  }
+
+  @override
+  Future<void> setTagOrder(List<String> order) async {
+    lastTagOrder = List<String>.from(order);
   }
 
   @override
@@ -198,6 +210,8 @@ void main() {
       expect(bridge.lastDatabase, Space.local.dbName);
       expect(bridge.refreshCount, 1);
       expect(bridge.lastSortMode, 'custom', reason: '默认和 App 列表一样是自定义');
+      expect(bridge.lastGroupMode, 'none');
+      expect(bridge.lastTagOrder, isEmpty);
     });
 
     test('App 里改了排序方式：推给原生并让桌面重排一次', () async {
@@ -209,6 +223,24 @@ void main() {
 
       expect(bridge.lastSortMode, 'priority');
       expect(bridge.refreshCount, before + 1, reason: '顺序变了就得重画');
+    });
+
+    test('App 里改分组方式和标签顺序：推给原生并让桌面重排一次', () async {
+      controller.start();
+      await Future<void>.delayed(Duration.zero);
+      final before = bridge.refreshCount;
+
+      await controller.updateGrouping(TaskGrouping.tag);
+      expect(bridge.lastGroupMode, 'tag');
+      expect(bridge.refreshCount, before + 1);
+
+      await controller.updateTagOrder(['日常', '工作']);
+      expect(bridge.lastTagOrder, ['日常', '工作']);
+      expect(bridge.refreshCount, before + 2);
+
+      await controller.updateGrouping(TaskGrouping.tag);
+      await controller.updateTagOrder(['日常', '工作']);
+      expect(bridge.refreshCount, before + 2, reason: '没变化不重画');
     });
 
     test('排序方式没变就不推，也不重画（别把列表弹回顶部）', () async {

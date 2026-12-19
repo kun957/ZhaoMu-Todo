@@ -64,6 +64,17 @@ class HomeWidgetBridge {
     await _call<bool>('setSortMode', <String, Object?>{'mode': mode});
   }
 
+  /// 告诉原生「是否按标签分组」，传的是 [TaskGrouping.name]（`none` / `tag`）。
+  Future<void> setGroupMode(String mode) async {
+    if (mode.isEmpty) return;
+    await _call<bool>('setGroupMode', <String, Object?>{'mode': mode});
+  }
+
+  /// 告诉原生标签分组的显示顺序（已按用户手动拖动排好）。
+  Future<void> setTagOrder(List<String> order) async {
+    await _call<bool>('setTagOrder', <String, Object?>{'order': order});
+  }
+
   /// 在桌面上点了排序按钮之后，取回那边选好的排序方式；没有就返回 null。
   ///
   /// 取一次就清空（原生那边同样先取后清），所以调用方拿到值就该用掉它。
@@ -151,6 +162,8 @@ class HomeWidgetController {
     required void Function(DateTime day) openDay,
     TaskSortMode sortMode = TaskSortMode.custom,
     void Function(TaskSortMode mode)? applySortMode,
+    TaskGrouping grouping = TaskGrouping.none,
+    List<String> tagOrder = const <String>[],
     HomeWidgetBridge bridge = const HomeWidgetBridge(),
     this.debounce = const Duration(milliseconds: 600),
     bool? enabled,
@@ -160,6 +173,8 @@ class HomeWidgetController {
         _openDay = openDay,
         _sortMode = sortMode,
         _applySortMode = applySortMode,
+        _grouping = grouping,
+        _tagOrder = List<String>.from(tagOrder),
         _bridge = bridge,
         _enabled = enabled ?? HomeWidgetBridge.supported;
 
@@ -188,6 +203,12 @@ class HomeWidgetController {
   /// 上一次真正推给原生的值。相同的值不用再推 —— 那只会让桌面白重画一次。
   String? _pushedSortMode;
 
+  /// 小组件是否按标签分组，以及分组显示顺序；都和 App 列表共用。
+  TaskGrouping _grouping;
+  List<String> _tagOrder;
+  String? _pushedGrouping;
+  List<String>? _pushedTagOrder;
+
   /// 开始监听。非 Android 平台直接什么都不做。
   void start() {
     if (_started || !_enabled) return;
@@ -201,10 +222,13 @@ class HomeWidgetController {
     );
   }
 
-  /// 把当前库名和排序方式同步给原生，并立刻重画一次（切空间后桌面要换数据）。
+  /// 把当前库名、排序、分组方式和分组顺序同步给原生，并立刻重画一次
+  /// （切空间后桌面要换数据）。
   Future<void> _syncDatabase() async {
     await _bridge.setDatabase(_space.dbName);
     await _pushSortMode();
+    await _pushGroupMode();
+    await _pushTagOrder();
     await _bridge.refresh();
   }
 
@@ -223,6 +247,44 @@ class HomeWidgetController {
     if (_pushedSortMode == name) return false;
     _pushedSortMode = name;
     await _bridge.setSortMode(name);
+    return true;
+  }
+
+  /// 分组方式变了（App 里点了「按标签分组」开关）：推给原生并重画。
+  Future<void> updateGrouping(TaskGrouping grouping) async {
+    _grouping = grouping;
+    if (!await _pushGroupMode()) return;
+    await _bridge.refresh();
+  }
+
+  Future<bool> _pushGroupMode() async {
+    final name = _grouping.name;
+    if (_pushedGrouping == name) return false;
+    _pushedGrouping = name;
+    await _bridge.setGroupMode(name);
+    return true;
+  }
+
+  /// 用户拖动了分组顺序（或标签改名 / 删除导致顺序变化）：推给原生并重画。
+  Future<void> updateTagOrder(List<String> order) async {
+    _tagOrder = List<String>.from(order);
+    if (!await _pushTagOrder()) return;
+    await _bridge.refresh();
+  }
+
+  static bool _sameOrder(List<String> a, List<String> b) {
+    if (a.length != b.length) return false;
+    for (var i = 0; i < a.length; i++) {
+      if (a[i] != b[i]) return false;
+    }
+    return true;
+  }
+
+  Future<bool> _pushTagOrder() async {
+    final previous = _pushedTagOrder;
+    if (previous != null && _sameOrder(previous, _tagOrder)) return false;
+    _pushedTagOrder = List<String>.from(_tagOrder);
+    await _bridge.setTagOrder(_tagOrder);
     return true;
   }
 
@@ -318,6 +380,9 @@ final homeWidgetProvider = Provider<HomeWidgetController>((ref) {
     repository: ref.watch(taskRepositoryProvider),
     // 排序方式全局一份：启动时连同库名一起推给原生，保证桌面和列表同一套顺序。
     sortMode: ref.read(taskSortProvider),
+    // 分组方式与分组顺序同样和 App 列表共用。
+    grouping: ref.read(taskGroupingProvider),
+    tagOrder: ref.read(effectiveTagOrderProvider),
     // 在桌面上换了排序：写回偏好（三个列表页立刻跟着变），
     // 偏好一变下面的 listen 再把新值推回原生 —— 两边永远同步在同一个值上。
     applySortMode: (mode) => ref.read(taskSortProvider.notifier).select(mode),
@@ -331,6 +396,12 @@ final homeWidgetProvider = Provider<HomeWidgetController>((ref) {
   // 白白断掉数据库监听和防抖计时器。
   ref.listen<TaskSortMode>(taskSortProvider, (previous, next) {
     unawaited(controller.updateSortMode(next));
+  });
+  ref.listen<TaskGrouping>(taskGroupingProvider, (previous, next) {
+    unawaited(controller.updateGrouping(next));
+  });
+  ref.listen<List<String>>(effectiveTagOrderProvider, (previous, next) {
+    unawaited(controller.updateTagOrder(next));
   });
   controller.start();
   ref.onDispose(controller.dispose);
