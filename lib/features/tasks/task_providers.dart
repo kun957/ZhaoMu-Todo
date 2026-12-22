@@ -6,6 +6,7 @@ import '../../core/bulk_move.dart';
 import '../../core/day.dart';
 import '../../core/task_sort.dart';
 import '../../core/theme_controller.dart';
+import '../../features/focus/pomodoro_session_store.dart';
 import '../../data/backup_service.dart';
 import '../../data/database.dart';
 import '../../data/note_attachments.dart';
@@ -108,8 +109,19 @@ final selectedDateProvider = StateProvider<DateTime>(
   (ref) => ref.read(todayProvider),
 );
 
+/// 「专注」在 HomeShell 底部导航里的下标（对应 IndexedStack 的第 3 页）。
+const int kFocusTabIndex = 2;
+
 /// 底部导航当前的下标。日历页点某天要跳回首页，所以状态放到全局。
-final homeTabProvider = StateProvider<int>((ref) => 0);
+///
+/// 冷启动时若上一次番茄专注还没结束，直接落在专注页，第一眼就延续那一轮
+/// 倒计时 UI，而不是停在首页还要再点一次；已结束 / 已放弃则照常回首页。
+final homeTabProvider = StateProvider<int>((ref) {
+  final prefs = ref.watch(sharedPreferencesProvider);
+  return PomodoroSessionStore(prefs).hasUnfinishedSession(DateTime.now())
+      ? kFocusTabIndex
+      : 0;
+});
 
 /// 首页当前显示的月份（日历页用）。
 final visibleMonthProvider = StateProvider<DateTime>(

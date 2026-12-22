@@ -128,7 +128,7 @@
             android:name=".TodoWidgetActionReceiver"
             android:exported="false"/>
         <!--
-          闹钟式待办提醒：原生 AlarmManager 到点广播 + 全屏闹钟页。
+          闹钟式提醒（待办 + 番茄专注）：原生 AlarmManager 到点广播 + 全屏闹钟页。
           全屏页由通知的 fullScreenIntent 拉起（锁屏亮屏），界面里只有
           「关闭闹钟」一个动作；返回键不退出。不进最近任务。
         -->

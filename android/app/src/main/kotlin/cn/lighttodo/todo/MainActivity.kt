@@ -271,9 +271,9 @@ class MainActivity : FlutterActivity() {
                 }
             }
 
-        // 闹钟式待办提醒：原生 AlarmManager + 全屏闹钟界面（见 TaskAlarm）。
+        // 闹钟式提醒（待办 + 番茄专注）：原生 AlarmManager + 全屏闹钟界面（见 TaskAlarm）。
         // Dart 侧在 lib/core/notification_service.dart，只有 Android 的「闹钟」
-        // 方式走这里，普通通知栏提醒仍走 flutter_local_notifications。
+        // 方式和番茄专注到点走这里，普通通知栏提醒仍走 flutter_local_notifications。
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, ALARM_CHANNEL)
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -289,9 +289,26 @@ class MainActivity : FlutterActivity() {
                         TaskAlarm.cancel(this, id)
                         result.success(null)
                     }
+                    // 番茄专注的到点提醒走同一套系统闹钟（独立 id，锁屏全屏弹出）
+                    "scheduleFocusAlarm" -> {
+                        val whenMs = call.argument<Number>("when")?.toLong() ?: 0L
+                        val title = call.argument<String>("title").orEmpty()
+                        val body = call.argument<String>("body").orEmpty()
+                        result.success(TaskAlarm.scheduleFocus(this, whenMs, title, body))
+                    }
+                    "cancelFocusAlarm" -> {
+                        TaskAlarm.cancelFocus(this)
+                        result.success(null)
+                    }
                     "canUseFullScreenIntent" -> result.success(canUseFullScreenIntent())
                     "openFullScreenIntentSettings" ->
                         result.success(openFullScreenIntentSettings())
+                    "getFocusRingInDnd" -> result.success(TaskAlarm.focusRingInDnd(this))
+                    "setFocusRingInDnd" -> {
+                        val enabled = call.argument<Boolean>("enabled") ?: true
+                        TaskAlarm.setFocusRingInDnd(this, enabled)
+                        result.success(null)
+                    }
                     else -> result.notImplemented()
                 }
             }

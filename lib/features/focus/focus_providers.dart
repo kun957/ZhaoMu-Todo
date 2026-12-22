@@ -1,9 +1,11 @@
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 
+import '../../core/theme_controller.dart';
 import '../../data/focus_repository.dart';
 import '../tasks/task_providers.dart';
 import 'focus_settings_controller.dart';
 import 'pomodoro_controller.dart';
+import 'pomodoro_session_store.dart';
 
 final focusRepositoryProvider = Provider<FocusRepository>(
   (ref) => FocusRepository(ref.watch(databaseProvider)),
@@ -16,10 +18,16 @@ final focusRepositoryProvider = Provider<FocusRepository>(
 /// （比如计时途中被锁定时，持久化的值要回滚到真实生效的那一份）。
 final pomodoroProvider =
     StateNotifierProvider<PomodoroController, PomodoroViewState>((ref) {
+  final preset = ref.watch(focusPresetProvider);
   final controller = PomodoroController(
     ref.watch(focusRepositoryProvider),
-    preset: ref.watch(focusPresetProvider),
+    preset: preset,
+    sessionStore: PomodoroSessionStore(ref.watch(sharedPreferencesProvider)),
   );
+  // 恢复出来的会话若和当前设置不一致，以用户最新设定为准对齐一次。
+  if (controller.preset != preset) {
+    controller.applyPreset(preset);
+  }
   ref.listen(
     focusPresetProvider,
     (previous, next) => controller.applyPreset(next),

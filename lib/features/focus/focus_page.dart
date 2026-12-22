@@ -1,11 +1,17 @@
 import 'dart:async';
+import 'dart:io' show Platform;
 import 'dart:math' as math;
 
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
+import '../../core/notification_service.dart';
 import '../../core/theme.dart';
 import '../../data/focus_repository.dart';
+import '../tasks/task_providers.dart';
+import 'dnd_alarm_switch.dart';
 import 'focus_duration_dialog.dart';
 import 'focus_providers.dart';
 import 'focus_task_picker.dart';
@@ -29,8 +35,21 @@ class _FocusPageState extends ConsumerState<FocusPage> {
   @override
   void initState() {
     super.initState();
-    _noticeSub =
-        ref.read(pomodoroProvider.notifier).notices.listen(_showNotice);
+    final controller = ref.read(pomodoroProvider.notifier);
+    _noticeSub = controller.notices.listen(_showNotice);
+
+    // 杀后台期间上一轮已经走完时，提示会在页面订阅前产生，这里补弹。
+    final pending = controller.takePendingRestoreNotice();
+    if (pending != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) => _showNotice(pending));
+    }
+    // 恢复持久化的「本轮关联事件」，让界面重新显示任务标题。
+    final taskId = controller.restoredLinkedTaskId;
+    if (taskId != null) {
+      ref.read(taskByIdProvider(taskId).future).then((task) {
+        if (mounted) controller.applyRestoredLinkedTask(task);
+      });
+    }
   }
 
   void _showNotice(String message) {
@@ -107,6 +126,14 @@ class _FocusPageState extends ConsumerState<FocusPage> {
                             ),
                             const SizedBox(height: 26),
                             _Controls(state: state),
+                            // 开关贴着开始按钮放，开始专注前顺手就能切。
+                            if (!kIsWeb && Platform.isAndroid) ...[
+                              const SizedBox(height: 14),
+                              const SizedBox(
+                                width: double.infinity,
+                                child: DndAlarmSwitch(),
+                              ),
+                            ],
                           ],
                         ),
                         _StatsCard(stats: stats),
@@ -440,7 +467,11 @@ class _Controls extends ConsumerWidget {
       mainAxisSize: MainAxisSize.min,
       children: [
         FilledButton.icon(
-          onPressed: controller.start,
+          onPressed: () {
+            controller.start();
+            // 不挡着开始计时：首次开始时若没开全屏通知，再补一次权限引导。
+            unawaited(_ensureFullScreenIntent(context));
+          },
           icon: const Icon(Icons.play_arrow_rounded),
           label: Text(label),
           style: FilledButton.styleFrom(
@@ -461,6 +492,48 @@ class _Controls extends ConsumerWidget {
     );
   }
 }
+
+/// 首次开始番茄专注时，若 Android 14+ 还没放行「全屏通知」，弹一次引导。
+///
+/// 番茄专注和待办「闹钟」共用系统闹钟通道，不开这个权限时息屏只会响铃、
+/// 不会全屏弹出并亮屏显示「关闭闹钟」。只提示一次，点了「暂不」也不反复打扰。
+Future<void> _ensureFullScreenIntent(BuildContext context) async {
+  if (await NotificationService.instance.canUseFullScreenIntent()) return;
+  final prefs = await SharedPreferences.getInstance();
+  if (prefs.getBool(_fullScreenPromptedKey) ?? false) return;
+  await prefs.setBool(_fullScreenPromptedKey, true);
+  if (!context.mounted) return;
+  await showDialog<void>(
+    context: context,
+    builder: (dialogContext) => AlertDialog(
+      title: const Text('开启「全屏通知」'),
+      content: const Text(
+        '番茄专注到点要用系统闹钟提醒，需要系统的「全屏通知」权限，'
+        '息屏、切到别的 App 时也能全屏弹出并显示「关闭闹钟」。\n\n'
+        '没开时到点只会响铃并在通知栏提示。\n'
+        '如果手机里关掉了本应用的「锁屏显示」「自启动」或「后台弹出界面」'
+        '（vivo 在 设置 → 应用与权限 → 权限管理 → 权限），也请一并打开。',
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(dialogContext),
+          child: const Text('暂不'),
+        ),
+        FilledButton(
+          onPressed: () {
+            Navigator.pop(dialogContext);
+            unawaited(
+              NotificationService.instance.openFullScreenIntentSettings(),
+            );
+          },
+          child: const Text('去开启'),
+        ),
+      ],
+    ),
+  );
+}
+
+const String _fullScreenPromptedKey = 'focus_alarm_fullscreen_prompted';
 
 class _StatsCard extends StatelessWidget {
   const _StatsCard({required this.stats});

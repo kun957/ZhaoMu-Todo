@@ -25,11 +25,37 @@ abstract final class ReminderMode {
   static const int alarm = 1; // 闹钟式：锁屏全屏弹出 + 最大音量
 }
 
-/// 通知服务：番茄钟到点时，即使 App 在后台或锁屏也能提醒。
+/// 番茄专注到点提醒的依赖，抽成接口便于测试替换成记录调用的假实现。
+abstract class PomodoroNotifier {
+  /// 注册系统闹钟（Android 原生 AlarmManager）。true 表示已交给系统闹钟。
+  Future<bool> scheduleFocusAlarm({
+    required DateTime when,
+    required String title,
+    required String body,
+  });
+
+  Future<void> cancelFocusAlarm();
+
+  /// 系统闹钟不可用时的降级：插件定时通知。
+  Future<int?> scheduleAt({
+    required DateTime when,
+    required String title,
+    required String body,
+  });
+
+  Future<void> cancel(int? id);
+
+  /// 立刻弹一条通知（连定时通知也没订上时的兜底）。
+  Future<void> show({required String title, required String body});
+}
+
+/// 通知服务：待办与番茄钟到点时，即使 App 在后台或锁屏也能提醒。
 ///
-/// Android / iOS 走 flutter_local_notifications；桌面端没有统一的系统通知
-/// 通道，退化成系统提示音 + 震动。
-class NotificationService implements TaskReminderNotifications {
+/// Android 的闹钟提醒（待办选「闹钟」、以及番茄专注到点）走原生 AlarmManager
+/// + 全屏闹钟页（见 TaskAlarm.kt）；其余走 flutter_local_notifications；
+/// 桌面端没有统一的系统通知通道，退化成系统提示音 + 震动。
+class NotificationService
+    implements TaskReminderNotifications, PomodoroNotifier {
   NotificationService._();
 
   static final NotificationService instance = NotificationService._();
@@ -81,6 +107,7 @@ class NotificationService implements TaskReminderNotifications {
   }
 
   /// 立刻弹一条通知。
+  @override
   Future<void> show({required String title, required String body}) async {
     await _playFallbackSound();
     if (!_ready) return;
@@ -95,6 +122,7 @@ class NotificationService implements TaskReminderNotifications {
   ///
   /// 先尝试精确调度；没有「闹钟和提醒」权限时退回非精确调度，
   /// 误差通常在一分钟内，对番茄钟可以接受。
+  @override
   Future<int?> scheduleAt({
     required DateTime when,
     required String title,
@@ -128,12 +156,80 @@ class NotificationService implements TaskReminderNotifications {
     }
   }
 
+  @override
   Future<void> cancel(int? id) async {
     if (id == null || !_ready) return;
     try {
       await _plugin.cancel(id);
     } catch (_) {
       // 取消失败不影响主流程
+    }
+  }
+
+  // ---- 番茄专注到点提醒 ----
+  //
+  // 和待办「闹钟」共用原生 AlarmManager（setAlarmClock + 系统闹钟铃声 +
+  // 全屏闹钟页 + FLAG_INSISTENT），Doze / 息屏 / 后台都能准时响铃；
+  // 只是用了独立的 alarm id 和 kind，重启后不会补响已经中断的那一轮。
+
+  @override
+  Future<bool> scheduleFocusAlarm({
+    required DateTime when,
+    required String title,
+    required String body,
+  }) async {
+    if (!_ready || !Platform.isAndroid) return false;
+    try {
+      return await _alarmChannel.invokeMethod<bool>('scheduleFocusAlarm', {
+            'when': when.millisecondsSinceEpoch,
+            'title': title,
+            'body': body,
+          }) ??
+          false;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  @override
+  Future<void> cancelFocusAlarm() async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _alarmChannel.invokeMethod('cancelFocusAlarm');
+    } catch (_) {
+      // 没有原生闹钟或通道不可用都无妨
+    }
+  }
+
+  /// Android 14+ 是否允许全屏通知（不开则锁屏不会全屏弹出闹钟页）。
+  Future<bool> canUseFullScreenIntent() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      return await _alarmChannel.invokeMethod<bool>('canUseFullScreenIntent') ??
+          true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  /// 番茄专注在勿扰模式下是否仍响铃（默认 true；不影响待办闹钟）。
+  Future<bool> getFocusRingInDnd() async {
+    if (!Platform.isAndroid) return true;
+    try {
+      return await _alarmChannel.invokeMethod<bool>('getFocusRingInDnd') ?? true;
+    } catch (_) {
+      return true;
+    }
+  }
+
+  Future<void> setFocusRingInDnd(bool enabled) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _alarmChannel.invokeMethod('setFocusRingInDnd', {
+        'enabled': enabled,
+      });
+    } catch (_) {
+      // 写入失败就维持上次设置，不影响闹钟注册
     }
   }
 
@@ -349,8 +445,8 @@ class NotificationService implements TaskReminderNotifications {
   static final NotificationDetails _alarmDetails = NotificationDetails(
     android: AndroidNotificationDetails(
       'todo_alarm_v2',
-      '待办闹钟',
-      channelDescription: '待办的闹钟式提醒（锁屏弹出、闹钟铃声）',
+      '闹钟提醒',
+      channelDescription: '待办与番茄专注的闹钟式提醒（锁屏弹出、闹钟铃声）',
       importance: Importance.max,
       priority: Priority.max,
       category: AndroidNotificationCategory.alarm,

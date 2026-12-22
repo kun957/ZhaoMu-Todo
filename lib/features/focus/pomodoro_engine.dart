@@ -64,6 +64,28 @@ class PomodoroEngine {
         _total = preset.focusDuration,
         _remaining = preset.focusDuration;
 
+  /// 从持久化的会话恢复（杀进程 / 重启后继续倒计时）。
+  ///
+  /// running 以绝对的 [endsAt] 为准，paused 以 [remaining] 为准；
+  /// 只接受这两种状态，空闲态直接用默认构造即可。
+  PomodoroEngine.restored({
+    required PomodoroPreset preset,
+    required PomodoroPhase phase,
+    required PomodoroStatus status,
+    required Duration total,
+    Duration? remaining,
+    DateTime? endsAt,
+  })  : assert(status == PomodoroStatus.running || status == PomodoroStatus.paused),
+        assert(status != PomodoroStatus.running || endsAt != null),
+        _preset = preset,
+        _phase = phase,
+        _status = status,
+        _total = total,
+        _remaining = status == PomodoroStatus.paused && remaining != null
+            ? remaining
+            : total,
+        _endsAt = status == PomodoroStatus.running ? endsAt : null;
+
   PomodoroPreset _preset;
 
   PomodoroPhase _phase = PomodoroPhase.focus;
@@ -82,6 +104,9 @@ class PomodoroEngine {
   PomodoroPreset get preset => _preset;
   PomodoroPhase get phase => _phase;
   PomodoroStatus get status => _status;
+
+  /// 运行中的绝对结束时间，用于持久化与重新挂系统闹钟。
+  DateTime? get endsAt => _endsAt;
 
   bool get isRunning => _status == PomodoroStatus.running;
   bool get isPaused => _status == PomodoroStatus.paused;

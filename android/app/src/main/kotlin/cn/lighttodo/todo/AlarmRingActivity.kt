@@ -150,7 +150,7 @@ class AlarmRingActivity : Activity() {
         val title = intent?.getStringExtra(TaskAlarm.EXTRA_TITLE)
             ?.takeIf { it.isNotBlank() }
             ?: active?.second?.takeIf { it.isNotBlank() }
-            ?: "待办提醒"
+            ?: "闹钟提醒"
         titleView.text = title
         val body = intent?.getStringExtra(TaskAlarm.EXTRA_BODY)
             ?.takeIf { it.isNotBlank() }

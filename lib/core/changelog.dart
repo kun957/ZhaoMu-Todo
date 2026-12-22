@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.57';
+const String kAppVersion = '0.19.61';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 138;
+const int kAppBuild = 142;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,84 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.61',
+    date: '2026-12-22',
+    title: '杀掉后台后番茄专注不会丢了',
+    summary: '重新打开会按原结束时间继续倒计时，期间到点了也会自动补记这次专注。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '修复番茄专注开始后杀掉 App 后台、重启手机再进入时倒计时消失的问题：'
+        '现在会按原结束时间接着走，已关联的专注事件也一并保留，系统闹钟照常到点响铃。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '如果不在 App 的这段时间里专注已经结束，重新进入时会自动补记这次专注记录'
+        '并进入下一阶段，不会漏记，也不会再重复响一次闹钟。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '重进 App 时如果上一次番茄专注还没结束，会直接落在专注页，'
+        '第一眼就延续那一轮的倒计时界面，不用再手动点进「专注」。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.60',
+    date: '2026-12-22',
+    title: '「勿扰时响铃」开关搬到专注页了',
+    summary: '开始专注前就能顺手切换，且只影响番茄专注的到点提醒，不会连带改掉待办闹钟。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '把「勿扰时响铃」开关从设置页移到番茄专注页，放在开始按钮下方，'
+        '开始计时前就能一眼看到并切换；开启时勿扰期间仍按系统闹钟规则响铃，'
+        '关闭后勿扰期间只留静默通知。',
+      ),
+      ChangeItem(
+        ChangeKind.fix,
+        '这个开关现在只管番茄专注的到点提醒，不再连带影响待办闹钟的响铃行为。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.59',
+    date: '2026-12-22',
+    title: '勿扰模式下是否响铃可以自己定了',
+    summary: '设置里新增「勿扰模式下响铃」开关，同时管待办闹钟与番茄专注提醒。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '设置 → 设备新增「勿扰模式下响铃」开关（默认开启）：关闭后，手机处于勿扰模式时'
+        '待办闹钟和番茄专注到点都不再响铃、震动或全屏弹出，只在通知栏留一条静默提醒；'
+        '非勿扰时照常响铃。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '开关开启时沿用系统闹钟通道，勿扰期间能否响铃仍遵循系统「勿扰模式」里对闹钟的设置。',
+      ),
+    ],
+  ),
+  ChangelogEntry(
+    version: '0.19.58',
+    date: '2026-12-22',
+    title: '番茄专注到点改用系统闹钟提醒',
+    summary: '专注或休息结束时，切到后台、息屏或省电模式下也会像待办闹钟一样准时响铃并全屏弹出。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '番茄专注的到点提醒接入系统闹钟：专注 / 休息结束时，不管 App 在前台还是后台、'
+        '手机是否息屏，都会按时响铃并在锁屏全屏弹出「关闭闹钟」界面，'
+        '不再被后台冻结或省电模式推迟。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '首次开始专注时若系统还没放行「全屏通知」，会提示一键去开启；'
+        '暂停、放弃或调整时长会同步撤掉已设的到点闹钟。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.57',
     date: '2026-12-19',
