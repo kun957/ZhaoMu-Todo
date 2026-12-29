@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.63';
+const String kAppVersion = '0.19.64';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 144;
+const int kAppBuild = 145;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,23 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.64',
+    date: '2026-12-29',
+    title: '笔记里的勾选框能点了',
+    summary: '预览时点一下清单前面的方框就能勾上或取消，这一条跟着划掉，改动自动保存。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '笔记预览里，任务清单前面的方框以前点了没反应；现在点一下就能勾上 / 取消，'
+        '勾上的条目文字会划掉变灰，改动自动存好，退出再进来还是勾好的样子。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '桌面小组件打开的笔记小窗里，勾选框同样可以点着切换。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.63',
     date: '2026-12-29',

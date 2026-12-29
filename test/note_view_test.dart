@@ -110,4 +110,37 @@ void main() {
     expect(find.text('正在取回图片…'), findsNothing);
     expect(find.byType(Image), findsOneWidget);
   });
+
+  testWidgets('点任务清单的勾选框，按正文顺序回调序号', (tester) async {
+    final taps = <int>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NoteView(
+            source: '- 普通项不算\n- [ ] 第一条\n- [x] 第二条\n',
+            onToggleCheck: taps.add,
+          ),
+        ),
+      ),
+    );
+
+    // 第一颗是「第一条」（未勾），第二颗是「第二条」（已勾）：
+    // 普通列表项不占号，序号只数真正的勾选框。
+    await tester.tap(find.byIcon(Icons.check_box_outline_blank).first);
+    await tester.tap(find.byIcon(Icons.check_box).first);
+    expect(taps, <int>[0, 1]);
+  });
+
+  testWidgets('没接 onToggleCheck 时勾选框只是展示', (tester) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: NoteView(source: '- [ ] 第一条\n'),
+        ),
+      ),
+    );
+    expect(find.byIcon(Icons.check_box_outline_blank), findsOneWidget);
+    // 点一下也不应崩（没有回调可走）。
+    await tester.tap(find.byIcon(Icons.check_box_outline_blank));
+  });
 }

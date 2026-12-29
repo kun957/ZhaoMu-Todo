@@ -10,7 +10,7 @@ import 'package:material_ui/material_ui.dart';
 /// 链接、图片都认），**渲染自己写**：这样字号、行高、图片圆角、代码底色
 /// 都能和 App 其余部分对齐，图片也能带缓存宽度和点击放大。
 ///
-/// 只读，不带编辑能力；编辑走源码模式。
+/// 除任务清单的勾选框外只读；编辑走源码模式。
 class NoteView extends StatelessWidget {
   const NoteView({
     super.key,
@@ -22,6 +22,7 @@ class NoteView extends StatelessWidget {
     this.imageProviderBuilder,
     this.revision = 0,
     this.pendingImages = const <String>{},
+    this.onToggleCheck,
   });
 
   /// Markdown 原文。
@@ -65,6 +66,12 @@ class NoteView extends StatelessWidget {
   /// 「正在取回图片…」，等下载完成、文件名从这里移走再换成真图。
   final Set<String> pendingImages;
 
+  /// 点任务清单的勾选框：参数是「第几个勾选框」，从 0 数、按正文顺序。
+  ///
+  /// 预览态里勾选框是唯一可交互的元素：点一下就该把这条划掉/取消划掉，
+  /// 由调用方改 Markdown 源码里的 `[ ]` / `[x]`。不传则勾选框只展示。
+  final void Function(int occurrence)? onToggleCheck;
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -74,8 +81,9 @@ class NoteView extends StatelessWidget {
     ).parseLines(source.split('\n'));
 
     final blocks = <Widget>[];
+    final counter = _CheckboxCounter();
     for (final node in nodes) {
-      blocks.addAll(_block(context, node, theme, scheme));
+      blocks.addAll(_block(context, node, theme, scheme, counter));
     }
 
     return SelectionArea(
@@ -97,6 +105,7 @@ class NoteView extends StatelessWidget {
     md.Node node,
     ThemeData theme,
     ColorScheme scheme,
+    _CheckboxCounter counter,
   ) {
     if (node is! md.Element) return const <Widget>[];
 
@@ -144,7 +153,7 @@ class NoteView extends StatelessWidget {
 
       case 'ul':
       case 'ol':
-        return [_list(node, scheme)];
+        return [_list(node, scheme, counter)];
 
       case 'blockquote':
         return [_quote(node, scheme)];
@@ -220,7 +229,7 @@ class NoteView extends StatelessWidget {
     return out;
   }
 
-  Widget _list(md.Element el, ColorScheme scheme) {
+  Widget _list(md.Element el, ColorScheme scheme, _CheckboxCounter counter) {
     final ordered = el.tag == 'ol';
     final items = <md.Element>[
       for (final child in el.children ?? <md.Node>[])
@@ -238,6 +247,7 @@ class NoteView extends StatelessWidget {
               ordered: ordered,
               index: i + 1,
               scheme: scheme,
+              counter: counter,
             ),
         ],
       ),
@@ -249,6 +259,7 @@ class NoteView extends StatelessWidget {
     required bool ordered,
     required int index,
     required ColorScheme scheme,
+    required _CheckboxCounter counter,
   }) {
     // GFM 的任务清单：markdown 包会在 li 里塞一个 <input type="checkbox">
     md.Element? checkbox;
@@ -264,19 +275,39 @@ class NoteView extends StatelessWidget {
     final done = checkbox?.attributes['checked'] != null;
 
     final Widget marker;
+    final EdgeInsets markerPadding;
     if (checkbox != null) {
-      marker = Icon(
+      // 序号按正文顺序数：调用方拿它去源码里找同一颗勾选框。
+      // 没有 checkbox 的列表项不占号。
+      final occurrence = counter.next();
+      final icon = Icon(
         done ? Icons.check_box : Icons.check_box_outline_blank,
         size: 19,
         color: done ? scheme.primary : scheme.outline,
       );
+      if (onToggleCheck == null) {
+        marker = icon;
+      } else {
+        // 19px 的图标本身太小，把命中区撑到能舒服点中的大小。
+        marker = GestureDetector(
+          behavior: HitTestBehavior.opaque,
+          onTap: () => onToggleCheck!(occurrence),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(0, 3, 10, 3),
+            child: icon,
+          ),
+        );
+      }
+      markerPadding = EdgeInsets.zero;
     } else if (ordered) {
       marker = Text(
         '$index.',
         style: _bodyStyle(scheme).copyWith(color: scheme.onSurfaceVariant),
       );
+      markerPadding = const EdgeInsets.only(top: 1, right: 8);
     } else {
       marker = Text('•', style: _bodyStyle(scheme));
+      markerPadding = const EdgeInsets.only(top: 1, right: 8);
     }
 
     final bodyStyle = done
@@ -292,7 +323,7 @@ class NoteView extends StatelessWidget {
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Padding(
-            padding: const EdgeInsets.only(top: 1, right: 8),
+            padding: markerPadding,
             child: marker,
           ),
           Expanded(
@@ -661,4 +692,14 @@ class NoteView extends StatelessWidget {
     }
     return spans;
   }
+}
+
+/// 按正文顺序给任务清单的勾选框编号。
+///
+/// 只有真的带勾选框的列表项才占号；调用方（笔记页）用同一个序号去
+/// Markdown 源码里定位要改的那一行 `[ ]` / `[x]`。
+class _CheckboxCounter {
+  int _next = 0;
+
+  int next() => _next++;
 }

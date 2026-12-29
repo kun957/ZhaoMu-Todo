@@ -222,6 +222,32 @@ void main() {
       expect(after.notes, '低脂的', reason: '存笔记不能把备注写没');
     });
 
+    testWidgets('预览态点勾选框，立即把勾存进库', (tester) async {
+      final task = await seed(noteMarkdown: '- [ ] 抓 trace\n- 普通项\n');
+      final container = makeContainer();
+
+      await tester.pumpWidget(
+        wrap(
+          container,
+          TaskNotePage(
+            taskId: task.id,
+            initialTitle: task.title,
+            initialMarkdown: task.noteMarkdown ?? '',
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      await tester.tap(find.byIcon(Icons.check_box_outline_blank));
+      await tester.pumpAndSettle();
+
+      final after = await (db.select(db.tasks)).getSingle();
+      // 落库时仓库会 trim（既有行为），所以比的是去掉首尾空白的正文
+      expect(after.noteMarkdown!.trim(), '- [x] 抓 trace\n- 普通项');
+      // 界面上也换成已勾选的样子
+      expect(find.byIcon(Icons.check_box), findsOneWidget);
+    });
+
     testWidgets('还没写过笔记时先显示空状态', (tester) async {
       final task = await seed();
       final container = makeContainer();

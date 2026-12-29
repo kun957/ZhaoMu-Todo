@@ -266,6 +266,27 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
     }
   }
 
+  /// 预览态点勾选框：把正文里第 N 个 `[ ]` / `[x]` 翻过来，立即保存。
+  ///
+  /// 预览态下 [_onChanged] 会忽略程序性的文本改动（它只认用户敲的字），
+  /// 所以这里自己置脏、自己入队保存，不然勾完一退页面就丢了。
+  void _toggleChecklist(int occurrence) {
+    final updated =
+        MarkdownEditing.toggleChecklist(_controller.text, occurrence);
+    if (updated == null) return;
+    final value = _controller.value;
+    _controller.value = value.copyWith(
+      text: updated,
+      selection: TextSelection.collapsed(
+        offset: (value.selection.isValid ? value.selection.start : 0)
+            .clamp(0, updated.length),
+      ),
+      composing: TextRange.empty,
+    );
+    setState(() => _dirty = true);
+    _queueSave();
+  }
+
   /// 等新视图完成布局后，把滚动位置挪回切换前的 offset。
   ///
   /// 首帧的 `maxScrollExtent` 可能还是 0（文本和图片刚进布局），所以先等几帧
@@ -699,6 +720,7 @@ class _TaskNotePageState extends ConsumerState<TaskNotePage> {
                           imageProviderBuilder: widget.imageProviderBuilder,
                           revision: _revision,
                           pendingImages: _pendingImages,
+                          onToggleCheck: _toggleChecklist,
                         )
                       : _EmptyNote(onStartWriting: _toggleEditing),
             ),

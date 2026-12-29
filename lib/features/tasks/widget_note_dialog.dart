@@ -174,6 +174,24 @@ class _WidgetNoteDialogState extends State<WidgetNoteDialog> {
     }
   }
 
+  /// 预览态点勾选框：把正文里第 N 个 `[ ]` / `[x]` 翻过来。
+  ///
+  /// 弹窗不即存：改动落在控制器里，点「完成」时随正文一起交回。
+  void _toggleChecklist(int occurrence) {
+    final updated =
+        MarkdownEditing.toggleChecklist(_controller.text, occurrence);
+    if (updated == null) return;
+    final value = _controller.value;
+    _controller.value = value.copyWith(
+      text: updated,
+      selection: TextSelection.collapsed(
+        offset: (value.selection.isValid ? value.selection.start : 0)
+            .clamp(0, updated.length),
+      ),
+      composing: TextRange.empty,
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
@@ -231,7 +249,8 @@ class _WidgetNoteDialogState extends State<WidgetNoteDialog> {
                               : NoteView(
                                   source: _controller.text,
                                   attachmentsDir: widget.directory,
-                                  imageProviderBuilder: _image))),
+                                  imageProviderBuilder: _image,
+                                   onToggleCheck: _toggleChecklist))),
               if (_editing)
                 NoteFormatToolbar(
                     controller: _controller,

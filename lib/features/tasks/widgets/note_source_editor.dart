@@ -147,6 +147,31 @@ class MarkdownHighlightingController extends TextEditingController {
 class MarkdownEditing {
   const MarkdownEditing._();
 
+  /// 任务清单行：可选缩进 + 列表标记 + `[ ]` / `[x]`。
+  static final RegExp _taskItem =
+      RegExp(r'^([ \t]*(?:[-*+]|\d+[.)])[ \t]+)\[([ xX])\]');
+
+  /// 把正文里第 [occurrence] 个（从 0 数）任务清单项的勾选状态翻一下。
+  ///
+  /// 返回新的正文；序号越界或没找到时返回 null。编号方式和 `NoteView`
+  /// 一致：按正文顺序数，只有真的是 `- [ ]` / `- [x]` 的行才占号，
+  /// 这样预览里点第几颗框、改的就是源码里第几行。
+  static String? toggleChecklist(String source, int occurrence) {
+    final lines = source.split('\n');
+    var seen = 0;
+    for (var i = 0; i < lines.length; i++) {
+      final match = _taskItem.matchAsPrefix(lines[i]);
+      if (match == null) continue;
+      if (seen++ != occurrence) continue;
+      final checked = match.group(2)!.toLowerCase() == 'x';
+      // matchAsPrefix 从行首匹配，start 恒为 0；前缀原样保留（含缩进）。
+      lines[i] = '${match.group(1)}[${checked ? ' ' : 'x'}]'
+          '${lines[i].substring(match.end)}';
+      return lines.join('\n');
+    }
+    return null;
+  }
+
   /// 用 [before] / [after] 包住选区（没选区就插入一对空标记，光标落中间）。
   static void wrap(TextEditingController c, String before, String after) {
     final value = c.value;
