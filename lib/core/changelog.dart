@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.64';
+const String kAppVersion = '0.19.65';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 145;
+const int kAppBuild = 146;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,31 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.65',
+    date: '2026-12-29',
+    title: '遗留待办可以自动移到今天了',
+    summary: '不想每天手动点「移到今天」的话，在设置里打开一个开关，剩下的交给 App。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '「设置 → 每日遗留提醒」多了一档「自动移到今天」：打开后每天第一次打开 App 时，'
+        '今天之前没做完的待办自动挪进今天的列表，只留一条「已把 N 条遗留待办移到今天」的提示，'
+        '不再弹卡片问要不要挪。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '桌面小组件也会自动跟上：系统定时刷新卡片时，开着「自动移到今天」就把逾期的遗留'
+        '顺手挪到今天，不用等打开 App 卡片才消掉红色。一天只自动处理一次，'
+        '当天故意记在昨天、想留着自己处理的待办不会被挪走。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '「每日遗留提醒」改成点开三选一：每天问我 / 自动移到今天 / 不提醒。'
+        '原来的开关对应「每天问我」，行为不变。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.64',
     date: '2026-12-29',

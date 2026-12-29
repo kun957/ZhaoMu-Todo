@@ -291,7 +291,7 @@ void main() {
     await captureGolden(tester, 'catch_up_picker');
   });
 
-  testWidgets('preview: 设置页的「每日遗留提醒」开关', (tester) async {
+  testWidgets('preview: 设置页的「每日遗留提醒」入口', (tester) async {
     debugDefaultTargetPlatformOverride = TargetPlatform.windows;
     tester.view.physicalSize = const Size(400 * 2, 860 * 2);
     tester.view.devicePixelRatio = 2;
@@ -310,7 +310,7 @@ void main() {
       ),
     );
     await tester.pumpAndSettle();
-    await tester.drag(find.byType(ListView), const Offset(0, -520));
+    await tester.drag(find.byType(ListView), const Offset(0, -450));
     await tester.pumpAndSettle();
     await captureGolden(tester, 'settings_catch_up');
   });

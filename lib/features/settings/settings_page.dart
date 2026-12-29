@@ -1193,28 +1193,105 @@ class _AboutTile extends ConsumerWidget {
     );
   }
 }
-/// 「每日遗留提醒」开关。
+/// 「每日遗留提醒」入口：点开三选一——每天问我 / 自动移到今天 / 不提醒。
 ///
-/// 关掉之后首页就不再问「昨天的活要不要挪到今天」，适合习惯让任务停在
-/// 原日期、自己决定什么时候补的人。
+/// 以前只是一个开关：关掉之后首页就不再问「昨天的活要不要挪到今天」，
+/// 适合习惯让任务停在原日期、自己决定什么时候补的人。现在多了一档
+/// 「自动移到今天」：打开 App 时直接把遗留挪走，不再弹卡片询问。
 class _CatchUpTile extends ConsumerWidget {
   const _CatchUpTile();
 
   @override
   Widget build(BuildContext context, WidgetRef ref) {
     final settings = ref.watch(catchUpSettingsProvider);
-    return SwitchListTile(
-      secondary: const Icon(Icons.wb_twilight),
+    final subtitle = !settings.enabled
+        ? '已关闭'
+        : switch (settings.mode) {
+            CatchUpMode.prompt => '每天第一次打开时，提示没做完的待办',
+            CatchUpMode.auto => '打开 App 时自动把遗留待办移到今天',
+          };
+    return ListTile(
+      leading: const Icon(Icons.wb_twilight),
       title: const Text('每日遗留提醒'),
-      subtitle: Text(
-        settings.enabled ? '每天第一次打开时，提示没做完的待办' : '已关闭',
-      ),
-      value: settings.enabled,
-      onChanged: (value) =>
-          ref.read(catchUpSettingsProvider.notifier).setEnabled(value),
+      subtitle: Text(subtitle),
+      trailing: const Icon(Icons.chevron_right),
+      onTap: () => _pick(context, ref),
     );
   }
+
+  Future<void> _pick(BuildContext context, WidgetRef ref) async {
+    final theme = Theme.of(context);
+    final settings = ref.read(catchUpSettingsProvider);
+    final current = settings.enabled ? settings.mode : _CatchUpChoice.off;
+    final choice = await showModalBottomSheet<_CatchUpChoice>(
+      context: context,
+      showDragHandle: true,
+      builder: (context) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.stretch,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 0, 20, 2),
+              child: Text('每日遗留提醒', style: theme.textTheme.titleMedium),
+            ),
+            const Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, 6),
+              child: Text('昨天没做完的待办，第二天怎么处理？'),
+            ),
+            for (final option in _options)
+              ListTile(
+                leading: Icon(option.$3),
+                title: Text(option.$1),
+                subtitle: Text(option.$2),
+                trailing: option.$4 == current
+                    ? Icon(Icons.check, color: theme.colorScheme.primary)
+                    : null,
+                onTap: () => Navigator.of(context).pop(option.$4),
+              ),
+            const SizedBox(height: 8),
+          ],
+        ),
+      ),
+    );
+    // 用户直接关掉面板（pop 回来 null）就什么都不改。
+    if (choice == null) return;
+    final notifier = ref.read(catchUpSettingsProvider.notifier);
+    if (choice == _CatchUpChoice.off) {
+      await notifier.setEnabled(false);
+      return;
+    }
+    if (!settings.enabled) await notifier.setEnabled(true);
+    await notifier.setMode(
+      choice == _CatchUpChoice.auto ? CatchUpMode.auto : CatchUpMode.prompt,
+    );
+  }
+
+  static const List<(String, String, IconData, _CatchUpChoice)> _options = [
+    (
+      '每天问我',
+      '打开 App 时浮出卡片，由我决定挪不挪',
+      Icons.help_outline,
+      _CatchUpChoice.prompt,
+    ),
+    (
+      '自动移到今天',
+      '打开 App 时直接挪到今天，不再询问；桌面小组件也会自动跟上',
+      Icons.flash_on,
+      _CatchUpChoice.auto,
+    ),
+    (
+      '不提醒',
+      '遗留待办保持原日期，由我自己处理',
+      Icons.notifications_off_outlined,
+      _CatchUpChoice.off,
+    ),
+  ];
 }
+
+/// 设置面板里的三个选项。「不提醒」不属于 [CatchUpMode]
+/// （模式只在开关开着时才有意义），所以单独列一档。
+enum _CatchUpChoice { off, prompt, auto }
 
 /// 开机自启开关：状态存在系统里（注册表 / LaunchAgents），每次进来重新读。
 class _AutoStartTile extends StatefulWidget {

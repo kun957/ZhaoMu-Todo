@@ -65,6 +65,37 @@ void main() {
         );
   }
 
+  ProviderContainer makeContainer({SharedPreferences? preferences}) {
+    final container = ProviderContainer(
+      overrides: [
+        databaseProvider.overrideWith((ref) => db),
+        sharedPreferencesProvider.overrideWithValue(preferences ?? prefs),
+        todayProvider.overrideWith((ref) => _today),
+      ],
+    );
+    addTearDown(container.dispose);
+    return container;
+  }
+
+  Widget wrap(ProviderContainer container) => UncontrolledProviderScope(
+        container: container,
+        child: MaterialApp(
+          theme: AppTheme.light(),
+          home: const Scaffold(
+            body: Stack(
+              children: [
+                Positioned(
+                  top: 6,
+                  left: 12,
+                  right: 12,
+                  child: CatchUpPrompt(),
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+
   group('纯规则', () {
     test('开关关掉、没有遗留、今天已经提醒过，都不该再弹', () {
       expect(
@@ -246,37 +277,6 @@ void main() {
   });
 
   group('首页卡片', () {
-    ProviderContainer makeContainer({SharedPreferences? preferences}) {
-      final container = ProviderContainer(
-        overrides: [
-          databaseProvider.overrideWith((ref) => db),
-          sharedPreferencesProvider.overrideWithValue(preferences ?? prefs),
-          todayProvider.overrideWith((ref) => _today),
-        ],
-      );
-      addTearDown(container.dispose);
-      return container;
-    }
-
-    Widget wrap(ProviderContainer container) => UncontrolledProviderScope(
-          container: container,
-          child: MaterialApp(
-            theme: AppTheme.light(),
-            home: const Scaffold(
-              body: Stack(
-                children: [
-                  Positioned(
-                    top: 6,
-                    left: 12,
-                    right: 12,
-                    child: CatchUpPrompt(),
-                  ),
-                ],
-              ),
-            ),
-          ),
-        );
-
     testWidgets('昨天有遗留时浮出提醒，点「全部移到今天」全部挪走', (tester) async {
       await addTask(id: 'a', title: '写周报', due: _yesterday);
       await addTask(id: 'b', title: '回邮件', due: _yesterday, sortOrder: 2000);
@@ -531,6 +531,144 @@ void main() {
 
       expect(find.textContaining('尚未完成'), findsNothing);
       expect(disabledPrefs.getBool(CatchUpController.enabledKey), isFalse);
+    });
+  });
+
+  group('自动移到今天', () {
+    Future<SharedPreferences> autoPrefs({bool enabled = true}) async {
+      SharedPreferences.setMockInitialValues({
+        CatchUpController.modeKey: 'auto',
+        if (!enabled) CatchUpController.enabledKey: false,
+      });
+      return SharedPreferences.getInstance();
+    }
+
+    test('模式落盘，重开能读回来；改开关、记日子都不丢模式', () async {
+      final controller = CatchUpController(prefs);
+      expect(controller.state.mode, CatchUpMode.prompt, reason: '默认还是「每天问我」');
+
+      await controller.setMode(CatchUpMode.auto);
+      expect(prefs.getString(CatchUpController.modeKey), 'auto');
+      expect(CatchUpController(prefs).state.mode, CatchUpMode.auto);
+
+      await controller.setEnabled(false);
+      expect(CatchUpController(prefs).state.mode, CatchUpMode.auto,
+          reason: '关开关不该把模式弄丢');
+      await controller.markPrompted(_today);
+      expect(CatchUpController(prefs).state.mode, CatchUpMode.auto);
+
+      // 认不出来的名字退回默认，不会让小组件或首页行为错乱。
+      expect(CatchUpMode.parse('whatever'), CatchUpMode.prompt);
+      expect(CatchUpMode.parse(null), CatchUpMode.prompt);
+      expect(CatchUpMode.parse('auto'), CatchUpMode.auto);
+    });
+
+    testWidgets('有遗留时不弹卡片，直接挪走并提示', (tester) async {
+      await addTask(id: 'a', title: '写周报', due: _yesterday);
+      await addTask(id: 'b', title: '回邮件', due: _yesterday, sortOrder: 2000);
+
+      final auto = await autoPrefs();
+      final container = makeContainer(preferences: auto);
+      await tester.pumpWidget(wrap(container));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('尚未完成'), findsNothing,
+          reason: '自动模式不再弹提醒卡片');
+      expect(find.text('全部移到今天'), findsNothing);
+      expect(find.text('已把 2 条遗留待办移到今天'), findsOneWidget);
+
+      final rows = await db.select(db.tasks).get();
+      expect(rows.every((t) => isSameDay(t.dueAt!, _today)), isTrue);
+      expect(auto.getString(CatchUpController.promptedDayKey), '2026-11-19',
+          reason: '自动处理也要记「今天动过手」');
+    });
+
+    testWidgets('没有遗留也记「今天处理过」，之后新建的逾期不再被挪', (tester) async {
+      await addTask(id: 't', title: '今天的', due: _today);
+
+      final auto = await autoPrefs();
+      final container = makeContainer(preferences: auto);
+      await tester.pumpWidget(wrap(container));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('已把'), findsNothing);
+      expect(auto.getString(CatchUpController.promptedDayKey), '2026-11-19',
+          reason: '当天第一帧就要记账，防止稍后误挪');
+
+      // 用户当天故意新建一条「昨天」的待办：额度已用掉，不该被自动挪走。
+      await addTask(id: 'late', title: '故意记在昨天', due: _yesterday);
+      await tester.pumpAndSettle();
+
+      final rows = {for (final t in await db.select(db.tasks).get()) t.id: t};
+      expect(rows['late']!.dueAt, _yesterday);
+      expect(find.textContaining('已把'), findsNothing);
+    });
+
+    testWidgets('今天已经处理过就不再动', (tester) async {
+      await addTask(id: 'a', title: '写周报', due: _yesterday);
+
+      final container = makeContainer(preferences: await autoPrefs());
+      await container
+          .read(catchUpSettingsProvider.notifier)
+          .markPrompted(_today);
+
+      await tester.pumpWidget(wrap(container));
+      await tester.pumpAndSettle();
+
+      final rows = await db.select(db.tasks).get();
+      expect(rows.single.dueAt, _yesterday);
+      expect(find.textContaining('已把'), findsNothing);
+    });
+
+    testWidgets('总开关关掉时自动模式也不动', (tester) async {
+      await addTask(id: 'a', title: '写周报', due: _yesterday);
+
+      final container =
+          makeContainer(preferences: await autoPrefs(enabled: false));
+      await tester.pumpWidget(wrap(container));
+      await tester.pumpAndSettle();
+
+      final rows = await db.select(db.tasks).get();
+      expect(rows.single.dueAt, _yesterday);
+      expect(find.textContaining('已把'), findsNothing);
+    });
+
+    testWidgets('停在别的 tab 也照挪：自动模式不看「看不看得见」', (tester) async {
+      await addTask(id: 'a', title: '写周报', due: _yesterday);
+
+      final container = makeContainer(preferences: await autoPrefs());
+      final tab = ValueNotifier<int>(1); // 1 = 停在日历页
+      addTearDown(tab.dispose);
+
+      await tester.pumpWidget(
+        UncontrolledProviderScope(
+          container: container,
+          child: MaterialApp(
+            theme: AppTheme.light(),
+            home: Scaffold(
+              body: ValueListenableBuilder<int>(
+                valueListenable: tab,
+                builder: (context, index, _) => IndexedStack(
+                  index: index,
+                  children: const [
+                    Align(
+                      alignment: Alignment.topCenter,
+                      child: CatchUpPrompt(),
+                    ),
+                    Center(child: Text('日历页')),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+
+      // 提醒卡片模式下这里必须按兵不动；自动模式挪数据是数据层的事，
+      // 用户半夜挂在后台、停在别的 tab 时也该照挪。
+      final rows = await db.select(db.tasks).get();
+      expect(rows.single.dueAt, _today);
     });
   });
 }

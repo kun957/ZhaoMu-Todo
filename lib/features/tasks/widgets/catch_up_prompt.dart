@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter_riverpod/flutter_riverpod.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -18,6 +20,9 @@ import '../task_providers.dart';
 /// 但「画完」得是**用户真看得见**的那一帧：首页在 IndexedStack 里一直会被
 /// build，停在别的 tab、或被别的页面盖住时也照样重建。那种时候不记账，
 /// 否则当天这次提醒就被悄悄消耗掉了（第二天早上冷启动什么都不弹）。
+///
+/// 设置里切成「自动移到今天」后卡片不再出现：[_autoMoveToday] 在当天
+/// 第一帧直接把遗留挪走，只留一条轻提示。
 class CatchUpPrompt extends ConsumerStatefulWidget {
   const CatchUpPrompt({super.key});
 
@@ -35,6 +40,9 @@ class _CatchUpPromptState extends ConsumerState<CatchUpPrompt> {
   /// 不能因为昨天点过「今日不再提醒」就一直闭嘴。
   DateTime? _handledFor;
 
+  /// 自动模式下已经安排过移动的是哪一天。防止同一天的多帧重复触发。
+  DateTime? _autoMovedFor;
+
   bool _handledOn(DateTime day) =>
       _handledFor != null && isSameDay(_handledFor!, day);
 
@@ -48,18 +56,34 @@ class _CatchUpPromptState extends ConsumerState<CatchUpPrompt> {
     final today = ref.watch(todayProvider);
     final selected = ref.watch(selectedDateProvider);
     final settings = ref.watch(catchUpSettingsProvider);
-    final overdue =
-        ref.watch(overdueTasksProvider).valueOrNull ?? const <Task>[];
+    final overdueAsync = ref.watch(overdueTasksProvider);
+    final overdue = overdueAsync.valueOrNull ?? const <Task>[];
 
-    // 卡片是不是真的画在用户眼前。两个来源都会订阅：
-    // 切回首页（IndexedStack 换 index）或关掉盖在上面的页面时，
-    // 这里会跟着重建，提醒就不会被「看不见的那几帧」白白用掉。
-    final observable = catchUpIsObservable(
-      tabVisible: Visibility.of(context),
-      routeCurrent: ModalRoute.of(context)?.isCurrent ?? true,
-    );
+    // 自动模式：不画卡片，当天第一次拿到遗留名单就直接挪。
+    //
+    // 这里**不看**「卡片可不可见」「选中的是哪一天」——挪数据是数据层的事，
+    // 用户半夜停在别的 tab、甚至 App 挂在后台时也该照挪，不能像提醒卡片
+    // 那样等「用户真看得见」。只等流吐出第一帧：第一帧还没数据时记账，
+    // 等于把当天唯一一次额度浪费在空名单上。
+    if (settings.enabled &&
+        settings.mode == CatchUpMode.auto &&
+        !settings.promptedOnDay(today) &&
+        overdueAsync.hasValue &&
+        (_autoMovedFor == null || !isSameDay(_autoMovedFor!, today))) {
+      _autoMovedFor = today;
+      final tasks = List<Task>.of(overdue);
+      debugPrint(
+        '[catchup] 自动模式：${_dayLabel(today)} 处理遗留 ${tasks.length} 条',
+      );
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!mounted) return;
+        unawaited(_autoMoveToday(tasks, today));
+      });
+    }
 
-    final canOffer = observable &&
+    // 卡片只属于「每天问我」模式；自动模式下整段跳过。
+    final canOffer = settings.mode == CatchUpMode.prompt &&
+        observableFor(context) &&
         !_handledOn(today) &&
         isSameDay(selected, today) &&
         shouldOfferCatchUp(
@@ -83,6 +107,7 @@ class _CatchUpPromptState extends ConsumerState<CatchUpPrompt> {
 
     final visible = !_handledOn(today) &&
         settings.enabled &&
+        settings.mode == CatchUpMode.prompt &&
         isSameDay(selected, today) &&
         _shownFor != null &&
         isSameDay(_shownFor!, today) &&
@@ -103,6 +128,32 @@ class _CatchUpPromptState extends ConsumerState<CatchUpPrompt> {
       onOpenPicker: () => _openPicker(overdue),
       onSnooze: () => setState(() => _handledFor = today),
     );
+  }
+
+  /// 卡片是不是真的画在用户眼前。两个来源都会订阅：
+  /// 切回首页（IndexedStack 换 index）或关掉盖在上面的页面时，
+  /// 这里会跟着重建，提醒就不会被「看不见的那几帧」白白用掉。
+  bool observableFor(BuildContext context) => catchUpIsObservable(
+        tabVisible: Visibility.of(context),
+        routeCurrent: ModalRoute.of(context)?.isCurrent ?? true,
+      );
+
+  /// 自动模式：把遗留待办一次性挪到今天，并记下「今天处理过」。
+  ///
+  /// 先记账再挪：就算挪动中途出错，同一天也不再反复触发——重复弹错
+  /// 比「今天没挪成」更烦人，出错只打日志。
+  Future<void> _autoMoveToday(List<Task> tasks, DateTime day) async {
+    await ref.read(catchUpSettingsProvider.notifier).markPrompted(day);
+    if (tasks.isEmpty) return;
+    try {
+      final moved = await ref
+          .read(taskRepositoryProvider)
+          .moveToDay(tasks.map((t) => t.id), day);
+      if (!mounted) return;
+      if (moved > 0) _toast('已把 $moved 条遗留待办移到今天');
+    } catch (error) {
+      debugPrint('[catchup] 自动移到今天失败：$error');
+    }
   }
 
   /// 一键把全部遗留待办挪到今天。

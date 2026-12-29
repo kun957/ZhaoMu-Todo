@@ -33,6 +33,7 @@ import android.widget.Toast
  * * App 内数据一改（Dart 侧监听 drift 的 tableUpdates，通过 MethodChannel 调 [refreshAll]）；
  * * 用户添加 / 改变小组件尺寸（系统回调，强制重建一次外壳）；
  * * 系统每 30 分钟的定时刷新（兜底，主要防「过了零点还显示昨天」）；
+ *   这一次还顺手做「自动移到今天」——App 没启动时卡片也能自己消掉逾期；
  * * 在桌面上勾掉一条、或者切换了排序方式之后（立刻重画）。
  */
 class TodoWidgetProvider : AppWidgetProvider() {
@@ -42,6 +43,10 @@ class TodoWidgetProvider : AppWidgetProvider() {
         appWidgetManager: AppWidgetManager,
         appWidgetIds: IntArray,
     ) {
+        // 系统驱动的刷新（定时 / 开机 / 添加卡片）才是「自动移到今天」的时机：
+        // 用户没打开 App 时卡片也能消掉逾期。只在设置里选了自动模式、
+        // 且当天还没处理过时才动数据，见 TodoWidgetData.autoMoveOverdueToToday。
+        TodoWidgetData.autoMoveOverdueToToday(context)
         // 这里必须重建：系统刚添加小组件、或者手机重启/桌面重启之后，
         // 桌面上显示的是 initialLayout（列表还没跟数据源绑定），只发数据变更通知
         // 是画不出来的。

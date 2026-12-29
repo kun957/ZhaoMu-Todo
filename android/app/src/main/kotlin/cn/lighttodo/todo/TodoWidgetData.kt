@@ -531,6 +531,104 @@ object TodoWidgetData {
         return mapOf("changed" to changed, "completed" to ids.toList())
     }
 
+    // ------------------------------------------------------------ 跨天遗留自动移动
+
+    /**
+     * Flutter shared_preferences 在 Android 上的落盘文件名和键前缀（插件的固定约定）。
+     *
+     * 「每日遗留提醒」的开关和模式归 Dart 侧管，小组件不另存一份镜像，
+     * 系统刷新卡片时直接读这个文件：用户关掉开关，下一次刷新就停手，
+     * 不用等 App 把设置推过来。小组件回调跑在 App 进程里，读的是同一份
+     * SharedPreferences 缓存；进程被系统拉起来重画时读到的也是已落盘的值。
+     */
+    private const val FLUTTER_PREFS_NAME = "FlutterSharedPreferences"
+    private const val FLUTTER_KEY_CATCH_UP_ENABLED = "flutter.catch_up_enabled"
+    private const val FLUTTER_KEY_CATCH_UP_MODE = "flutter.catch_up_mode"
+
+    /** 小组件上一次执行「自动移到今天」的自然日（yyyy-MM-dd），和 Dart 侧同格式。 */
+    private const val KEY_AUTO_MOVED_DAY = "auto_moved_day"
+
+    /** 用户是否在 App 里选了「自动移到今天」（总开关开着 + 模式是 auto）。 */
+    private fun autoCatchUpOn(context: Context): Boolean {
+        val flutter =
+            context.getSharedPreferences(FLUTTER_PREFS_NAME, Context.MODE_PRIVATE)
+        return flutter.getBoolean(FLUTTER_KEY_CATCH_UP_ENABLED, true) &&
+            flutter.getString(FLUTTER_KEY_CATCH_UP_MODE, "prompt") == "auto"
+    }
+
+    /**
+     * 「自动移到今天」模式下，把全部遗留待办挪到今天；返回挪走的条数。
+     *
+     * 为什么要小组件这边也做一份：App 进程过了零点可能根本不在跑，只等
+     * Dart 侧挪的话，卡片上的「逾期」要红到用户下次打开 App。系统至少每
+     * 30 分钟刷新一次卡片（见 widget_todo_info.xml），顺手在这里处理掉。
+     *
+     * 和 App 侧同一条规矩——**一个自然日只动一次手**：当天第一次刷新就
+     * 处理完并记下日子，之后用户故意新建一条「昨天」的待办不会被挪走。
+     * 挪动的字段和 [TaskRepository.moveToDay] 完全对齐（due_at / sort_order /
+     * updated_at），重复任务不受影响——「下一次」只在完成时生成，跟日期无关。
+     */
+    fun autoMoveOverdueToToday(context: Context): Int {
+        if (!autoCatchUpOn(context)) return 0
+        val prefs = prefs(context)
+        val dayLabel = todayLabel()
+        if (prefs.getString(KEY_AUTO_MOVED_DAY, null) == dayLabel) return 0
+        // 先记日子再动数据：哪怕一条都没挪，今天也算「处理过了」。
+        prefs.edit().putString(KEY_AUTO_MOVED_DAY, dayLabel).apply()
+
+        val pending = withDb(context) { db -> overdueIds(db).size } ?: 0
+        if (pending == 0) return 0
+
+        var moved = 0
+        val done = write(context, spaceRevision(context)) { db ->
+            moved = moveOverdueToToday(db)
+            true
+        }
+        return if (done) moved else 0
+    }
+
+    /** 本地时区的今天 00:00 之前的未完成待办，按日期升序（和 Dart 的 watchOverdueBefore 一致）。 */
+    private fun overdueIds(db: SQLiteDatabase): List<String> = db.rawQuery(
+        "SELECT id FROM tasks WHERE deleted = 0 AND done = 0 AND due_at IS NOT NULL " +
+            "AND due_at < ${startOfDay() / 1000} ORDER BY due_at ASC, created_at ASC", null,
+    ).use { cursor -> buildList { while (cursor.moveToNext()) add(cursor.getString(0)) } }
+
+    /** 逐条改到今天末尾，每档 1000，对齐 TaskRepository.moveToDay 的排法。 */
+    private fun moveOverdueToToday(db: SQLiteDatabase): Int {
+        val ids = overdueIds(db)
+        if (ids.isEmpty()) return 0
+        val today = startOfDay() / 1000
+        val tomorrow = startOfDay(1) / 1000
+        var order = db.rawQuery(
+            "SELECT COALESCE(MAX(sort_order), 0) FROM tasks " +
+                "WHERE deleted = 0 AND due_at >= $today AND due_at < $tomorrow", null,
+        ).use { it.moveToFirst(); it.getDouble(0) } + 1000.0
+        val now = System.currentTimeMillis() / 1000
+        var moved = 0
+        for (id in ids) {
+            val values = ContentValues().apply {
+                put("due_at", today)
+                put("sort_order", order)
+                put("updated_at", now)
+            }
+            if (db.update("tasks", values, "id = ? AND deleted = 0 AND done = 0", arrayOf(id)) == 1) {
+                moved++
+                order += 1000.0
+            }
+        }
+        return moved
+    }
+
+    /** `yyyy-MM-dd`，人肉排查偏好文件时一眼能看懂，和 Dart 侧 [_formatDay] 同格式。 */
+    private fun todayLabel(): String {
+        val calendar = Calendar.getInstance()
+        return "%04d-%02d-%02d".format(
+            calendar.get(Calendar.YEAR),
+            calendar.get(Calendar.MONTH) + 1,
+            calendar.get(Calendar.DAY_OF_MONTH),
+        )
+    }
+
     // ------------------------------------------------------------ 排序方式
 
     /** 小组件当前按哪种方式排。没设置过就是 [SortMode.DEFAULT]。 */
