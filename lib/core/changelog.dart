@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.61';
+const String kAppVersion = '0.19.62';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 142;
+const int kAppBuild = 143;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,19 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.62',
+    date: '2026-12-24',
+    title: '拖动待办到屏幕边缘会自动滚动了',
+    summary: '和拖动标签分组一样，手指停在列表上下边缘附近就会自动滚动，方便把下面的待办拖上来。',
+    items: [
+      ChangeItem(
+        ChangeKind.improve,
+        '长按拖动待办调整顺序时，手指靠近列表上边缘或下边缘就会自动向上 / 向下滚动，'
+        '不用再先松手、滑到上面、再重新拖一遍（按标签分组、紧急程度分组和普通列表都支持）。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.61',
     date: '2026-12-22',

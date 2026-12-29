@@ -11,6 +11,7 @@ import 'delete_feedback.dart';
 import 'reorder_proxy.dart';
 import 'tag_group_header.dart';
 import 'tag_group_reorder.dart';
+import 'task_auto_scroll.dart';
 import 'task_tile.dart';
 
 /// 任务列表：未完成的排在上面、可以拖拽调整顺序；
@@ -96,8 +97,12 @@ class _TaskListViewState extends ConsumerState<TaskListView>
   /// [_pendingTile] 负责）里收集；build 末尾再拿它去收敛 [_justRestored]。
   final List<String> _renderedJustRestored = [];
 
+  /// 待办拖动时的边缘自动滚动（滚外层 CustomScrollView，跟分组拖动手感一致）。
+  final TaskDragAutoScroller _taskAutoScroller = TaskDragAutoScroller();
+
   @override
   void dispose() {
+    _taskAutoScroller.dispose();
     for (final transition in [
       ..._completions.values,
       ..._restorations.values
@@ -254,6 +259,8 @@ class _TaskListViewState extends ConsumerState<TaskListView>
               ? SliverReorderableList(
                   proxyDecorator: taskDragProxyDecorator,
                   itemCount: pending.length,
+                  onReorderStart: (_) => _taskAutoScroller.start(),
+                  onReorderEnd: (_) => _taskAutoScroller.stop(),
                   onReorderItem: (oldIndex, newIndex) {
                     final ids = pending.map((t) => t.id).toList();
                     final moved = ids.removeAt(oldIndex);
@@ -378,10 +385,13 @@ class _TaskListViewState extends ConsumerState<TaskListView>
       ),
     );
     if (!draggable) return tile;
-    return ReorderableDelayedDragStartListener(
+    return TaskDragPointerListener(
       key: ValueKey(task.id),
-      index: index,
-      child: tile,
+      autoScroller: _taskAutoScroller,
+      child: ReorderableDelayedDragStartListener(
+        index: index,
+        child: tile,
+      ),
     );
   }
 
@@ -422,6 +432,8 @@ class _TaskListViewState extends ConsumerState<TaskListView>
               ? SliverReorderableList(
                   proxyDecorator: taskDragProxyDecorator,
                   itemCount: items.length,
+                  onReorderStart: (_) => _taskAutoScroller.start(),
+                  onReorderEnd: (_) => _taskAutoScroller.stop(),
                   onReorderItem: (oldIndex, newIndex) {
                     final ids = [for (final task in items) task.id];
                     final moved = ids.removeAt(oldIndex);
@@ -542,6 +554,7 @@ class _TaskListViewState extends ConsumerState<TaskListView>
   }) {
     final key = group.tag ?? '__untagged__';
     final tasks = group.tasks;
+    final taskAutoScroller = _taskAutoScroller;
 
     Widget run({
       required String keyName,
@@ -556,6 +569,8 @@ class _TaskListViewState extends ConsumerState<TaskListView>
           padding: EdgeInsets.zero,
           buildDefaultDragHandles: false,
           itemCount: items.length,
+          onReorderStart: (_) => taskAutoScroller.start(),
+          onReorderEnd: (_) => taskAutoScroller.stop(),
           onReorderItem: onReorder,
           itemBuilder: (context, index) => _pendingTile(
             items[index],

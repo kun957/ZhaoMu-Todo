@@ -13,6 +13,7 @@ import 'widgets/delete_feedback.dart';
 import 'widgets/reorder_proxy.dart';
 import 'widgets/tag_group_header.dart';
 import 'widgets/tag_group_reorder.dart';
+import 'widgets/task_auto_scroll.dart';
 import 'widgets/task_sort_button.dart';
 import 'widgets/task_tile.dart';
 
@@ -190,55 +191,67 @@ class AllTasksPage extends ConsumerWidget {
       groups.putIfAbsent(task.priority, () => <Task>[]).add(task);
     }
 
-    final slivers = <Widget>[];
-    for (final priority in const [2, 1, 0]) {
-      final items = groups[priority];
-      if (items == null || items.isEmpty) continue;
-      slivers.add(
-        SliverToBoxAdapter(
-          key: ValueKey('all-priority-header-$priority'),
-          child: _PriorityGroupHeader(priority: priority, count: items.length),
-        ),
-      );
-      slivers.add(
-        SliverPadding(
-          key: ValueKey('all-priority-list-$priority'),
-          padding: const EdgeInsets.symmetric(horizontal: 16),
-          sliver: SliverReorderableList(
-            proxyDecorator: taskDragProxyDecorator,
-            itemCount: items.length,
-            onReorderItem: (oldIndex, newIndex) {
-              final ids = [for (final task in items) task.id];
-              final moved = ids.removeAt(oldIndex);
-              ids.insert(newIndex, moved);
-              unawaited(
-                repository.reorderPriorityGroup(
-                  priority: priority,
-                  orderedIds: ids,
+    return TaskDragAutoScrollScope(
+      child: Builder(
+        builder: (context) {
+          final slivers = <Widget>[];
+          for (final priority in const [2, 1, 0]) {
+            final items = groups[priority];
+            if (items == null || items.isEmpty) continue;
+            slivers.add(
+              SliverToBoxAdapter(
+                key: ValueKey('all-priority-header-$priority'),
+                child: _PriorityGroupHeader(priority: priority, count: items.length),
+              ),
+            );
+            slivers.add(
+              SliverPadding(
+                key: ValueKey('all-priority-list-$priority'),
+                padding: const EdgeInsets.symmetric(horizontal: 16),
+                sliver: SliverReorderableList(
+                  proxyDecorator: taskDragProxyDecorator,
+                  itemCount: items.length,
+                  onReorderStart: (_) =>
+                      TaskDragAutoScroller.of(context).start(),
+                  onReorderEnd: (_) => TaskDragAutoScroller.of(context).stop(),
+                  onReorderItem: (oldIndex, newIndex) {
+                    final ids = [for (final task in items) task.id];
+                    final moved = ids.removeAt(oldIndex);
+                    ids.insert(newIndex, moved);
+                    unawaited(
+                      repository.reorderPriorityGroup(
+                        priority: priority,
+                        orderedIds: ids,
+                      ),
+                    );
+                  },
+                  itemBuilder: (context, index) {
+                    final task = items[index];
+                    return TaskDragPointerListener(
+                      key: ValueKey(task.id),
+                      autoScroller: TaskDragAutoScroller.of(context),
+                      child: ReorderableDelayedDragStartListener(
+                        index: index,
+                        child: _tile(
+                          context,
+                          task,
+                          today,
+                          repository,
+                          TaskSortMode.priority,
+                        ),
+                      ),
+                    );
+                  },
                 ),
-              );
-            },
-            itemBuilder: (context, index) {
-              final task = items[index];
-              return ReorderableDelayedDragStartListener(
-                key: ValueKey(task.id),
-                index: index,
-                child: _tile(
-                  context,
-                  task,
-                  today,
-                  repository,
-                  TaskSortMode.priority,
-                ),
-              );
-            },
-          ),
-        ),
-      );
-      slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 18)));
-    }
-    slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 32)));
-    return CustomScrollView(slivers: slivers);
+              ),
+            );
+            slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 18)));
+          }
+          slivers.add(const SliverToBoxAdapter(child: SizedBox(height: 32)));
+          return CustomScrollView(slivers: slivers);
+        },
+      ),
+    );
   }
 
   /// 按标签分组：组头可长按拖动调整顺序，未分类固定最后。
@@ -260,11 +273,13 @@ class AllTasksPage extends ConsumerWidget {
     final wide = MediaQuery.sizeOf(context).width >= 900;
 
     Widget block(
+      BuildContext scopeContext,
       TaskTagGroup group, {
       Widget Function(Widget child)? wrapWithHandle,
     }) {
       final key = group.tag ?? '__untagged__';
       final tasks = group.tasks;
+      final autoScroller = TaskDragAutoScroller.of(scopeContext);
 
       // 组内可拖的列表：自定义写 tagRank（整组），紧急程度写 priorityRank
       // （按优先级拆段、段内可拖），和首页 / 收件箱共用同一份手动顺序。
@@ -281,21 +296,26 @@ class AllTasksPage extends ConsumerWidget {
             padding: EdgeInsets.zero,
             buildDefaultDragHandles: false,
             itemCount: items.length,
+            onReorderStart: (_) => autoScroller.start(),
+            onReorderEnd: (_) => autoScroller.stop(),
             onReorderItem: onReorder,
-            itemBuilder: (context, index) => ReorderableDelayedDragStartListener(
+            itemBuilder: (context, index) => TaskDragPointerListener(
               key: ValueKey(items[index].id),
-              index: index,
-              child: _tile(
-                context,
-                items[index],
-                today,
-                repository,
-                sortMode,
-                showTag: false,
-                metaText: _dueText(items[index].dueAt, today),
-                draggable: true,
-                dragIndex: index,
-                showDragHandle: wide,
+              autoScroller: autoScroller,
+              child: ReorderableDelayedDragStartListener(
+                index: index,
+                child: _tile(
+                  context,
+                  items[index],
+                  today,
+                  repository,
+                  sortMode,
+                  showTag: false,
+                  metaText: _dueText(items[index].dueAt, today),
+                  draggable: true,
+                  dragIndex: index,
+                  showDragHandle: wide,
+                ),
               ),
             ),
           );
@@ -369,40 +389,47 @@ class AllTasksPage extends ConsumerWidget {
       );
     }
 
-    return CustomScrollView(
-      slivers: [
-        if (named.isNotEmpty)
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-            sliver: TagGroupReorderSliver(
-              tags: namedNames,
-              onReorder: (oldIndex, newIndex) {
-                if (!canReorderGroups) return;
-                final after = [...namedNames];
-                final moved = after.removeAt(oldIndex);
-                after.insert(newIndex, moved);
-                final merged = mergeReorderedTagOrder(
-                  tagOrder,
-                  namedNames,
-                  after,
-                );
-                unawaited(
-                  ref.read(taskTagOrderProvider.notifier).save(merged),
-                );
-              },
-              itemBuilder: (context, index, wrapWithHandle) => block(
-                named[index],
-                wrapWithHandle: canReorderGroups ? wrapWithHandle : null,
+    return TaskDragAutoScrollScope(
+      child: Builder(
+        builder: (scopeContext) => CustomScrollView(
+          slivers: [
+            if (named.isNotEmpty)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                sliver: TagGroupReorderSliver(
+                  tags: namedNames,
+                  onReorder: (oldIndex, newIndex) {
+                    if (!canReorderGroups) return;
+                    final after = [...namedNames];
+                    final moved = after.removeAt(oldIndex);
+                    after.insert(newIndex, moved);
+                    final merged = mergeReorderedTagOrder(
+                      tagOrder,
+                      namedNames,
+                      after,
+                    );
+                    unawaited(
+                      ref.read(taskTagOrderProvider.notifier).save(merged),
+                    );
+                  },
+                  itemBuilder: (context, index, wrapWithHandle) => block(
+                    scopeContext,
+                    named[index],
+                    wrapWithHandle: canReorderGroups ? wrapWithHandle : null,
+                  ),
+                ),
               ),
-            ),
-          ),
-        for (final group in untagged)
-          SliverPadding(
-            padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
-            sliver: SliverToBoxAdapter(child: block(group)),
-          ),
-        const SliverToBoxAdapter(child: SizedBox(height: 32)),
-      ],
+            for (final group in untagged)
+              SliverPadding(
+                padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                sliver: SliverToBoxAdapter(
+                  child: block(scopeContext, group),
+                ),
+              ),
+            const SliverToBoxAdapter(child: SizedBox(height: 32)),
+          ],
+        ),
+      ),
     );
   }
 
