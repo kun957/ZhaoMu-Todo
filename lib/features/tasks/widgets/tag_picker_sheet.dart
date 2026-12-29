@@ -105,6 +105,8 @@ class _TagPickerPanelState extends ConsumerState<TagPickerPanel> {
     final renamed = await ref.read(taskRepositoryProvider).renameTag(oldName, next);
     if (!mounted || renamed == null) return;
     await ref.read(taskTagOrderProvider.notifier).renameTag(oldName, renamed);
+    // 折叠状态跟着改名走，别让这一组悄悄变回展开。
+    await ref.read(taskTagCollapsedProvider.notifier).renameTag(oldName, renamed);
     if (!mounted) return;
     if (sameTag(_selected, oldName)) {
       setState(() => _applySelected(renamed));
@@ -137,6 +139,8 @@ class _TagPickerPanelState extends ConsumerState<TagPickerPanel> {
     await ref.read(taskRepositoryProvider).deleteTag(tagName);
     if (!mounted) return;
     await ref.read(taskTagOrderProvider.notifier).removeTag(tagName);
+    if (!mounted) return;
+    await ref.read(taskTagCollapsedProvider.notifier).removeTag(tagName);
     if (!mounted) return;
     if (sameTag(_selected, tagName)) {
       setState(() => _applySelected(null));

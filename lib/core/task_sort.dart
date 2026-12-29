@@ -186,6 +186,72 @@ final taskTagOrderProvider =
   (ref) => TaskTagOrderController(ref.watch(sharedPreferencesProvider)),
 );
 
+/// 「未分类」这一组在折叠偏好里的标识。
+///
+/// 有名标签存成 `tag:<标签名>`，未分类没有名字、单独存一个词，
+/// 这样就算真有标签叫「untagged」也不会和它撞在一起。
+const String _untaggedKey = 'untagged';
+
+/// 一个标签分组的折叠标识（存进偏好用）。
+String tagCollapseKey(String? tag) {
+  final normalized = normalizeTag(tag);
+  return normalized == null ? _untaggedKey : 'tag:$normalized';
+}
+
+/// 被折叠起来的标签分组。
+///
+/// 用户暂时不想做某一组的事时，点组头把它收起来；组头留下标签名和条数，
+/// 想看了再点开。和排序方式、分组方式、分组顺序一样**全局一份**，
+/// 首页、收件箱、全部待办看到的是同一份折叠状态。
+class TaskTagCollapseController extends StateNotifier<Set<String>> {
+  TaskTagCollapseController(this._prefs)
+      : super((_prefs.getStringList(_key) ?? const <String>[]).toSet());
+
+  final SharedPreferences _prefs;
+
+  /// 存的是 [tagCollapseKey] 的结果。
+  static const String _key = 'task_tag_collapsed';
+
+  /// 这个分组现在是不是收着的。
+  bool isCollapsed(String? tag) => state.contains(tagCollapseKey(tag));
+
+  /// 收起 / 展开一个分组。
+  Future<void> toggle(String? tag) async {
+    final key = tagCollapseKey(tag);
+    final next = <String>{...state};
+    if (!next.remove(key)) next.add(key);
+    await _save(next);
+  }
+
+  /// 标签改名时把折叠记录跟着改过去，别让这一组悄悄变回展开。
+  Future<void> renameTag(String from, String to) async {
+    final fromKey = tagCollapseKey(from);
+    if (!state.contains(fromKey)) return;
+    await _save({...state}
+      ..remove(fromKey)
+      ..add(tagCollapseKey(to)));
+  }
+
+  /// 标签被删掉时把它的折叠记录清掉。
+  Future<void> removeTag(String tag) async {
+    final key = tagCollapseKey(tag);
+    if (!state.contains(key)) return;
+    await _save({...state}..remove(key));
+  }
+
+  Future<void> _save(Set<String> next) async {
+    if (next.length == state.length && next.containsAll(state)) return;
+    state = next;
+    await _prefs.setStringList(_key, next.toList());
+  }
+}
+
+/// 当前被折叠的标签分组。
+final taskTagCollapsedProvider =
+    StateNotifierProvider<TaskTagCollapseController, Set<String>>(
+  (ref) => TaskTagCollapseController(ref.watch(sharedPreferencesProvider)),
+);
+
 /// 合并「从任务里归纳出的标签顺序」和「用户手动拖出来的顺序」。
 ///
 /// 手动顺序里还存在的标签按手动顺序排；没排过的（新出现的）按归纳顺序

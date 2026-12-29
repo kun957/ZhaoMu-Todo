@@ -269,6 +269,8 @@ class AllTasksPage extends ConsumerWidget {
     final untagged = [for (final group in groups) if (group.untagged) group];
     final namedNames = [for (final group in named) group.tag!];
     final canReorderGroups = named.length > 1;
+    // 和首页 / 收件箱共用同一份折叠状态。
+    final collapsedTags = ref.watch(taskTagCollapsedProvider);
 
     final wide = MediaQuery.sizeOf(context).width >= 900;
 
@@ -320,8 +322,12 @@ class AllTasksPage extends ConsumerWidget {
             ),
           );
 
+      // 收起来的组只画组头：组内卡片整块不构建。
+      final collapsed = collapsedTags.contains(tagCollapseKey(group.tag));
       final body = <Widget>[];
-      if (sortMode == TaskSortMode.priority) {
+      if (collapsed) {
+        // 什么都不画，下面的 AnimatedSize 收到一个 0 高的块。
+      } else if (sortMode == TaskSortMode.priority) {
         final byPriority = <int, List<Task>>{};
         for (final task in tasks) {
           byPriority.putIfAbsent(task.priority, () => <Task>[]).add(task);
@@ -382,8 +388,28 @@ class AllTasksPage extends ConsumerWidget {
         key: ValueKey('all-tag-group-$key'),
         crossAxisAlignment: CrossAxisAlignment.stretch,
         children: [
-          TagGroupHeader(tag: group.tag, wrapWithHandle: wrapWithHandle),
-          ...body,
+          TagGroupHeader(
+            tag: group.tag,
+            count: tasks.length,
+            collapsed: collapsed,
+            onToggle: () => unawaited(
+              ref.read(taskTagCollapsedProvider.notifier).toggle(group.tag),
+            ),
+            wrapWithHandle: wrapWithHandle,
+          ),
+          // 收放给一段高度动画：直接跳变的话，下面的组会瞬移一截。
+          AnimatedSize(
+            duration: const Duration(milliseconds: 200),
+            curve: Curves.easeOutCubic,
+            alignment: Alignment.topCenter,
+            child: collapsed
+                ? const SizedBox(width: double.infinity)
+                : Column(
+                    crossAxisAlignment: CrossAxisAlignment.stretch,
+                    children: body,
+                  ),
+          ),
+          // 组间距照旧留着：几组都收起来的时候，组头之间也要有呼吸。
           const SizedBox(height: 18),
         ],
       );

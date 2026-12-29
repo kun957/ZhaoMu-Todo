@@ -230,6 +230,10 @@ class _TaskListViewState extends ConsumerState<TaskListView>
     final tagOrder = widget.groupByTag
         ? ref.watch(effectiveTagOrderProvider)
         : const <String>[];
+    // 收起的分组：点组头切换，全局一份，三个页面看到的是同一份。
+    final collapsedTags = widget.groupByTag
+        ? ref.watch(taskTagCollapsedProvider)
+        : const <String>{};
     final wide = MediaQuery.sizeOf(context).width >= 900;
 
     _pruneTransitions();
@@ -249,7 +253,7 @@ class _TaskListViewState extends ConsumerState<TaskListView>
           ),
         )
       else if (widget.groupByTag)
-        ..._tagSlivers(pending, wide, tagOrder)
+        ..._tagSlivers(pending, wide, tagOrder, collapsedTags)
       else if (widget.sortMode == TaskSortMode.priority)
         ..._prioritySlivers(pending, canReorder, wide)
       else
@@ -472,10 +476,12 @@ class _TaskListViewState extends ConsumerState<TaskListView>
   /// 组头可长按拖动调整分组顺序（未分类固定最后，不参与拖动），顺序存进
   /// [taskTagOrderProvider]；组内是「自定义」时每段各自可拖，拖出来的顺序
   /// 写进该标签的 `tagRank`；组头已经写了标签名，组内卡片不再重复显示标签。
+  /// 点组头还能把这一组收起来（[collapsedTags]），收起来的组只留一行组头。
   List<Widget> _tagSlivers(
     List<Task> pending,
     bool wide,
     List<String> tagOrder,
+    Set<String> collapsedTags,
   ) {
     final groups = groupTasksByTag(
       pending,
@@ -514,6 +520,7 @@ class _TaskListViewState extends ConsumerState<TaskListView>
               groupIndex: null,
               wrapWithHandle: canReorderGroups ? wrapWithHandle : null,
               wide: wide,
+              collapsedTags: collapsedTags,
             ),
           ),
         ),
@@ -530,6 +537,7 @@ class _TaskListViewState extends ConsumerState<TaskListView>
               group: group,
               groupIndex: null,
               wide: wide,
+              collapsedTags: collapsedTags,
             ),
           ),
         ),
@@ -546,10 +554,14 @@ class _TaskListViewState extends ConsumerState<TaskListView>
   /// * 紧急程度：组内再按高 / 中 / 低拆段，段内可拖、跨段弹回，写
   ///   `priorityRank`（和首页不分组、全部待办共用同一份同优先级顺序）；
   /// * 时间：组内先后由截止日期决定，不可拖。
+  ///
+  /// [collapsedTags] 里有这一组时只画组头，组内卡片整块不渲染——
+  /// 收起来的组不该还占着一份列表的构建开销。
   Widget _tagGroupBlock({
     required TaskTagGroup group,
     required int? groupIndex,
     required bool wide,
+    required Set<String> collapsedTags,
     Widget Function(Widget child)? wrapWithHandle,
   }) {
     final key = group.tag ?? '__untagged__';
@@ -581,8 +593,13 @@ class _TaskListViewState extends ConsumerState<TaskListView>
           ),
         );
 
+    // 收起来的组只画组头：组内卡片整块不构建，既省一份列表的开销，
+    // 也免得收起之后那张看不见的列表还挂着拖拽监听。
+    final collapsed = collapsedTags.contains(tagCollapseKey(group.tag));
     final body = <Widget>[];
-    if (widget.sortMode == TaskSortMode.priority && widget.allowReorder) {
+    if (collapsed) {
+      // 什么都不画，下面的 AnimatedSize 收到一个 0 高的块。
+    } else if (widget.sortMode == TaskSortMode.priority && widget.allowReorder) {
       // 组内任务已按紧急程度排好（高→中→低），按优先级拆成几段，
       // 每段各自一个可拖列表：段内能调顺序，跨段拖会被弹回。
       final byPriority = <int, List<Task>>{};
@@ -648,10 +665,26 @@ class _TaskListViewState extends ConsumerState<TaskListView>
       children: [
         TagGroupHeader(
           tag: group.tag,
+          count: tasks.length,
+          collapsed: collapsed,
+          onToggle: () => unawaited(
+            ref.read(taskTagCollapsedProvider.notifier).toggle(group.tag),
+          ),
           dragIndex: groupIndex,
           wrapWithHandle: wrapWithHandle,
         ),
-        ...body,
+        // 收放给一段高度动画：直接跳变的话，下面的组会瞬移一截。
+        AnimatedSize(
+          duration: const Duration(milliseconds: 200),
+          curve: Curves.easeOutCubic,
+          alignment: Alignment.topCenter,
+          child: collapsed
+              ? const SizedBox(width: double.infinity)
+              : Column(
+                  crossAxisAlignment: CrossAxisAlignment.stretch,
+                  children: body,
+                ),
+        ),
       ],
     );
   }

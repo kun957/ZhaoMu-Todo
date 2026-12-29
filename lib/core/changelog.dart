@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.62';
+const String kAppVersion = '0.19.63';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 143;
+const int kAppBuild = 144;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,31 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.63',
+    date: '2026-12-29',
+    title: '标签分组可以收起来了',
+    summary: '暂时不想做的那一组点一下就折起来，只留一行标题和条数；想看了再点开，下次打开还记得。',
+    items: [
+      ChangeItem(
+        ChangeKind.feature,
+        '按标签分组时，点一下分组标题就能把这一组收起来：收起后只留一行标题，'
+        '右边补上「N 项」，一眼知道里面压着几条待办；再点一下展开。'
+        '首页、收件箱、全部待办共用同一份折叠状态，在一处收起的分组，'
+        '到另外两处也是收起的。',
+      ),
+      ChangeItem(
+        ChangeKind.feature,
+        '折叠状态会记住：关掉 App 再打开，收起的分组还是收起的。'
+        '给标签改名时折叠跟着改过去，删掉标签时自动清掉，不会留下认不出来的记录。',
+      ),
+      ChangeItem(
+        ChangeKind.improve,
+        '收起和展开带一段高度动画，下面的分组平滑地跟上来，不会瞬移；'
+        '长按分组标题拖动排序照旧可用，拖完不会被当成一次点击、误把这一组收起来。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.62',
     date: '2026-12-24',
