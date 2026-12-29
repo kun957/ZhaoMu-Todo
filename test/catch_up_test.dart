@@ -555,7 +555,12 @@ void main() {
       expect(CatchUpController(prefs).state.mode, CatchUpMode.auto,
           reason: '关开关不该把模式弄丢');
       await controller.markPrompted(_today);
-      expect(CatchUpController(prefs).state.mode, CatchUpMode.auto);
+      await controller.markAutoMoved(_today);
+      final reloaded = CatchUpController(prefs);
+      expect(reloaded.state.mode, CatchUpMode.auto);
+      expect(reloaded.state.promptedOnDay(_today), isTrue);
+      expect(reloaded.state.autoMovedOnDay(_today), isTrue,
+          reason: '两本账各记各的，落盘后都读得回来');
 
       // 认不出来的名字退回默认，不会让小组件或首页行为错乱。
       expect(CatchUpMode.parse('whatever'), CatchUpMode.prompt);
@@ -579,8 +584,8 @@ void main() {
 
       final rows = await db.select(db.tasks).get();
       expect(rows.every((t) => isSameDay(t.dueAt!, _today)), isTrue);
-      expect(auto.getString(CatchUpController.promptedDayKey), '2026-11-19',
-          reason: '自动处理也要记「今天动过手」');
+      expect(auto.getString(CatchUpController.autoDayKey), '2026-11-19',
+          reason: '自动处理要记在自动模式自己的账本上');
     });
 
     testWidgets('没有遗留也记「今天处理过」，之后新建的逾期不再被挪', (tester) async {
@@ -592,7 +597,7 @@ void main() {
       await tester.pumpAndSettle();
 
       expect(find.textContaining('已把'), findsNothing);
-      expect(auto.getString(CatchUpController.promptedDayKey), '2026-11-19',
+      expect(auto.getString(CatchUpController.autoDayKey), '2026-11-19',
           reason: '当天第一帧就要记账，防止稍后误挪');
 
       // 用户当天故意新建一条「昨天」的待办：额度已用掉，不该被自动挪走。
@@ -610,7 +615,7 @@ void main() {
       final container = makeContainer(preferences: await autoPrefs());
       await container
           .read(catchUpSettingsProvider.notifier)
-          .markPrompted(_today);
+          .markAutoMoved(_today);
 
       await tester.pumpWidget(wrap(container));
       await tester.pumpAndSettle();
@@ -618,6 +623,31 @@ void main() {
       final rows = await db.select(db.tasks).get();
       expect(rows.single.dueAt, _yesterday);
       expect(find.textContaining('已把'), findsNothing);
+    });
+
+    testWidgets('提醒卡片先用掉当天额度，切到自动后照样挪', (tester) async {
+      // 用户事故还原：装上新版打开 App 时还是「每天问我」，卡片弹出来
+      // 并把当天额度记在卡片头上；用户随后切到「自动移到今天」，
+      // 自动模式不能因为「卡片弹过了」就不干活。
+      await addTask(id: 'a', title: '写周报', due: _yesterday);
+      await addTask(id: 'b', title: '回邮件', due: _yesterday, sortOrder: 2000);
+
+      final auto = await autoPrefs();
+      final container = makeContainer(preferences: auto);
+      await container
+          .read(catchUpSettingsProvider.notifier)
+          .markPrompted(_today); // 模拟：当天卡片已经弹过
+
+      await tester.pumpWidget(wrap(container));
+      await tester.pumpAndSettle();
+
+      expect(find.textContaining('已把 2 条遗留待办移到今天'), findsOneWidget);
+      final rows = await db.select(db.tasks).get();
+      expect(rows.every((t) => isSameDay(t.dueAt!, _today)), isTrue);
+      expect(auto.getString(CatchUpController.autoDayKey), '2026-11-19',
+          reason: '自动的账记在自动的头上，不占卡片的');
+      expect(auto.getString(CatchUpController.promptedDayKey), '2026-11-19',
+          reason: '卡片那笔账也还在，谁也不覆盖谁');
     });
 
     testWidgets('总开关关掉时自动模式也不动', (tester) async {

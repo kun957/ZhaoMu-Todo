@@ -65,9 +65,12 @@ class _CatchUpPromptState extends ConsumerState<CatchUpPrompt> {
     // 用户半夜停在别的 tab、甚至 App 挂在后台时也该照挪，不能像提醒卡片
     // 那样等「用户真看得见」。只等流吐出第一帧：第一帧还没数据时记账，
     // 等于把当天唯一一次额度浪费在空名单上。
+    //
+    // 额度看自动模式自己的账本（autoMovedOn），不占提醒卡片的：当天先弹过
+    // 卡片再切到自动，自动这次照样要做，否则用户会觉得「切了自动却没反应」。
     if (settings.enabled &&
         settings.mode == CatchUpMode.auto &&
-        !settings.promptedOnDay(today) &&
+        !settings.autoMovedOnDay(today) &&
         overdueAsync.hasValue &&
         (_autoMovedFor == null || !isSameDay(_autoMovedFor!, today))) {
       _autoMovedFor = today;
@@ -138,12 +141,12 @@ class _CatchUpPromptState extends ConsumerState<CatchUpPrompt> {
         routeCurrent: ModalRoute.of(context)?.isCurrent ?? true,
       );
 
-  /// 自动模式：把遗留待办一次性挪到今天，并记下「今天处理过」。
+  /// 自动模式：把遗留待办一次性挪到今天，并记到自动模式自己的账本上。
   ///
   /// 先记账再挪：就算挪动中途出错，同一天也不再反复触发——重复弹错
   /// 比「今天没挪成」更烦人，出错只打日志。
   Future<void> _autoMoveToday(List<Task> tasks, DateTime day) async {
-    await ref.read(catchUpSettingsProvider.notifier).markPrompted(day);
+    await ref.read(catchUpSettingsProvider.notifier).markAutoMoved(day);
     if (tasks.isEmpty) return;
     try {
       final moved = await ref

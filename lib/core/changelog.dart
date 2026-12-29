@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.65';
+const String kAppVersion = '0.19.66';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 146;
+const int kAppBuild = 147;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,21 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.66',
+    date: '2026-12-30',
+    title: '切到「自动移到今天」立刻生效',
+    summary: '提醒卡片和自动移动各记各的账，当天中途切换不会再「看起来没生效」。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '当天先弹过「昨天有 N 条待办尚未完成」的提醒卡片、之后再切到「自动移到今天」，'
+        '自动移动会照常把遗留挪走。以前两件事共用一天的额度：切过来以后 App 以为'
+        '「今天已经处理过了」就不动手，看起来就像自动模式没生效。现在两本账分开记，'
+        '各管各的一天一次。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.65',
     date: '2026-12-29',

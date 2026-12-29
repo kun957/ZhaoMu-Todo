@@ -40,24 +40,33 @@ class CatchUpSettings {
   const CatchUpSettings({
     required this.enabled,
     this.promptedOn,
+    this.autoMovedOn,
     this.mode = CatchUpMode.prompt,
   });
 
   /// 设置页的开关，默认开着。
   final bool enabled;
 
-  /// 最近一次处理过的自然日（00:00）。null 表示从来没处理过。
-  ///
-  /// 「处理过」在提醒模式下是「弹过卡片」，在自动模式下是「挪过（或确认
-  /// 没有可挪的）」——两种模式共用这一个额度，一天都只动一次手。
+  /// 最近一次**弹过提醒卡片**的自然日（00:00）。null 表示从来没弹过。
   final DateTime? promptedOn;
+
+  /// 最近一次**执行过自动移动**的自然日（00:00）。null 表示从来没自动挪过。
+  ///
+  /// 和 [promptedOn] 分开记：两种模式各有一天的额度，互不占用。
+  /// 共用一本账会出那种事故——当天先弹过卡片（额度记在卡片头上），
+  /// 用户中途切到自动模式，一看账本「今天处理过了」就不挪了。
+  final DateTime? autoMovedOn;
 
   /// 处理方式：弹卡片问，还是直接挪。
   final CatchUpMode mode;
 
-  /// [day] 这一天是不是已经处理过了。
+  /// [day] 这一天是不是已经弹过提醒卡片了。
   bool promptedOnDay(DateTime day) =>
       promptedOn != null && isSameDay(promptedOn!, day);
+
+  /// [day] 这一天是不是已经执行过自动移动了。
+  bool autoMovedOnDay(DateTime day) =>
+      autoMovedOn != null && isSameDay(autoMovedOn!, day);
 }
 
 /// 这张卡片现在是不是真的落在用户眼前。
@@ -112,11 +121,13 @@ class CatchUpController extends StateNotifier<CatchUpSettings> {
 
   static const String enabledKey = 'catch_up_enabled';
   static const String promptedDayKey = 'catch_up_prompted_day';
+  static const String autoDayKey = 'catch_up_auto_day';
   static const String modeKey = 'catch_up_mode';
 
   static CatchUpSettings _read(SharedPreferences prefs) => CatchUpSettings(
         enabled: prefs.getBool(enabledKey) ?? true,
         promptedOn: _parseDay(prefs.getString(promptedDayKey)),
+        autoMovedOn: _parseDay(prefs.getString(autoDayKey)),
         mode: CatchUpMode.parse(prefs.getString(modeKey)),
       );
 
@@ -142,6 +153,7 @@ class CatchUpController extends StateNotifier<CatchUpSettings> {
     state = CatchUpSettings(
       enabled: value,
       promptedOn: state.promptedOn,
+      autoMovedOn: state.autoMovedOn,
       mode: state.mode,
     );
     await _prefs.setBool(enabledKey, value);
@@ -152,20 +164,37 @@ class CatchUpController extends StateNotifier<CatchUpSettings> {
     state = CatchUpSettings(
       enabled: state.enabled,
       promptedOn: state.promptedOn,
+      autoMovedOn: state.autoMovedOn,
       mode: mode,
     );
     await _prefs.setString(modeKey, mode.key);
   }
 
-  /// 记下「今天已经提醒过」，同一天里不再重复出现。
+  /// 记下「今天已经弹过提醒卡片」，同一天里不再重复出现。
   Future<void> markPrompted(DateTime day) async {
     final prompted = startOfDay(day);
     state = CatchUpSettings(
       enabled: state.enabled,
       promptedOn: prompted,
+      autoMovedOn: state.autoMovedOn,
       mode: state.mode,
     );
     await _prefs.setString(promptedDayKey, _formatDay(prompted));
+  }
+
+  /// 记下「今天已经执行过自动移动」，同一天里不再重复挪。
+  ///
+  /// 和 [markPrompted] 各记各的账：自动模式一天动一次手，提醒卡片一天
+  /// 弹一次，谁也不占谁的额度。
+  Future<void> markAutoMoved(DateTime day) async {
+    final moved = startOfDay(day);
+    state = CatchUpSettings(
+      enabled: state.enabled,
+      promptedOn: state.promptedOn,
+      autoMovedOn: moved,
+      mode: state.mode,
+    );
+    await _prefs.setString(autoDayKey, _formatDay(moved));
   }
 }
 
