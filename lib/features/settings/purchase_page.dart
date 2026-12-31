@@ -171,6 +171,71 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
     }
   }
 
+  Future<void> _confirmReopen() async {
+    final order = _order;
+    if (order == null || _busy) return;
+    final ok = await showDialog<bool>(
+      context: context,
+      builder: (dialogContext) => AlertDialog(
+        title: const Text('还没付款？'),
+        content: const Text(
+          '如果只是误点了「我已付款」、钱还没付，可以撤回提交回到待付款。'
+          '订单号和备注短码不变，付款窗口会重新计时 30 分钟。\n\n'
+          '如果其实已经付了款，不用撤回，管理员核对到账后会自动开通。',
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogContext).pop(false),
+            child: const Text('取消'),
+          ),
+          FilledButton(
+            onPressed: () => Navigator.of(dialogContext).pop(true),
+            child: const Text('重新付款'),
+          ),
+        ],
+      ),
+    );
+    if (ok == true) await _reopenOrder();
+  }
+
+  Future<void> _reopenOrder() async {
+    final order = _order;
+    if (order == null || _busy) return;
+    setState(() {
+      _busy = true;
+      _error = null;
+    });
+    try {
+      final updated = await ref
+          .read(syncControllerProvider.notifier)
+          .reopenOrder(order.id);
+      if (!mounted) return;
+      _poll?.cancel();
+      setState(() {
+        _order = updated;
+        _busy = false;
+      });
+      // 撤回的同时刚好被管理员核销：直接走开通完成。
+      if (updated.isPaid) {
+        await _finishPaid();
+        return;
+      }
+      _toast('已回到待付款，可以重新扫码付款了');
+    } on SyncApiException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = error.message;
+      });
+    } catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _busy = false;
+        _error = '撤回失败：$error';
+      });
+    }
+  }
+
   void _startPolling() {
     _poll?.cancel();
     var ticks = 0;
@@ -476,7 +541,7 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
                 '这个订单已经过期，回上一页重新下单即可',
                 style: theme.textTheme.bodySmall?.copyWith(color: scheme.error),
               )
-            else if (order.status == 'submitted')
+            else if (order.status == 'submitted') ...[
               Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
@@ -491,8 +556,20 @@ class _PurchasePageState extends ConsumerState<PurchasePage> {
                     style: theme.textTheme.bodySmall,
                   ),
                 ],
-              )
-            else
+              ),
+              const SizedBox(height: 4),
+              Text(
+                '管理员核对到账后会自动开通',
+                style: theme.textTheme.bodySmall?.copyWith(
+                  color: scheme.onSurfaceVariant,
+                ),
+              ),
+              const SizedBox(height: 8),
+              TextButton(
+                onPressed: _busy ? null : _confirmReopen,
+                child: const Text('点错了 / 还没付款？重新付款'),
+              ),
+            ] else
               FilledButton(
                 onPressed: _busy ? null : _submitPaid,
                 child: Text(_busy ? '提交中…' : '我已付款'),

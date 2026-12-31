@@ -3945,6 +3945,53 @@ async function handleSubmitOrder(
 }
 
 /**
+ * POST /billing/order/:id/reopen —— 用户点错了：撤回「我已付款」。
+ *
+ * 只把还没核销的单退回 `pending`，顺带把付款窗口重新算 30 分钟；订单 id
+ * 和备注短码不变，用户重新扫同一张收款码、填同一个短码即可。已经 `paid`
+ * 的单不能撤回：原样返回 `paid`，客户端据此直接切到「已开通」。
+ *
+ * 条件更新防并发：管理员刚核销完的话这里 changes = 0，重读出来就是
+ * `paid`，绝不会把已开通的订单改回待付款。
+ */
+async function handleReopenOrder(
+  env: Env,
+  spaceId: string,
+  orderId: string,
+): Promise<Response> {
+  const row = await readOrder(env, orderId);
+  if (!row || row.space_id !== spaceId) {
+    return json({ error: 'not_found', message: '没有这个订单' }, 404);
+  }
+  if (row.status === 'paid') {
+    return json({ version: 1, ...orderView(row) });
+  }
+
+  const now = Date.now();
+  const nextExpires = now + ORDER_TTL_MS;
+  const result = await env.DB.prepare(
+    "UPDATE orders SET status = 'pending', expires_at = ? WHERE id = ? AND status IN ('pending','submitted')",
+  )
+    .bind(nextExpires, orderId)
+    .run();
+  const fresh = await readOrder(env, orderId);
+
+  if ((result.meta?.changes ?? 0) === 0) {
+    // 没改到行：要么刚好被核销成 paid，要么状态已经变了。如实返回当前状态。
+    return json({
+      version: 1,
+      ...(fresh ? orderView(fresh) : orderView(row)),
+    });
+  }
+  return json({
+    version: 1,
+    ...orderView(
+      fresh ?? { ...row, status: 'pending', expires_at: nextExpires },
+    ),
+  });
+}
+
+/**
  * 管理端鉴权：`x-admin-token` 必须等于 ADMIN_TOKEN，或者带上登录后种的
  * 面板 cookie（值是 HMAC，不含明文口令）。没配就 503。
  */
@@ -4636,6 +4683,10 @@ export default {
     const orderSubmit = /^\/billing\/order\/([^/]+)\/submit$/.exec(url.pathname);
     if (req.method === 'POST' && orderSubmit) {
       return handleSubmitOrder(env, auth.spaceId, orderSubmit[1]);
+    }
+    const orderReopen = /^\/billing\/order\/([^/]+)\/reopen$/.exec(url.pathname);
+    if (req.method === 'POST' && orderReopen) {
+      return handleReopenOrder(env, auth.spaceId, orderReopen[1]);
     }
     const orderGet = /^\/billing\/order\/([^/]+)$/.exec(url.pathname);
     if (req.method === 'GET' && orderGet) {

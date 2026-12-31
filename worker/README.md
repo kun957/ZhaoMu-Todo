@@ -407,6 +407,7 @@ powershell -ExecutionPolicy Bypass -File confirm-order.ps1 -Order AB12CD
 | POST | `/billing/order` | 下单（同一空间只保留一张未支付的单） |
 | GET | `/billing/order/:id` | 查订单状态（App 轮询用） |
 | POST | `/billing/order/:id/submit` | 用户点「我已付款」 |
+| POST | `/billing/order/:id/reopen` | 用户点错了「我已付款」：撤回提交，退回待付款并重新计时 30 分钟 |
 | GET | `/billing/orders` | 订单列表（需 `x-admin-token`）。可带 `hours=` 和 `status=open/pending/submitted/paid/all` |
 | POST | `/billing/confirm` | 核销并开通（需 `x-admin-token`） |
 | GET | `/billing/accounts` | 按用户名 / 邮箱 / 空间 id 查账号和订阅（需 `x-admin-token`） |

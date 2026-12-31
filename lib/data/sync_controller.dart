@@ -320,6 +320,9 @@ class SyncController extends StateNotifier<SyncState> {
   /// 用户点「我已付款」。
   Future<BillingOrder> submitOrder(String id) => _service.submitOrder(id);
 
+  /// 用户点错了「我已付款」：撤回提交，退回待付款。
+  Future<BillingOrder> reopenOrder(String id) => _service.reopenOrder(id);
+
   /// 查「我手上还有没有没结的单」，没有返回 null。
   Future<BillingOrder?> currentOrder() => _service.currentOrder();
 

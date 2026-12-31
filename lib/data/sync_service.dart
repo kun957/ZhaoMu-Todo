@@ -366,6 +366,12 @@ class SyncService implements SyncBackend {
     return client.submitOrder(id);
   }
 
+  /// 用户点错了「我已付款」：撤回提交，回到待付款。
+  Future<BillingOrder> reopenOrder(String id) async {
+    final client = await _clientForConfig();
+    return client.reopenOrder(id);
+  }
+
   /// 查「我手上还有没有没结的单」，没有返回 null。
   Future<BillingOrder?> currentOrder() async {
     final client = await _clientForConfig();

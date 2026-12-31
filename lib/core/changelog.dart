@@ -7,10 +7,10 @@ import 'theme_controller.dart';
 ///
 /// Dart 代码读不到 pubspec，所以这里单独放一份；`test/changelog_test.dart`
 /// 会读 pubspec 校验两者一致，发版时忘了同步会直接测试失败。
-const String kAppVersion = '0.19.66';
+const String kAppVersion = '0.19.67';
 
 /// 构建号（pubspec 里 `+` 后面那个数）。
-const int kAppBuild = 147;
+const int kAppBuild = 148;
 
 /// 一条更新内容的类型。
 ///
@@ -77,6 +77,21 @@ class ChangelogEntry {
 /// 发版时做三件事：在这里补一条、改 [kAppVersion]、改 pubspec 的 `version`。
 /// 内容只写「会影响使用」的改动，不记录纯重构和调试过程。
 const List<ChangelogEntry> kChangelog = [
+  ChangelogEntry(
+    version: '0.19.67',
+    date: '2026-12-31',
+    title: '误点「我已付款」后可以撤回重新付款',
+    summary: '开通 / 续费页提交后如果发现其实还没付款，能退回待付款重新扫码，不再卡在「等待确认」。',
+    items: [
+      ChangeItem(
+        ChangeKind.fix,
+        '开通 / 续费时误点了「我已付款」，现在等待确认的卡片上会多一个'
+        '「点错了 / 还没付款？重新付款」：确认后订单退回待付款，订单号和付款备注短码'
+        '都不变，付款窗口重新计时 30 分钟，可以重新扫码付款。'
+        '如果其实已经付过款，不用撤回，管理员核对到账后仍会自动开通。',
+      ),
+    ],
+  ),
   ChangelogEntry(
     version: '0.19.66',
     date: '2026-12-30',

@@ -1035,6 +1035,18 @@ class SyncClient {
     return BillingOrder.fromJson(data);
   }
 
+  /// 用户点错了「我已付款」：撤回提交，退回待付款。
+  ///
+  /// 订单号和备注短码不变，服务端会重新给 30 分钟付款窗口；已经核销的
+  /// 单返回 `paid`，由调用方切到「已开通」。
+  Future<BillingOrder> reopenOrder(String id) async {
+    final data = await _post(
+      '/billing/order/$id/reopen',
+      const <String, dynamic>{},
+    );
+    return BillingOrder.fromJson(data);
+  }
+
   /// 查「我手上还有没有没结的单」，没有返回 null。
   ///
   /// 购买页重新进入时靠它接回「已付款、等确认」的状态 —— 否则用户退出页面
